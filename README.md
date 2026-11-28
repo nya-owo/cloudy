@@ -94,6 +94,7 @@ nya 维护的第三方网易云音乐 Windows 客户端（原名 Cloud-nya），
 go tool mygo dev     # 开发模式运行
 go tool mygo build   # 打包到 build/
 go test -timeout 45m ./...  # 运行测试（internal/app 超过默认的 10 分钟）
+go run ./scripts/testshard       # 只跑 internal/app，分 8 个进程同时跑
 ```
 
 ## AI 贡献者
