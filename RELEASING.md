@@ -22,7 +22,7 @@ Cloudy is released from `nya-owo/cloudy`, the remote called `fork` in the local 
    ```bash
    git push fork HEAD:refs/heads/release/1.2.7
    gh pr create --repo nya-owo/cloudy --head release/1.2.7 --title 1.2.7 --body "Level A: the version and its changelog."
-   gh pr merge release/1.2.7 --repo nya-owo/cloudy --squash --auto
+   gh pr merge release/1.2.7 --repo nya-owo/cloudy --squash --auto --author-email 351638786+nya-owo@users.noreply.github.com
    ```
 
    Once it is merged and main's own Test run has passed:

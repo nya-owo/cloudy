@@ -43,7 +43,7 @@ Decided 2026-11-28: issue → a small branch → a pull request → CI → the c
 - A may be merged without asking once CI passes. B and C wait for the owner's yes. Releases, replies to people and changes to the repository's settings always do.
 - Merge with a squash, so that a change reverts as one commit. Pull requests of others keep their commits and authorship.
 - Others' pull requests: let CI run (a first-time contributor's waits for approval) and leave a review on GitHub before merging. Never merge one whose CI hasn't run.
-- Commits are by `nya-owo <351638786+nya-owo@users.noreply.github.com>`, never a real address.
+- Commits are by `nya-owo <351638786+nya-owo@users.noreply.github.com>`, never a real address. A squash takes the account's own address unless told otherwise: `gh pr merge <number> --squash --auto --author-email 351638786+nya-owo@users.noreply.github.com`.
 - Between releases, a preview (`preview.yml`, started at the owner's yes) gives what main holds to people who want to try it, so that the owner isn't the only one who does.
 - Release once or twice a week with what has landed. Only a crash, lost data or a broken update goes out at once.
 
