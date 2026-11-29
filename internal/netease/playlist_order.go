@@ -17,7 +17,8 @@ import (
 // back.
 
 // playlistEdits lets one edit of the playlists' songs happen at a time: a
-// song added while an order is on its way would be missing from it.
+// song added, or liked, while an order is on its way would be missing from
+// it.
 var playlistEdits sync.Mutex
 
 // ErrPlaylistOrder is what moving songs gives when the playlist did not come

@@ -454,7 +454,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	if moveRows {
 		positions = a.movingTrackRows(tracks, items, groups, rows)
 		// A song dragged away must not take what shows along.
-		a.trackList.KeepOffset = likedRows
+		a.trackList.KeepOffset = likedRows && !d.on && time.Since(d.settleAt) > time.Second
 	} else {
 		a.trackList.Key = nil
 		a.trackList.KeepOffset = false

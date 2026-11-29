@@ -21,7 +21,7 @@ var batchLikePause = 100 * time.Millisecond
 func (a *app) playlistDetailsMenu(pl *netease.Playlist) [][]menuAction {
 	mine := a.editable(pl.ID)
 	var songs []menuAction
-	if mine != nil && len(pl.Tracks) > 1 {
+	if (mine != nil || a.profile != nil && a.isLikedPlaylist(pl.ID) && a.orderedHere(pl.ID)) && len(pl.Tracks) > 1 {
 		songs = append(songs, menuAction{label: "调整顺序", icon: iconReorder, do: func() { a.startOrder(pl) }})
 	}
 	songs = append(songs, menuAction{label: "批量操作", icon: iconCheck, do: func() { a.startBatch(pl) }})

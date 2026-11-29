@@ -29,11 +29,23 @@ type orderEdit struct {
 	before []netease.Track
 }
 
+// orderedHere reports whether the listener may change the order of playlist
+// id: one they made, or their liked songs, once no heart is on its way, which
+// NetEase's list may not have yet.
+func (a *app) orderedHere(id int64) bool {
+	for i := range a.mine {
+		if pl := &a.mine[i]; pl.ID == id {
+			return pl.SpecialType != 5 || len(a.likeEdits) == 0 && a.likeBatches == 0
+		}
+	}
+	return false
+}
+
 // orderable returns the playlist the page shows if the songs listed can be
 // dragged to another place in it: the listener's own, all of it, in its own
 // order.
 func (a *app) orderable(tracks []netease.Track) *netease.Playlist {
-	if a.route.page != pagePlaylist || a.editable(a.route.id) == nil || len(tracks) < 2 {
+	if a.route.page != pagePlaylist || !a.orderedHere(a.route.id) || len(tracks) < 2 {
 		return nil
 	}
 	v := &a.plView
@@ -125,7 +137,7 @@ func (a *app) moveAnswered(pid int64, e *orderEdit, order []int64, err error) {
 	if err != nil {
 		delete(a.orderEdits, pid)
 		if pl != nil {
-			pl.Tracks = e.before
+			pl.Tracks = inOrderOf(pl.Tracks, e.before)
 			a.orderRevision++
 		}
 		a.toast = "调整顺序失败，已恢复原来的顺序"
@@ -146,6 +158,18 @@ func (a *app) moveAnswered(pid int64, e *orderEdit, order []int64, err error) {
 	if a.profile != nil {
 		a.loadMine(a.profile.UserID)
 	}
+}
+
+// inOrderOf is tracks in the order before has them, those it has not, as
+// liked meanwhile, first.
+func inOrderOf(tracks, before []netease.Track) []netease.Track {
+	at := make(map[int64]int, len(before))
+	for i := range before {
+		at[before[i].ID] = i + 1
+	}
+	out := slices.Clone(tracks)
+	slices.SortStableFunc(out, func(x, y netease.Track) int { return at[x.ID] - at[y.ID] })
+	return out
 }
 
 // reloadOrder asks for playlist pid again, its songs staying meanwhile.

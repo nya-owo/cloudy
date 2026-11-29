@@ -115,6 +115,41 @@ func TestDragChosenSongs(t *testing.T) {
 	}
 }
 
+// The liked songs are ordered too, but not while a heart is on its way; a
+// move refused keeps the songs liked meanwhile.
+func TestOrderLikedSongs(t *testing.T) {
+	a, calls, answers := orderTestApp(t)
+	pl := a.playlists[10]
+	pl.SpecialType = 5
+	a.mine = []netease.Playlist{{ID: 10, Name: "小明喜欢的音乐", SpecialType: 5}}
+	found := false
+	for _, g := range a.playlistDetailsMenu(pl) {
+		for _, act := range g {
+			found = found || act.label == "调整顺序"
+			if act.label == "重命名…" || act.label == "删除歌单…" {
+				t.Errorf("offers %s", act.label)
+			}
+		}
+	}
+	if !found {
+		t.Error("no 调整顺序")
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	dragSong(t, tt, "歌曲 1", "歌曲 3")
+	wantCall(t, calls, []int64{1}, 4)
+	answers <- errors.New("refused")
+	pl.Tracks = slices.Insert(slices.Clone(pl.Tracks), 0, netease.Track{ID: 9, Name: "新的"})
+	a.moveAnswered(10, a.orderEdits[10], nil, errors.New("refused"))
+	if got := listed(a); !slices.Equal(got, []int64{9, 1, 2, 3, 4, 5}) {
+		t.Fatalf("listed %v", got)
+	}
+	a.likeEdits = map[int64]*likeEdit{9: {}}
+	if a.orderable(pl.Tracks) != nil {
+		t.Error("ordered with a heart on its way")
+	}
+}
+
 // Sorted, searched, or not their own, a playlist's songs stay.
 func TestNotOrderable(t *testing.T) {
 	a, _, _ := orderTestApp(t)
