@@ -896,10 +896,16 @@ func (a *app) askPlaylist(id int64) {
 	a.loadingPl[id] = true
 	delete(a.plErr, id)
 	gen := a.accountGen
-	revision := a.likeRevision
+	revision, order := a.likeRevision, a.orderRevision
 	go func() {
 		pl, err := fetchPlaylist(id)
 		a.post(func() {
+			if gen == a.accountGen && a.playlists[id] != nil && (order != a.orderRevision || a.orderEdits[id] != nil) {
+				// Songs moved meanwhile: what came may be from before.
+				delete(a.loadingPl, id)
+				a.playWanted(id)
+				return
+			}
 			if gen == a.accountGen && revision != a.likeRevision && a.isLikedPlaylist(id) {
 				delete(a.loadingPl, id)
 				// Keep a local edit on screen; an initial load can ask again.

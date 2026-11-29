@@ -87,6 +87,7 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.uploadsFor(prof)
 	a.mine, a.saved, a.recPlaylists, a.daily, a.liked = nil, nil, nil, nil, nil
 	a.likeEdits, a.redCounts, a.playlistAt = nil, nil, nil
+	a.orderEdits = nil
 	a.likeRevision++
 	a.likeBatches = 0
 	a.librarySync = librarySync{}

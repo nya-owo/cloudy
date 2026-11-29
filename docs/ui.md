@@ -176,6 +176,12 @@ The tokens are at the top of `ui_expand.go` and `motion_kit.go`. Use them.
   glass and jump as the reveal ends. 精简 crossfades in 180 ms, 关 switches.
   Nothing else (the accent, the material) gets it: the owner wanted it
   in one place.
+- **Practice** (2026-11-29): a song dragged in the listener's own playlist
+  (`ui_song_drag.go`) lifts onto a glass pane washed in its cover's color,
+  which reaches 8 past the row by layout; the songs it passes stand aside
+  (`motionLand`), their numbers counting with them, and let go it settles
+  into the room they made, the pane going as it lands. There are no buttons
+  for it, and no line between rows.
 - Liquid (the hover drops on the player bar's buttons, menus flowing out of
   a button): one material and one drop per button at any time; a menu's
   content is cut out by the growing shape, never placed whole and faded in;
