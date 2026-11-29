@@ -42,15 +42,21 @@ const recognitionLimit = 45 * time.Second
 func (a *app) songRecognitionButton(c *ui.Context) {
 	if recognition.Available {
 		iconButton(c.Key("song-recognition"), iconRecognition, 15, a.pal.muted, "听歌识曲").Size(24, 28).Tooltip("听歌识曲").OnClick(func() {
-			a.songRecognition.open = true
+			a.openSongRecognition()
 			a.startSongRecognition()
 		})
 	}
 }
 
+// openSongRecognition opens the dialog to listen, whatever it last showed:
+// Escape closes it from its records too.
+func (a *app) openSongRecognition() {
+	a.recognized.open, a.recognized.sure = false, false
+	a.songRecognition.open = true
+}
+
 func (a *app) closeSongRecognition() {
 	a.songRecognition.open = false
-	a.recognized.open, a.recognized.sure = false, false
 	a.cancelSongRecognition()
 }
 

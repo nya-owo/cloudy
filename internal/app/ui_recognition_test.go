@@ -229,6 +229,29 @@ func TestRecognizedSongsKept(t *testing.T) {
 	}
 }
 
+// The dialog closed from its records opens to listen.
+func TestRecognitionOpensToListen(t *testing.T) {
+	if !recognition.Available {
+		t.Skip("system audio capture is available on Windows")
+	}
+	started := hearNothing(t)
+	a := newTestApp()
+	a.songRecognition.open, a.recognized.open = true, true
+	tt := ui.NewTester(a.view, 900, 600)
+	tt.SetScale(0.25)
+	settle(tt)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if err := tt.Click("听歌识曲"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if !a.songRecognition.open || a.recognized.open {
+		t.Fatalf("open=%v, records=%v", a.songRecognition.open, a.recognized.open)
+	}
+	a.closeSongRecognition()
+}
+
 // A found song joins the records as it is found.
 func TestRecognizedSongRemembered(t *testing.T) {
 	a := newTestApp()
