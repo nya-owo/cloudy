@@ -68,10 +68,11 @@ The `website/` directory is the original project's site and is not deployed.
 
 ## Previews
 
-`preview.yml`, started by hand on main once its tests passed, publishes the Windows installers of what main holds as a prerelease (`preview-1.2.8-preview.7`), which no installed app updates to and which updates to the next release by itself:
+`preview.yml`, started by hand on main once its tests passed, drafts a prerelease of the Windows installers of what main holds (`preview-1.2.8-preview.7`), which no installed app updates to and which updates to the next release by itself. Publish the draft at the owner's yes:
 
 ```bash
 gh workflow run preview.yml --repo nya-owo/cloudy -f notes="要大家试什么"
+gh release edit preview-1.2.8-preview.7 --repo nya-owo/cloudy --draft=false --prerelease --latest=false
 ```
 
 ## The speech recognition libraries
