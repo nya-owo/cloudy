@@ -65,6 +65,10 @@ func TestAlbumComments(t *testing.T) {
 	if a.pageCommentsOut() {
 		t.Error("the comments stayed out over another page")
 	}
+	a.back()
+	if a.pageCommentsOut() {
+		t.Error("the comments came out again, the page gone back to")
+	}
 }
 
 // What is done with an album's comments goes to the album's thread, not to
@@ -174,6 +178,35 @@ func TestSharePage(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("分享"); ok {
 		t.Error("a private playlist offers its link")
+	}
+}
+
+// 下载 on an album's page asks first, and queues its songs only once
+// confirmed.
+func TestAlbumDownloadAsks(t *testing.T) {
+	a, tt := socialAlbum(1200)
+	if err := tt.Click("下载"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.dl.confirm.open || a.dl.queue.running != nil {
+		t.Fatalf("asked %v, job %+v", a.dl.confirm.open, a.dl.queue.running)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.dl.confirm.open || a.dl.queue.running != nil || len(a.dl.queue.waiting) != 0 {
+		t.Error("cancelling downloaded")
+	}
+}
+
+// The page ends before the drawer begins: its scroll bar was under it.
+func TestPageEndsBeforeTheDrawer(t *testing.T) {
+	for _, w := range []float32{pageDrawerFrom, 1457} {
+		if end, drawer := w-pageRoom(w, 1), w-16-pageDrawerWidth(w); end > drawer-4 {
+			t.Errorf("a page %v wide ends at %v, the drawer begins at %v", w, end, drawer)
+		}
 	}
 }
 

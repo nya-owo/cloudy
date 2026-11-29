@@ -221,8 +221,8 @@ func (a *app) podcastPage(c *ui.Context) {
 					ui.Text(c, fmt.Sprintf("%d 期 · %s 人订阅", pod.ProgramCount, count(int(pod.SubCount))))
 				})
 				a.introLine(c, "播客简介", pod.Description, 0)
-				fit := headFitFor(a.pageWidth(c), a.pageWidth(c) < socialWide)
-				ui.Row(c).Wrap().GapX(fit.gap).GapY(8).Margin(10, 0, 0, 0).Children(func() {
+				buttons, fit := a.headRow(c, a.pageWidth(c), a.pageWidth(c) < socialWide)
+				buttons.Children(func() {
 					if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 						a.playProgram(d, 0)
 					}

@@ -91,8 +91,8 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				ui.Text(c, meta)
 			})
 			a.introLine(c, "专辑介绍", al.Description, 0)
-			fit := headFitFor(a.pageWidth(c), a.pageWidth(c) < socialWide)
-			ui.Row(c).Wrap().GapX(fit.gap).GapY(8).Margin(10, 0, 0, 0).Children(func() {
+			buttons, fit := a.headRow(c, a.pageWidth(c), a.pageWidth(c) < socialWide)
+			buttons.Children(func() {
 				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 					a.playList(al.Songs, false)
 				}
@@ -111,8 +111,9 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				case albumDownloading:
 					label = "下载中"
 				}
-				if pillIcon(c.Key("download"), icon, label, p.hover.Over(p.bg), color).Clicked() {
-					a.downloadAlbum(al)
+				if b := pillIcon(c.Key("download"), icon, label, p.hover.Over(p.bg), color); b.Clicked() {
+					a.growFrom("download-confirm", b, 18)
+					a.confirmAlbumDownload(al)
 				}
 			})
 		})
@@ -204,10 +205,10 @@ func (a *app) albumDownloadState(al *netease.AlbumProfile) int {
 	return albumDownloaded
 }
 
-// downloadAlbum queues the album's songs not downloaded yet. The album's
-// own cover and name go with songs the album's answer left without them,
-// for their tags.
-func (a *app) downloadAlbum(al *netease.AlbumProfile) {
+// confirmAlbumDownload asks before queueing the album's songs not
+// downloaded yet. The album's own cover and name go with songs the album's
+// answer left without them, for their tags.
+func (a *app) confirmAlbumDownload(al *netease.AlbumProfile) {
 	tracks := make([]netease.Track, len(al.Songs))
 	copy(tracks, al.Songs)
 	for i := range tracks {
@@ -221,5 +222,5 @@ func (a *app) downloadAlbum(al *netease.AlbumProfile) {
 			tracks[i].Album.ID = al.ID
 		}
 	}
-	a.downloadAll(tracks)
+	a.confirmDownload(tracks, al.Name)
 }

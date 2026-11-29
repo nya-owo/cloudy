@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -27,9 +28,13 @@ type pageSocial struct {
 	cs      commentState // the comments, kept as the drawer goes back
 	gen     int          // the login they were loaded for
 	k       float32      // how far out the drawer is, eased, 0 to 1
+	lift    float32      // how far up its foot is, over the bar of a batch
 	head    rollState    // the count over the comments
 	rolls   map[string]*rollState
 	rollsOf route // the page rolls are of
+	// stackOf is the page whose covers showed beside it, and in which frame.
+	stackOf    route
+	stackFrame uint64
 }
 
 // pageThread names the comments of what the page shown is about, or "" if
@@ -101,31 +106,89 @@ func headFitFor(w float32, tight bool) headFit {
 	return headFit{pad: 15, gap: 10}
 }
 
+// eased is fit as the buttons of row come to it.
+func (fit headFit) eased(a *app, row ui.Element) headFit {
+	if a.motion == motionFull {
+		fit.pad, fit.gap = row.AnimateTo("pad", fit.pad, npDrawerMove), row.AnimateTo("gap", fit.gap, npDrawerMove)
+	}
+	return fit
+}
+
+// headRow is the row of a header's buttons on a page w wide, in a line
+// where they fit in one.
+func (a *app) headRow(c *ui.Context, w float32, tight bool) (ui.Element, headFit) {
+	row := ui.Row(c.Key("head-buttons"))
+	fit := headFitFor(w, tight).eased(a, row)
+	if w < 860 {
+		row.Wrap()
+	}
+	return row.GapX(fit.gap).GapY(8).Margin(10, 0, 0, 0), fit
+}
+
 // playlistTight reports whether the buttons of a playlist's page w wide do
 // without what words they can: the covers beside them take room too.
 func playlistTight(w float32) bool {
 	return w < 860 || w >= playlistStack && w < 1080
 }
 
-// wordPill is a pillButton that drops its words, and closes up round its
-// icon, where there is no room for them.
+// wordPill is a pillButton that closes up round its icon, its words going,
+// where there is no room for them.
 func (a *app) wordPill(c *ui.Context, icon *ui.SVG, label string, words bool) ui.Element {
 	p := a.pal
-	b := pillBase(c, p.hover.Over(p.bg), p.text).Label(label)
-	if !words {
-		b.PaddingX(11).Tooltip(label)
-	}
+	b := pillBase(c, p.hover.Over(p.bg), p.text).Gap(0).Label(label)
+	k := b2f(words)
 	if a.motion == motionFull {
-		b.Transition(ui.ElementTransition{Animation: &npDrawerMove, Size: true})
+		k = b.AnimateTo("words", k, npDrawerMove)
+	}
+	b.PaddingX(lerp(11, 18, k))
+	if !words {
+		b.Tooltip(label)
 	}
 	b.Children(func() {
 		ui.Icon(c, icon).Size(14, 14)
-		if words {
-			ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+		if k <= 0.01 {
+			return
 		}
+		// The words stay whole, cut off by the pill as it closes.
+		room := max(0, (wordPillText(label)+8)*k)
+		row := ui.Row(c.Key("words")).Width(room).Height(20).Shrink(0).Clip().AlignItems(ui.Center).Opacity(easeRange(k, 0.2, 0.9))
+		if k < 0.99 {
+			row.Effect(sideEdgeFade{depth: 22 * clamp01((1-k)*5)})
+		}
+		row.Children(func() {
+			ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine().Width(wordPillText(label)).Shrink(0).Margin(0, 0, 0, 8)
+		})
 	})
 	return b
 }
+
+// sideEdgeFade fades the right end of what it is on, depth DIPs of it.
+type sideEdgeFade struct{ depth float32 }
+
+func (sideEdgeFade) EffectMargin() ui.Point { return ui.Point{} }
+
+func (f sideEdgeFade) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	scale := p.Scale()
+	draw := func(from, to, alpha float32) {
+		src := ui.Rect{X: inset.X + from*scale, Y: inset.Y, W: (to - from) * scale, H: box.H * scale}
+		dst := ui.Rect{X: box.X + from, Y: box.Y, W: to - from, H: box.H}
+		p.ImageRegion(content, src, dst, ui.ImageOptions{Tint: white.Alpha(alpha)})
+	}
+	depth := min(f.depth, box.W)
+	solid := box.W - depth
+	if solid > 0 {
+		draw(0, solid, 1)
+	}
+	const steps = 12
+	for i := range steps {
+		t := float32(i) / steps
+		draw(solid+depth*t, solid+depth*(t+1.0/steps), 1-(t+0.5/steps))
+	}
+}
+
+// wordPillText is how wide the words of a wordPill are, full-width
+// characters all.
+func wordPillText(label string) float32 { return float32(utf8.RuneCountInString(label))*14 + 1 }
 
 // privatePlaylist is the Privacy of a playlist only its creator sees.
 const privatePlaylist = 10
@@ -137,19 +200,57 @@ const pageDrawerFrom = 1200
 // pageDrawerWidth is how wide the drawer is over a page w wide.
 func pageDrawerWidth(w float32) float32 { return min(npDrawerW, w-32) }
 
-// pageRoom is how much of a page w wide the drawer takes from its right.
-func (a *app) pageRoom(w float32) float32 {
+// pageDrawerGap is between the page, its scroll bar at its edge, and the
+// drawer, which is 16 from the window's.
+const pageDrawerGap = 8
+
+// pageRoom is how much of a page w wide the drawer takes from its right, k
+// of the way out.
+func pageRoom(w, k float32) float32 {
 	if w < pageDrawerFrom {
 		return 0
 	}
-	return a.more.social.k * (pageDrawerWidth(w) + 4)
+	return k * (pageDrawerWidth(w) + 16 + pageDrawerGap)
 }
 
-// pageWidth is how wide the page is, beside the sidebar and the drawer.
+// pageRoomNow is the room the drawer takes as it moves: none from another
+// page than its own, which it leaves over.
+func (a *app) pageRoomNow(w float32) float32 {
+	if a.more.social.at != a.route {
+		return 0
+	}
+	if a.motion == motionLite {
+		// It only fades: the songs make room at once.
+		return pageRoom(w, b2f(a.pageCommentsOut()))
+	}
+	return pageRoom(w, a.more.social.k)
+}
+
+// pageWidth is how wide the page is, beside the sidebar and the drawer, as
+// it will be once the drawer has come to rest: what shows for a width
+// changes as the drawer starts, not somewhere on its way.
 func (a *app) pageWidth(c *ui.Context) float32 {
 	w, _ := c.Size()
 	w -= a.sideWidth(w)
-	return w - a.pageRoom(w)
+	return w - pageRoom(w, b2f(a.pageCommentsOut()))
+}
+
+// stackFits reports whether the covers beside a playlist have room: those
+// showing stay while the drawer moves, others come once it made room.
+func (a *app) stackFits(c *ui.Context) bool {
+	s := &a.more.social
+	to := a.pageWidth(c)
+	if to < playlistStack {
+		return false
+	}
+	w, _ := c.Size()
+	w -= a.sideWidth(w)
+	kept := s.stackOf == a.route && s.stackFrame+1 >= a.mk.frame
+	if !kept && w-a.pageRoomNow(w) < to-60 {
+		return false
+	}
+	s.stackOf, s.stackFrame = a.route, a.mk.frame
+	return true
 }
 
 // pageDrawerStep moves the drawer, on main, the box of the page.
@@ -160,13 +261,17 @@ func (a *app) pageDrawerStep(main ui.Element) {
 	case motionOff:
 		s.k = to
 	case motionLite:
-		// It only fades, the songs making room at once.
 		s.k = main.AnimateTo("page-comments", to, motionFade)
 	default:
 		s.k = main.AnimateTo("page-comments", to, npDrawerMove)
 	}
 	if to == 0 && s.k < 0.001 {
 		s.k = 0
+	}
+	// Above the bar of a batch, too.
+	s.lift = b2f(a.batch.on) * 60
+	if a.motion == motionFull {
+		s.lift = main.AnimateTo("page-comments-lift", s.lift, motionPane)
 	}
 }
 
@@ -181,7 +286,7 @@ func (a *app) pageDrawer(c *ui.Context, foreground float32) {
 	w, _ := c.Size()
 	a.drawComments(c, commentDrawerLook{
 		key: "page-comments", k: s.k, opacity: foreground, out: out,
-		w: pageDrawerWidth(w - a.sideWidth(w)), top: topBar(c) + 4, bottom: playerBarHeight + 12,
+		w: pageDrawerWidth(w - a.sideWidth(w)), top: topBar(c) + 4, bottom: playerBarHeight + 12 + s.lift,
 		still: a.motion == motionLite,
 		cs:    &s.cs, count: s.cs.total, roll: &s.head, close: func() { s.out = false },
 	})

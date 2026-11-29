@@ -326,8 +326,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 				// Beside the drawer, or in a narrow window, the buttons
 				// that do without their words do.
 				tight := playlistTight(a.pageWidth(c))
-				fit := headFitFor(a.pageWidth(c), tight)
-				buttons := ui.Row(c).Wrap().GapX(fit.gap).GapY(8).Margin(10, 0, 0, 0)
+				buttons, fit := a.headRow(c, a.pageWidth(c), tight)
 				a.loadedIn(buttons, 2)
 				buttons.Children(func() {
 					if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
@@ -532,7 +531,11 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			if hovered {
 				shade = p.text.Alpha(0.85)
 			}
-			album := ui.RichText(c).Grow(2).Basis(0).MinWidth(0).FontSize(12.5).TextColor(shade).SingleLine()
+			album := ui.RichText(c.Key("album-column")).Grow(2).Basis(0).MinWidth(0).FontSize(12.5).TextColor(shade).SingleLine()
+			if a.motion != motionOff {
+				// Coming and going as the drawer takes its room.
+				album.Transition(ui.ElementTransition{Animation: &motionFade, Colors: true, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+			}
 			album.Children(func() {
 				if batch || tr.Album.ID == 0 {
 					ui.Text(c, tr.Album.Name)

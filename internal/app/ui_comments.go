@@ -279,6 +279,9 @@ func (a *app) commentRow(c *ui.Context, cs *commentState, cm *netease.Comment, n
 			ui.Text(c, cm.Content).FontSize(15).LineHeight(1.55).TextColor(ink.Alpha(0.92))
 			if len(cm.BeReplied) > 0 {
 				r := cm.BeReplied[0]
+				if r.Content == "" {
+					r.Content = "该评论已删除"
+				}
 				ui.Box(c).Padding(8, 12).Radius(14).Background(ink.Alpha(0.07)).Children(func() {
 					ui.RichText(c,
 						ui.Span{Text: "@" + r.User.Nickname + "：", Color: ink.Alpha(0.75), Weight: 600},
