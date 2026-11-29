@@ -85,7 +85,7 @@ jobs:
             exit 1
           fi
           # One above the last preview of it, from 1.
-          last=$(git tag -l "preview-$next-preview.*" | sed 's/.*.//' | sort -n | tail -1)
+          last=$(git tag -l "preview-$next-preview.*" | grep -oE '[0-9]+$' | sort -n | tail -1 || true)
           version=$next-preview.$(( ${last:-0} + 1 ))
           jq --arg v "$version" '.version = $v' mygo.json > mygo.json.new
           mv mygo.json.new mygo.json
