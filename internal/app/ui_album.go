@@ -18,6 +18,11 @@ type albumData struct {
 	album   *netease.AlbumProfile
 	loading bool
 	err     string
+	// counts are how many saved it and the like; countsRev counts the
+	// listener saving it or not since, for numbers from before to go.
+	counts    netease.Counts
+	counting  bool
+	countsRev int
 }
 
 func (a *app) loadAlbum(id int64) {
@@ -55,11 +60,11 @@ func (a *app) albumPage(c *ui.Context) {
 		a.trackSkeleton(c, s, false, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
-	a.toolRows(c, d.album.Songs, false, func(c *ui.Context) { a.albumHeader(c, d.album) })
+	a.toolRows(c, d.album.Songs, false, func(c *ui.Context) { a.albumHeader(c, d) })
 }
 
-func (a *app) albumHeader(c *ui.Context, al *netease.AlbumProfile) {
-	p := a.pal
+func (a *app) albumHeader(c *ui.Context, d *albumData) {
+	p, al := a.pal, d.album
 	ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
 		a.headCover(c, al.PicURL)
 		info := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8)
@@ -86,29 +91,27 @@ func (a *app) albumHeader(c *ui.Context, al *netease.AlbumProfile) {
 				ui.Text(c, meta)
 			})
 			a.introLine(c, "专辑介绍", al.Description, 0)
-			ui.Row(c).Gap(10).Margin(10, 0, 0, 0).Children(func() {
+			fit := headFitFor(a.pageWidth(c), a.pageWidth(c) < socialWide)
+			ui.Row(c).Wrap().GapX(fit.gap).GapY(8).Margin(10, 0, 0, 0).Children(func() {
 				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 					a.playList(al.Songs, false)
 				}
-				saved := a.albumSaved(al.ID)
-				label, icon, color := "收藏", iconHeart, p.text
-				if saved {
-					label, icon, color = "已收藏", iconHeartFill, p.accent
-				}
-				if pillButton(c.Key("save"), icon, label, p.hover.Over(p.bg), color).Clicked() {
+				if a.savePill(c, a.albumSaved(al.ID), d.counts.Saved, fit).Clicked() {
 					a.toggleAlbum(*al)
 				}
+				a.commentPill(c, d.counts.Comments, fit)
+				a.sharePill(c, "专辑", al.Name, al.URL(), d.counts.Shares, fit)
 				// The whole album at once (#86). It says 已下载 once every
 				// song it may download is on the disk, and still downloads
 				// again one deleted by hand since.
-				label, icon, color = "下载", iconDownload, p.text
+				label, icon, color := "下载", iconDownload, p.text
 				switch a.albumDownloadState(al) {
 				case albumDownloaded:
 					label, icon, color = "已下载", iconCheck, p.muted
 				case albumDownloading:
 					label = "下载中"
 				}
-				if pillButton(c.Key("download"), icon, label, p.hover.Over(p.bg), color).Clicked() {
+				if pillIcon(c.Key("download"), icon, label, p.hover.Over(p.bg), color).Clicked() {
 					a.downloadAlbum(al)
 				}
 			})

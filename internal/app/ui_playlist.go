@@ -406,6 +406,9 @@ func (a *app) coverStack(c *ui.Context, pl *netease.Playlist) {
 			break
 		}
 	}
+	if a.pageWidth(c) < playlistStack {
+		return // the buttons need the room
+	}
 	a.coverStackItems(c, items)
 }
 
@@ -420,8 +423,7 @@ func (a *app) coverStackURLs(c *ui.Context, urls []string) {
 }
 
 func (a *app) coverStackItems(c *ui.Context, items []stackCover) {
-	w, _ := c.Size()
-	if w-a.sideWidth(w) < 860 {
+	if a.pageWidth(c) < 860 {
 		return
 	}
 	if len(items) < 3 {
