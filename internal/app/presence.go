@@ -12,7 +12,7 @@ import (
 // whose name and icon it shows; with none, nothing is told Discord. There is
 // no setting: whoever wants nothing shown turns activities off in Discord, or
 // goes invisible there.
-const discordAppID = ""
+const discordAppID = "1576680857245192485"
 
 // startPresence tells the Discord app, as it runs, what plays from now on.
 func (a *app) startPresence() {
