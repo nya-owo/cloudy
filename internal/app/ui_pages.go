@@ -316,6 +316,9 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 				if pl.SpecialType == 5 {
 					hint = "选择歌曲，完成后在下方选择下载、取消喜欢或加入队列"
 				}
+				if a.batch.order {
+					hint = "按住歌曲拖到想要的位置；先点选几首，可以一起拖"
+				}
 				ui.Text(c, hint).FontSize(12.5).TextColor(p.muted).Margin(10, 0, 0, 0)
 			} else {
 				buttons := ui.Row(c).Gap(10).Margin(10, 0, 0, 0)
@@ -357,23 +360,14 @@ func (a *app) playlistHeader(c *ui.Context, pl *netease.Playlist) {
 					// left with renaming and deleting alone.
 					mine := a.editable(pl.ID)
 					details := a.savable(pl) || pl.SpecialType == 5 || mine != nil
-					if details || mine != nil {
+					if details {
 						label := "歌单详情"
 						if mine != nil {
 							label = "更多"
 						}
 						more := iconButton(c.Key("more"), iconMore, 18, p.muted, label)
 						if more.Clicked() {
-							var groups [][]menuAction
-							var head func(*ui.Context, paneInk)
-							if mine != nil {
-								groups = append(groups, a.playlistMenu(mine)...)
-							}
-							if details {
-								groups = append(groups, a.playlistDetailsMenu(pl)...)
-								head = a.playlistDetailsHead(pl)
-							}
-							a.menuBelow(more, false, groups, head)
+							a.menuBelow(more, false, a.playlistDetailsMenu(pl), a.playlistDetailsHead(pl))
 						}
 					}
 				})
@@ -454,7 +448,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	}
 	d := &a.songDrag
 	_, h := c.Size()
-	a.followSongDrag(own, h-bottom)
+	a.followSongDrag(own, h-listBottom)
 	moveRows := likedRows || own != nil
 	var positions []float32
 	if moveRows {
@@ -468,6 +462,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	}
 	// The columns of a song's row, the at-th, which its card shows too as it
 	// is dragged.
+	ordering := own != nil && a.ordering(own.ID)
 	cells := func(c *ui.Context, row ui.Element, tr *netease.Track, at int, hovered bool) {
 		playing := cur != nil && cur.ID == tr.ID
 		selected := batch && a.batch.selected[tr.ID]
@@ -477,6 +472,10 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			length, faint = fmt.Sprintf("%d 首", len(d.ids)), p.accent
 		}
 		ui.Box(c).Width(26).Center().Children(func() {
+			if ordering && !selected && !hovered {
+				ui.Textf(c, "%d", at+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint)
+				return
+			}
 			if batch {
 				a.batchCheck(c, selected)
 				return
@@ -549,6 +548,9 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			})
 		}
 		ui.Text(c, length).FontSize(12.5).FontFeatures("tnum").TextColor(faint).Width(44).TextAlign(ui.End)
+		if ordering {
+			songGrip(c, p, hovered || d.moving() && tr.ID == d.id)
+		}
 	}
 	rowAt := func(i int) {
 		if i == 0 {
@@ -589,8 +591,11 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 			a.songContext(row, tr, pid)
 		}
 		hovered := row.Hovered() && !d.on
-		if d.moving() {
+		switch {
+		case d.moving():
 			row.Cursor(ui.CursorGrabbing)
+		case ordering:
+			row.Cursor(ui.CursorGrab)
 		}
 		// Its menu open, the row keeps its hover, as on macOS.
 		held := hovered || a.menuHeld(row)
@@ -695,7 +700,8 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []netease.Track, groups []a
 	}
 	a.listBox = list.LayoutBounds()
 	a.listFloats(c, listBottom, grid)
-	a.songCard(c, own, top, h-bottom, func(c *ui.Context, card ui.Element, tr *netease.Track, at int, lift float32) {
+	a.orderGlides(c, top)
+	a.songCard(c, own, top, h-listBottom, func(c *ui.Context, card ui.Element, tr *netease.Track, at int, lift float32) {
 		// The row it comes to be, chosen or playing, shows as its pane goes.
 		rest := float32(0)
 		switch {

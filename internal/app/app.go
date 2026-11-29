@@ -125,6 +125,7 @@ type app struct {
 	likeBatches    int                  // bulk requests still being sent
 	orderEdits     map[int64]*orderEdit // the moves of songs in playlists on their way
 	songDrag       songDrag
+	orderGlide     int // frames until the list glides to its songs, to be ordered
 	orderRevision  int // counts the moves of songs
 	librarySync    librarySync
 	playlistAt     map[int64]time.Time

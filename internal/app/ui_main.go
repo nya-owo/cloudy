@@ -311,6 +311,9 @@ func (a *app) shortcuts(c *ui.Context) {
 	if !a.nowPlaying {
 		a.setNpFull(false)
 	}
+	if !a.nowPlaying && a.batch.order && !a.menu.open && !a.songDrag.moving() {
+		c.OnShortcut(0, ui.KeyEscape, a.cancelBatch)
+	}
 	if a.nowPlaying {
 		c.OnShortcut(0, ui.KeyF11, func() { a.setNpFull(!a.npFull) })
 		c.OnShortcut(0, ui.KeyEscape, func() {
