@@ -324,12 +324,6 @@ func (a *app) lyricTools(c *ui.Context, id int64, at ui.Rect, set lyricToolSet) 
 				}
 			})
 		}
-		// The rest of the lyrics' settings, in the settings.
-		group("more", func() {
-			chip("more", "更多歌词设置", 30, false, func() { a.openSettingsAt(settingsLyrics) }, func(fg ui.Color) ui.Element {
-				return ui.Icon(c, iconSettings).Size(14, 14).TextColor(fg)
-			})
-		})
 	})
 }
 
@@ -360,13 +354,9 @@ func (a *app) lyricWheelOn(b ui.Element, hint string, step func(int)) {
 type lyricToolSet int
 
 const (
-	// lyricToolsNone: none, while the lyrics load.
+	// lyricToolsNone: none, while the lyrics load or for a song without words.
 	lyricToolsNone lyricToolSet = iota
-	// lyricToolsSettings: the way to the lyrics' settings alone, for a song
-	// without words, whose hot comments and desktop lyrics are set there
-	// (#111).
-	lyricToolsSettings
-	// lyricToolsPlain: their size too, for lyrics without times.
+	// lyricToolsPlain: their size, for lyrics without times.
 	lyricToolsPlain
 	// lyricToolsAll: their times and what shows under each line too.
 	lyricToolsAll

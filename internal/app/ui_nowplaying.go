@@ -868,12 +868,8 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) lyricToolS
 			ui.Text(c, "纯音乐，请欣赏").FontSize(24).FontWeight(700).TextColor(white.Alpha(0.4))
 		})
 		a.quietCard(c, dim, h*0.18)
-		if !loaded {
-			return lyricToolsNone
-		}
-		// Nothing to size or time, but the settings still matter: the hot
-		// comments, the desktop lyrics (#111).
-		return lyricToolsSettings
+		// Nothing to size or time: the settings are at the top right.
+		return lyricToolsNone
 	}
 	if lyrics.IsPlain(lines) {
 		a.plainLyrics(c, "plain-lyrics", lines, 24*a.lyricScale(), false)
