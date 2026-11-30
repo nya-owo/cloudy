@@ -106,13 +106,19 @@ type automationRequest struct {
 	Enabled    *bool                `json:"enabled,omitempty"`
 	// Focus brings a window shown or restored to the front, with the
 	// keyboard; without it, it shows behind what the listener works in.
-	Focus  bool `json:"focus,omitempty"`
-	Index  *int `json:"index,omitempty"`
-	Width  int  `json:"width,omitempty"`
-	Height int  `json:"height,omitempty"`
+	Focus   bool `json:"focus,omitempty"`
+	Index   *int `json:"index,omitempty"`
+	Limit   int  `json:"limit,omitempty"`
+	Shuffle bool `json:"shuffle,omitempty"`
+	Width   int  `json:"width,omitempty"`
+	Height  int  `json:"height,omitempty"`
 	// Args holds what a command added after these fields takes, as its
 	// entry in automationActions says: the MCP server passes it on as is.
 	Args map[string]any `json:"args,omitempty"`
+
+	resolvedTracks   []automationTrack
+	resolvedTrack    *netease.Track
+	resolvedPlaylist []netease.Track
 }
 
 type automationResponse struct {
@@ -120,6 +126,8 @@ type automationResponse struct {
 	Protocol int                    `json:"protocol,omitempty"`
 	App      *automationApp         `json:"app,omitempty"`
 	State    *automationState       `json:"state,omitempty"`
+	Tracks   []automationTrack      `json:"tracks,omitempty"`
+	Playlist string                 `json:"playlist,omitempty"`
 	UI       *mygo.AutomationResult `json:"ui,omitempty"`
 	PNG      []byte                 `json:"png,omitempty"`
 }
@@ -212,6 +220,126 @@ func (a *app) automate(req automationRequest) (resp automationResponse, err erro
 		if skipped != 0 || len(tracks) != len(req.Paths) {
 			return resp, errors.New("one or more paths are not supported audio files")
 		}
+	} else if req.Action == "search" {
+		q := strings.TrimSpace(req.Query)
+		if q == "" || len(q) > 512 {
+			return resp, errors.New("search requires a query up to 512 UTF-8 bytes")
+		}
+		limit := req.Limit
+		if limit <= 0 && req.Args != nil {
+			if v, ok := req.Args["limit"].(float64); ok {
+				limit = int(v)
+			}
+		}
+		if limit <= 0 {
+			limit = 10
+		} else if limit > 30 {
+			limit = 30
+		}
+		found, err := netease.Search(q, limit)
+		if err != nil {
+			return resp, fmt.Errorf("search failed: %w", err)
+		}
+		req.resolvedTracks = make([]automationTrack, 0, len(found))
+		for _, tr := range found {
+			req.resolvedTracks = append(req.resolvedTracks, describeAutomationTrack(tr))
+		}
+		resp.Tracks = req.resolvedTracks
+	} else if req.Action == "play_song" {
+		if req.ID > 0 {
+			songs, err := netease.SongDetails([]int64{req.ID})
+			if err != nil {
+				return resp, fmt.Errorf("song lookup failed: %w", err)
+			}
+			if len(songs) == 0 {
+				return resp, fmt.Errorf("song %d not found", req.ID)
+			}
+			tr := songs[0]
+			req.resolvedTrack = &tr
+		} else {
+			q := strings.TrimSpace(req.Query)
+			if q == "" || len(q) > 512 {
+				return resp, errors.New("play_song requires a positive id or a query up to 512 UTF-8 bytes")
+			}
+			found, err := netease.Search(q, 10)
+			if err != nil {
+				return resp, fmt.Errorf("search failed: %w", err)
+			}
+			if len(found) == 0 {
+				return resp, fmt.Errorf("no songs found for %q", q)
+			}
+			tr := found[0]
+			req.resolvedTrack = &tr
+		}
+	} else if req.Action == "play_playlist" {
+		shuffle := req.Shuffle
+		if !shuffle && req.Args != nil {
+			if v, ok := req.Args["shuffle"].(bool); ok {
+				shuffle = v
+			}
+		}
+		req.Shuffle = shuffle
+
+		var pid = req.ID
+		var plName string
+		if pid <= 0 {
+			q := strings.TrimSpace(req.Query)
+			if q == "" || len(q) > 512 {
+				return resp, errors.New("play_playlist requires a positive id or a query up to 512 UTF-8 bytes")
+			}
+			var uid int64
+			var localLists []netease.Playlist
+			mygo.RunOnMain(func() {
+				if a.profile != nil {
+					uid = a.profile.UserID
+				}
+				localLists = append(localLists, a.mine...)
+				localLists = append(localLists, a.saved...)
+			})
+			if len(localLists) == 0 && uid > 0 {
+				if made, saved, err := netease.UserPlaylists(uid); err == nil {
+					localLists = append(localLists, made...)
+					localLists = append(localLists, saved...)
+				}
+			}
+			ql := strings.ToLower(q)
+			for _, pl := range localLists {
+				if strings.EqualFold(pl.Name, q) {
+					pid, plName = pl.ID, pl.Name
+					break
+				}
+			}
+			if pid <= 0 {
+				for _, pl := range localLists {
+					if strings.Contains(strings.ToLower(pl.Name), ql) {
+						pid, plName = pl.ID, pl.Name
+						break
+					}
+				}
+			}
+			if pid <= 0 {
+				sr, err := netease.SearchPage(q, netease.SearchPlaylists, 5, 0)
+				if err != nil {
+					return resp, fmt.Errorf("playlist search failed: %w", err)
+				}
+				if len(sr.Playlists) == 0 {
+					return resp, fmt.Errorf("no playlists found for %q", q)
+				}
+				pid, plName = sr.Playlists[0].ID, sr.Playlists[0].Name
+			}
+		}
+		detail, err := netease.PlaylistDetail(pid)
+		if err != nil {
+			return resp, fmt.Errorf("playlist lookup failed: %w", err)
+		}
+		if len(detail.Tracks) == 0 {
+			return resp, fmt.Errorf("playlist %d has no tracks", pid)
+		}
+		if detail.Name != "" {
+			plName = detail.Name
+		}
+		req.resolvedPlaylist = detail.Tracks
+		resp.Playlist = plName
 	}
 	var capture, uiWin *mygo.Window
 	err = errors.New("Cloudy event loop has stopped")
@@ -364,6 +492,18 @@ func (a *app) automationAction(req automationRequest) error {
 			return errors.New("queue index is outside the current queue")
 		}
 		a.pl.Jump(*req.Index)
+	case "search":
+		// Results were fetched off the main thread into resp.Tracks.
+	case "play_song":
+		if req.resolvedTrack == nil {
+			return errors.New("play_song resolved no track")
+		}
+		a.pl.PlayNow(*req.resolvedTrack)
+	case "play_playlist":
+		if len(req.resolvedPlaylist) == 0 {
+			return errors.New("play_playlist resolved no tracks")
+		}
+		a.playList(req.resolvedPlaylist, req.Shuffle)
 	case "seek":
 		if req.PositionMS == nil || *req.PositionMS < 0 || *req.PositionMS > a.pl.Duration().Milliseconds() || !a.pl.Ready() {
 			return errors.New("seek requires a ready track and a position_ms inside it")
@@ -431,6 +571,14 @@ func automationRoute(page string, id int64, query string) (route, error) {
 	return route{}, fmt.Errorf("unknown Cloudy page %q", page)
 }
 
+func describeAutomationTrack(tr netease.Track) automationTrack {
+	var artists []string
+	for _, artist := range tr.Artists {
+		artists = append(artists, artist.Name)
+	}
+	return automationTrack{ID: tr.ID, Name: tr.Name, Artist: strings.Join(artists, " / "), Duration: tr.Duration, Local: tr.LocalPath != ""}
+}
+
 func (a *app) automationState() automationState {
 	page := "unknown"
 	if a.route.page >= 0 && int(a.route.page) < len(automationPages) {
@@ -449,19 +597,12 @@ func (a *app) automationState() automationState {
 	if a.profile != nil {
 		out.User, out.UserID = a.profile.Nickname, a.profile.UserID
 	}
-	describe := func(tr netease.Track) automationTrack {
-		var artists []string
-		for _, artist := range tr.Artists {
-			artists = append(artists, artist.Name)
-		}
-		return automationTrack{ID: tr.ID, Name: tr.Name, Artist: strings.Join(artists, " / "), Duration: tr.Duration, Local: tr.LocalPath != ""}
-	}
 	if track := a.pl.Current(); track != nil {
-		current := describe(*track)
+		current := describeAutomationTrack(*track)
 		out.Track = &current
 	}
 	for _, track := range queue[:min(len(queue), 100)] {
-		out.Queue = append(out.Queue, describe(track))
+		out.Queue = append(out.Queue, describeAutomationTrack(track))
 	}
 	for _, name := range []string{"main", "mini", "lyrics"} {
 		if w, err := a.automationWindow(name); err == nil {
