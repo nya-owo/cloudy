@@ -335,6 +335,15 @@ func longTime(d time.Duration) string {
 // the queue, or, as the settings choose, the song alone after the one
 // playing, as a song searched for always does.
 func (a *app) playPicked(tracks []netease.Track, i int) {
+	// Heart mode is a way of playing the liked songs: one picked from them
+	// as it plays goes on with it, from that song, as NetEase's does,
+	// rather than ending it for the list (#235).
+	if a.pl.Radio() == heartRadio && a.route.page == pagePlaylist && a.route.id != 0 &&
+		a.route.id == a.likedPlaylist() && tracks[i].Playable() {
+		a.cancelRadioStart()
+		a.pl.PlayRadio(heartRadio, []netease.Track{tracks[i]}, a.radioFeed(heartRadio))
+		return
+	}
 	if a.settings.ClickAdds {
 		a.pl.PlayNow(tracks[i])
 		return
