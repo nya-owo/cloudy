@@ -6,6 +6,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"netease-music-mygo/internal/lyrics"
+	"netease-music-mygo/internal/netease"
 )
 
 // The lyrics go right up to any edge of the screen, their tools on the side of
@@ -164,6 +167,48 @@ func TestDeskSlideOnWholePixels(t *testing.T) {
 			if d := deskSnap(off, scale) - off; d > 0.5/scale+0.001 || d < -0.5/scale-0.001 {
 				t.Fatalf("slid %.3f at %vx went %.3f", off, scale, deskSnap(off, scale))
 			}
+		}
+	}
+}
+
+// The tools' buttons take their clicks: the lyrics, dragged by the pointer,
+// take the presses of all inside them, and took the tools' too, which then
+// did nothing (test.16).
+func TestDeskToolsTakeTheirClicks(t *testing.T) {
+	for _, vertical := range []bool{false, true} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settings.DeskLyrics, a.settings.DeskVertical = true, vertical
+		a.motion = motionOff
+		a.desk.vertical = vertical
+		a.desk.place = deskPlace{side: deskSides(vertical)[1]}
+		a.pl.Cue([]netease.Track{{ID: 1, Name: "歌", Duration: 200000}})
+		a.pl.SetLyrics([]lyrics.Line{{At: 0, Text: "点得到工具栏"}})
+		w, h := deskW, a.deskLieH()
+		if vertical {
+			w, h = deskVW, deskVH
+		}
+		tt := ui.NewTester(a.deskView, w, h)
+		tt.Frame()
+		body := a.desk.bodyAt
+		tt.Move(body.X+body.W/2, body.Y+body.H/2)
+		for range 5 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+		if err := tt.Click("锁定桌面歌词"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !a.settings.DeskLock {
+			t.Errorf("vertical %v: the lock button did nothing", vertical)
+		}
+		// A press on the lyrics themselves is the drag's.
+		a.settings.DeskLock = false
+		tt.ClickAt(body.X+body.W/2, body.Y+body.H/2)
+		tt.Frame()
+		if a.settings.DeskLock {
+			t.Errorf("vertical %v: a click on the lyrics locked them", vertical)
 		}
 	}
 }

@@ -291,16 +291,26 @@ type deskDrag struct {
 // it to the system to move as a title bar: the system keeps a window's top on
 // the screen as it moves it, which kept lying lyrics deskToolsRoom off the
 // screen's top, the room over them in their window (#109).
+//
+// The element whose input is handled takes the presses of all inside it, the
+// tools' buttons too, which then could not be pressed: a press on the tools
+// is left to them.
 func (a *app) deskDraggable(e ui.Element) ui.Element {
+	at := e.LayoutBounds()
 	return e.HandleInput(func(ev ui.InputEvent) bool {
 		d := &a.desk.drag
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			if ev.Button != 0 || a.deskWin == nil || a.settings.DeskLock {
+			if ev.Button != 0 || a.settings.DeskLock || a.deskOnTools(at.X+ev.X, at.Y+ev.Y) {
 				return false
 			}
-			b := a.deskWin.Bounds()
-			d.on, d.from, d.win = true, mygo.Screen.CursorScreenPoint(), mygo.Point{X: b.X, Y: b.Y}
+			// Taken, the window there to move or not, as it is: none in
+			// tests.
+			d.on = a.deskWin != nil && mygo.App.IsReady()
+			if d.on {
+				b := a.deskWin.Bounds()
+				d.from, d.win = mygo.Screen.CursorScreenPoint(), mygo.Point{X: b.X, Y: b.Y}
+			}
 			return true
 		case ui.InputPointerMove:
 			if !d.on || a.deskWin == nil {
@@ -318,4 +328,15 @@ func (a *app) deskDraggable(e ui.Element) ui.Element {
 		}
 		return false
 	})
+}
+
+// deskOnTools reports whether x, y in the lyrics' window is on their tools,
+// a little around them too, as they show.
+func (a *app) deskOnTools(x, y float32) bool {
+	t := a.desk.toolsAt
+	if t.W <= 0 || !a.desk.over {
+		return false
+	}
+	const pad = 2
+	return x >= t.X-pad && y >= t.Y-pad && x < t.X+t.W+pad && y < t.Y+t.H+pad
 }
