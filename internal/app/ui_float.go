@@ -494,13 +494,13 @@ func (a *app) deskView(c *ui.Context) {
 	if over && !s.DeskLock {
 		root.Cursor(ui.CursorGrab)
 	}
-	root.DragWindow().Children(func() {
+	a.deskDraggable(root).Children(func() {
 		if s.DeskVertical {
 			a.desk.bodyAt = a.deskStanding(c, main, next, pos, look, 19*scale, shown, nextShown)
 			a.deskControls(c, look, over)
 			return
 		}
-		body := ui.Column(c.Key("body")).Gap(3).AlignItems(ui.Center).DragWindow()
+		body := a.deskDraggable(ui.Column(c.Key("body")).Gap(3).AlignItems(ui.Center))
 		a.desk.bodyAt = body.LayoutBounds()
 		if look.pill.A > 0 {
 			body.Padding(10, 28).Radius(26).Background(look.pill)
@@ -557,7 +557,7 @@ func (a *app) deskControls(c *ui.Context, look deskLook, over bool) {
 func (a *app) deskStanding(c *ui.Context, main deskMain, next string, pos time.Duration, look deskLook, nextSize, shown, nextShown float32) ui.Rect {
 	// Room between the columns: a line's words lying on their side reach
 	// past their column a little, and touched its translation's (1.3.10).
-	body := ui.Row(c.Key("body")).Gap(14).AlignItems(ui.Start).DragWindow()
+	body := a.deskDraggable(ui.Row(c.Key("body")).Gap(14).AlignItems(ui.Start))
 	pad := float32(0)
 	if look.pill.A > 0 {
 		pad = 16

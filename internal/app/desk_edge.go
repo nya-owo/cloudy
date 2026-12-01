@@ -277,3 +277,45 @@ func (a *app) deskBodyRect(vertical bool, w int) ui.Rect {
 	}
 	return ui.Rect{X: float32(w)/2 - 160, Y: deskToolsRoom, W: 320, H: 70}
 }
+
+// deskDrag is the lyrics being dragged: where the pointer and their window
+// were as it went down.
+type deskDrag struct {
+	on   bool
+	from mygo.Point
+	win  mygo.Point
+}
+
+// deskDraggable makes e a handle the lyrics are dragged by. They move their
+// window themselves, following the pointer on the screen, rather than handing
+// it to the system to move as a title bar: the system keeps a window's top on
+// the screen as it moves it, which kept lying lyrics deskToolsRoom off the
+// screen's top, the room over them in their window (#109).
+func (a *app) deskDraggable(e ui.Element) ui.Element {
+	return e.HandleInput(func(ev ui.InputEvent) bool {
+		d := &a.desk.drag
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 || a.deskWin == nil || a.settings.DeskLock {
+				return false
+			}
+			b := a.deskWin.Bounds()
+			d.on, d.from, d.win = true, mygo.Screen.CursorScreenPoint(), mygo.Point{X: b.X, Y: b.Y}
+			return true
+		case ui.InputPointerMove:
+			if !d.on || a.deskWin == nil {
+				return false
+			}
+			p := mygo.Screen.CursorScreenPoint()
+			a.deskWin.SetPosition(d.win.X+p.X-d.from.X, d.win.Y+p.Y-d.from.Y)
+			return true
+		case ui.InputPointerUp:
+			if !d.on {
+				return false
+			}
+			d.on = false
+			return true
+		}
+		return false
+	})
+}

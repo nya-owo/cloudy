@@ -37,7 +37,8 @@ type deskState struct {
 	// lower than DeskY the window goes as the lyrics turn.
 	place     deskPlace
 	turnShift int
-	moves     int // the listener's moves of the window, for deskSettleSoon
+	drag      deskDrag // the lyrics dragged by the pointer (deskDraggable)
+	moves     int      // the listener's moves of the window, for deskSettleSoon
 	over      bool
 	through   bool
 	moreWin   *mygo.Window

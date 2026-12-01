@@ -150,3 +150,20 @@ func TestDeskToolsOnEverySide(t *testing.T) {
 		}
 	}
 }
+
+// A long standing line slides by whole pixels at any scale: its characters
+// each stand on their own, and slid by a fraction of a pixel they came to the
+// next pixel each at a moment of its own, jittering against one another.
+func TestDeskSlideOnWholePixels(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
+		for off := float32(0); off < 40; off += 0.137 {
+			px := deskSnap(off, scale) * scale
+			if d := px - float32(int(px+0.5)); d > 0.001 || d < -0.001 {
+				t.Fatalf("slid %.3f at %vx: %.4f pixels", off, scale, px)
+			}
+			if d := deskSnap(off, scale) - off; d > 0.5/scale+0.001 || d < -0.5/scale-0.001 {
+				t.Fatalf("slid %.3f at %vx went %.3f", off, scale, deskSnap(off, scale))
+			}
+		}
+	}
+}
