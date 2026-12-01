@@ -127,18 +127,16 @@ func (a *app) rowAddTo(b ui.Element, tr netease.Track, pid int64) {
 }
 
 // withComments adds 查看评论 to group, a group of tr's menu: its comments
-// come out over the page, or, on Now Playing, over the lyrics of the song
-// playing, whose they are. Elsewhere on Now Playing they would come out
-// behind it, so the menu has none.
+// come out over the page. The song playing has none: the bar and Now
+// Playing have its comments' button, and the bar's menu, a row longer, no
+// longer fit a short window. On Now Playing, another song's drawer would
+// come out behind it.
 func (a *app) withComments(group []menuAction, tr netease.Track) []menuAction {
-	if !commentable(&tr) {
+	if !commentable(&tr) || a.nowPlaying {
 		return group
 	}
-	if a.nowPlaying {
-		if cur := a.pl.Current(); cur == nil || cur.ID != tr.ID {
-			return group
-		}
-		return append(group, menuAction{label: "查看评论", icon: iconComment, do: func() { a.npComments = true }})
+	if cur := a.pl.Current(); cur != nil && cur.ID == tr.ID {
+		return group
 	}
 	return append(group, menuAction{label: "查看评论", icon: iconComment, do: func() { a.openSongComments(tr) }})
 }

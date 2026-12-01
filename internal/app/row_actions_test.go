@@ -88,8 +88,8 @@ func TestRowCommentsOverSearch(t *testing.T) {
 	}
 }
 
-// The song's menu has 查看评论, on a page; on Now Playing, for the song
-// playing only, whose drawer is there.
+// The song's menu has 查看评论 on a page, but not for the song playing, whose
+// comments have a button of their own, nor on Now Playing.
 func TestSongMenuHasComments(t *testing.T) {
 	a := newTestApp()
 	tr := netease.Track{ID: 7, Name: "宝船"}
@@ -106,14 +106,14 @@ func TestSongMenuHasComments(t *testing.T) {
 	if !has() {
 		t.Error("a page's song has no 查看评论")
 	}
-	a.nowPlaying = true
+	a.pl.Cue([]netease.Track{tr})
+	if has() {
+		t.Error("the song playing has 查看评论 besides its button")
+	}
 	a.pl.Cue([]netease.Track{{ID: 8, Name: "别回头"}})
+	a.nowPlaying = true
 	if has() {
 		t.Error("on Now Playing, another song's menu opens comments behind it")
-	}
-	a.pl.Cue([]netease.Track{tr})
-	if !has() {
-		t.Error("on Now Playing, the song playing has no 查看评论")
 	}
 }
 
