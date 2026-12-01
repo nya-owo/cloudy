@@ -59,10 +59,12 @@ type TogetherJoinable struct {
 	Text     string `json:"copywriting"`
 }
 
-// Commands a member sends of what plays: GOTO another song, PLAY, PAUSE,
-// or PROGRESS for a seek. Play statuses are PLAY and PAUSE.
+// Commands a member sends of what plays: GOTO another song (NEXT when the
+// official apps go to the next one), PLAY, PAUSE, or PROGRESS for a seek.
+// Play statuses are PLAY and PAUSE.
 const (
 	TogetherGoto     = "GOTO"
+	TogetherNext     = "NEXT"
 	TogetherPlay     = "PLAY"
 	TogetherPause    = "PAUSE"
 	TogetherProgress = "PROGRESS"
@@ -76,8 +78,9 @@ const (
 )
 
 // TogetherCommand is the last thing a member did to what plays. ServerSeq
-// is when NetEase took it, in Unix milliseconds: Progress was the position
-// then.
+// is when NetEase took it, in Unix milliseconds by NetEase's clock (some
+// seconds off this machine's): Progress was the position then. It is 0 on
+// the command a room starts with.
 type TogetherCommand struct {
 	UserID       TogetherID `json:"userId"`
 	CommandType  string     `json:"commandType"`
@@ -89,11 +92,11 @@ type TogetherCommand struct {
 	ServerSeq    int64      `json:"serverSeq"`
 }
 
-// Position is where the command's song is at now, by its anchor.
-func (c TogetherCommand) Position(now time.Time) time.Duration {
+// Position is where the command's song is at serverNow, NetEase's time.
+func (c TogetherCommand) Position(serverNow time.Time) time.Duration {
 	pos := time.Duration(max(c.Progress, 0)) * time.Millisecond
 	if c.PlayStatus == TogetherPlay && c.ServerSeq > 0 {
-		if since := now.Sub(time.UnixMilli(c.ServerSeq)); since > 0 {
+		if since := serverNow.Sub(time.UnixMilli(c.ServerSeq)); since > 0 && since < 10*time.Minute {
 			pos += since
 		}
 	}
@@ -274,22 +277,33 @@ func TogetherSync(roomID string) (TogetherSnapshot, error) {
 	return snap, err
 }
 
+// TogetherBeat is NetEase's answer to a heartbeat: when it wants to hear
+// again (0 when it does not say), and its clock as it answered.
+type TogetherBeat struct {
+	Next   time.Duration
+	Server time.Time
+}
+
 // TogetherHeartbeat tells the room the account is still in it, with what it
-// plays, and returns when NetEase wants to hear again (0 when it does not
-// say).
-func TogetherHeartbeat(roomID string, song int64, playing bool, progress time.Duration) (time.Duration, error) {
+// plays. Without it the room lapses, however often it is asked for.
+func TogetherHeartbeat(roomID string, song int64, playing bool, progress time.Duration) (TogetherBeat, error) {
 	status := TogetherPause
 	if playing {
 		status = TogetherPlay
 	}
 	var res struct {
 		TimeSpan float64 `json:"timeSpan"`
+		Time     int64   `json:"time"`
 	}
 	err := togetherCall("/api/listen/together/heartbeat", map[string]any{
 		"roomId": roomID, "songId": strconv.FormatInt(song, 10),
 		"playStatus": status, "progress": strconv.FormatInt(progress.Milliseconds(), 10),
 	}, &res)
-	return time.Duration(res.TimeSpan * float64(time.Second)), err
+	beat := TogetherBeat{Next: time.Duration(res.TimeSpan * float64(time.Second))}
+	if res.Time > 0 {
+		beat.Server = time.UnixMilli(res.Time)
+	}
+	return beat, err
 }
 
 // TogetherReport is a command the account sends: to song, now at progress,
@@ -353,9 +367,26 @@ func TogetherReplace(roomID string, display, random []int64, mode string, versio
 		map[string]any{"roomId": roomID, "playlistParam": string(param)}, nil)
 }
 
-// TogetherEnd leaves the room, which may end it.
-func TogetherEnd(roomID string) error {
-	return togetherCall("/api/listen/together/end/v2", map[string]any{"roomId": roomID}, nil)
+// TogetherTotals is what NetEase counts of two listening together: songs
+// and time in the room just left, and in all their rooms.
+type TogetherTotals struct {
+	Songs      int64 `json:"thisListenCount"`
+	Seconds    int64 `json:"thisDuration"`
+	AllSongs   int64 `json:"totalListenCount"`
+	AllSeconds int64 `json:"totalDuration"`
+}
+
+// TogetherEnd leaves the room, which may end it, and returns what NetEase
+// counted of it (zero when it says nothing).
+func TogetherEnd(roomID string) (TogetherTotals, error) {
+	var res struct {
+		Share *TogetherTotals `json:"shareInfo"`
+	}
+	err := togetherCall("/api/listen/together/end/v2", map[string]any{"roomId": roomID}, &res)
+	if res.Share == nil {
+		return TogetherTotals{}, err
+	}
+	return *res.Share, err
 }
 
 // TogetherInvite asks user, by a private message from NetEase, to join.

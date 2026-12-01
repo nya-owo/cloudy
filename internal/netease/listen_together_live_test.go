@@ -154,7 +154,7 @@ func TestTogetherLive(t *testing.T) {
 		}
 		TogetherSync(id)
 	case "end":
-		if err := TogetherEnd(current()); err != nil {
+		if _, err := TogetherEnd(current()); err != nil {
 			t.Fatal(err)
 		}
 	default:
@@ -170,7 +170,7 @@ func watchTogether(t *testing.T, room string, me, song int64, d time.Duration, s
 	end := time.Now().Add(d)
 	var lastSync, lastMembers string
 	beat, nextBeat, nextStatus := 30*time.Second, time.Now().Add(5*time.Second), time.Now()
-	playing, progress := false, time.Duration(0)
+	playing, progress, skew := false, time.Duration(0), time.Duration(0)
 	for time.Now().Before(end) {
 		if time.Now().After(nextStatus) {
 			st, err := TogetherStatus()
@@ -205,11 +205,11 @@ func watchTogether(t *testing.T, room string, me, song int64, d time.Duration, s
 			if s := string(b); s != lastSync {
 				lastSync = s
 				if c := snap.Command; c != nil {
-					say("COMMAND by %d %s %s song %d (from %d) at %s, now %s, clientSeq %d serverSeq %d (%s ago)",
+					say("COMMAND by %d %s %s song %d (from %d) at %s, now %s, clientSeq %d serverSeq %d (%s ago, server %+v)",
 						c.UserID, c.CommandType, c.PlayStatus, c.TargetSongID, c.FormerSongID,
-						time.Duration(c.Progress)*time.Millisecond, c.Position(time.Now()).Round(time.Second),
-						c.ClientSeq, c.ServerSeq, time.Since(time.UnixMilli(c.ServerSeq)).Round(time.Millisecond))
-					song, playing, progress = int64(c.TargetSongID), c.PlayStatus == TogetherPlay, c.Position(time.Now())
+						time.Duration(c.Progress)*time.Millisecond, c.Position(time.Now().Add(skew)).Round(time.Second),
+						c.ClientSeq, c.ServerSeq, time.Since(time.UnixMilli(c.ServerSeq)).Round(time.Millisecond), skew.Round(time.Millisecond))
+					song, playing, progress = int64(c.TargetSongID), c.PlayStatus == TogetherPlay, c.Position(time.Now().Add(skew))
 				}
 				if l := snap.List; l != nil {
 					say("LIST mode %s versions %v display %v random %v", l.Mode, l.Versions, l.Display, l.Random)
@@ -217,7 +217,12 @@ func watchTogether(t *testing.T, room string, me, song int64, d time.Duration, s
 			}
 		}
 		if time.Now().After(nextBeat) && song > 0 {
-			next, err := TogetherHeartbeat(room, song, playing, progress)
+			sent := time.Now()
+			b, err := TogetherHeartbeat(room, song, playing, progress)
+			next := b.Next
+			if !b.Server.IsZero() {
+				skew = b.Server.Sub(sent.Add(time.Since(sent) / 2))
+			}
 			if err != nil {
 				say("heartbeat: %v", err)
 			} else if next > 0 {
