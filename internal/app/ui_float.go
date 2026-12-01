@@ -119,7 +119,7 @@ func (a *app) applyDeskLyrics() {
 				a.desk.placedSet = false
 				// Where they are left is where the window is with the
 				// tools over them (desk_edge.go).
-				s.DeskX, s.DeskY = b.X, b.Y-deskShift(a.deskToolsUnder())
+				s.DeskX, s.DeskY = b.X, b.Y-a.deskShiftNow()
 				a.placeDeskMore()
 				a.deskSettleSoon()
 			}
@@ -189,91 +189,52 @@ func (a *app) fitDeskSize() {
 		// A flyout made another size goes back by its anchor, the tray's
 		// icon: put where it was, kept on its screen.
 		a.deskWin.SetSize(w, h)
-		x, y, below := a.deskFitSpot(b.X, b.Y-deskShift(a.deskToolsUnder()), false)
-		a.setDeskToolsUnder(below)
-		a.placeDesk(x, y+deskShift(below))
+		x, y, p := a.deskFitSpot(b.X, b.Y-a.deskShiftNow(), false)
+		a.setDeskPlace(p)
+		a.placeDesk(x, y+deskShift(false, p.side))
 		a.placeDeskMore()
 	}
 }
 
-// deskSpot returns where the lyrics' window goes, left at x, y (as
-// desk_edge.go has it, with the tools over them), and puts their tools under
-// them if it goes by the screen's top.
+// deskSpot returns where the lyrics' window goes, left at x, y (DeskX,
+// DeskY, desk_edge.go), and puts their tools on the side of them toward the
+// screen's middle.
 func (a *app) deskSpot(x, y int) (int, int) {
+	v := a.settings.DeskVertical
 	w, h := a.deskSize()
-	if a.settings.DeskVertical && x == 0 && y == 0 && mygo.App.IsReady() {
+	if v && x == 0 && y == 0 && mygo.App.IsReady() {
 		// Standing, they start at the right of the screen, in the middle.
 		wa := mygo.Screen.PrimaryDisplay().WorkArea
-		return wa.X + wa.Width - w - 40, wa.Y + (wa.Height-h)/2
+		x, y = wa.X+wa.Width-w-40, wa.Y+(wa.Height-h)/2-deskShift(true, deskToolsLeft)
 	}
-	nx, ny, below := a.deskFitSpot(x, y, a.settings.DeskVertical)
-	if a.settings.DeskVertical {
-		return nx, ny
-	}
-	a.setDeskToolsUnder(below)
-	return nx, ny + deskShift(below)
+	nx, ny, p := a.deskFitSpot(x, y, v)
+	a.setDeskPlace(p)
+	return nx, ny + deskShift(v, p.side)
 }
 
-// deskFitSpot returns where the lyrics' window, lying or standing, goes,
-// left at x, y: there, if what of them shows is on a screen, or brought
-// just as far as that needs, and whether their tools go under them for it.
-// Both places are those of the window with the tools over the lyrics
-// (desk_edge.go). The window is far larger than they are, and clear around
-// them; brought on the screen whole, lyrics left by its edge moved away
-// from it as they were locked (1.3.9).
-func (a *app) deskFitSpot(x, y int, vertical bool) (int, int, bool) {
+// deskFitSpot returns where the lyrics, lying or standing, left at x, y
+// (DeskX, DeskY), go: there, if what of them shows is on a screen, or brought
+// just as far as that needs; and where their tools go for it (desk_edge.go).
+// The window is far larger than they are, and clear around them; brought on
+// the screen whole, lyrics left by its edge moved away from it as they were
+// locked (1.3.9).
+func (a *app) deskFitSpot(x, y int, vertical bool) (int, int, deskPlace) {
 	w, h := deskW, deskH+a.deskExtraH()
+	first := deskPlace{side: deskToolsOver}
 	if vertical {
 		w, h = deskVW, deskVH
+		first.side = deskToolsLeft
 	}
 	if !mygo.App.IsReady() || (x == 0 && y == 0) {
 		x, y := spot(x, y, w, h, 40)
-		return x, y, false
+		return x, y, first
 	}
-	body, tools := a.deskKeepParts(vertical, w)
-	if nx, ny, below, ok := deskFit(screenAreas(), x, y, w, h, body, tools, vertical); ok {
-		return nx, ny, below
+	tw, th := a.deskToolsSize(vertical)
+	if nx, ny, p, ok := deskFit(screenAreas(), x, y, w, h, a.deskBodyRect(vertical, w), tw, th, vertical); ok {
+		return nx, ny, p
 	}
 	x, y = spot(0, 0, w, h, 40)
-	return x, y, false
-}
-
-// deskKeep is what of the lyrics shows in their window, w wide, lying or
-// standing, with their tools over them.
-func (a *app) deskKeep(vertical bool, w int) ui.Rect {
-	return unionRect(a.deskKeepParts(vertical, w))
-}
-
-// deskKeepParts is where the lyrics are in their window, w wide, lying or
-// standing, and their tools, the tools over them: as laid out last, or as
-// they show at first if not laid out so yet.
-func (a *app) deskKeepParts(vertical bool, w int) (body, tools ui.Rect) {
-	// The whole capsule of tools, its lock and close at its ends: kept by
-	// its middle only, standing lyrics left by the screen's right edge had
-	// them off it, and could not be locked there (a viewer, 1.4.0).
-	tw := float32(300)
-	if vertical {
-		tw = 230
-	}
-	laid := a.deskWin != nil && a.desk.vertical == vertical
-	under := laid && a.deskToolsUnder()
-	tools = ui.Rect{X: float32(w)/2 - tw/2, Y: deskToolsRoom - 35, W: tw, H: 30}
-	if t := a.desk.toolsAt; t.W > 0 && laid {
-		tools.X, tools.W = t.X, t.W
-		if !under {
-			tools = t
-		}
-	}
-	if b := a.desk.bodyAt; b.W > 0 && laid {
-		if under {
-			b.Y += float32(deskShift(true))
-		}
-		return b, tools
-	}
-	if vertical {
-		return ui.Rect{X: float32(w)/2 - 40, Y: deskToolsRoom, W: 80, H: 300}, tools
-	}
-	return ui.Rect{X: float32(w)/2 - 160, Y: deskToolsRoom, W: 320, H: 70}, tools
+	return x, y, first
 }
 
 // setDeskVertical stands the lyrics up or lays them down: their window is
@@ -303,15 +264,18 @@ func (a *app) setDeskVertical(v bool) {
 		w, h = deskW, deskH+a.deskExtraH()
 	}
 	to := mygo.Rectangle{Width: w, Height: h}
-	var below bool
-	to.X, to.Y, below = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2, v)
-	// Lying, with the tools under them by the screen's top, the window is
-	// lower for the same place (deskSpot puts them there as it is made).
-	a.desk.turnShift = 0
-	if !v {
-		a.desk.turnShift = deskShift(below)
-		to.Y += a.desk.turnShift
+	// Around the middle of the window it was, its tools toward the screen's
+	// middle: the window is as much lower than where the lyrics are left
+	// (DeskY) as their tools' side has it (deskSpot puts them there as it
+	// is made).
+	var p deskPlace
+	guess := 0 // lying, with the tools over them as they first are
+	if v {
+		guess = deskShift(true, deskToolsLeft)
 	}
+	to.X, to.Y, p = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2-guess, v)
+	a.desk.turnShift = deskShift(v, p.side)
+	to.Y += a.desk.turnShift
 	// The characters take over from the window before it goes: they show
 	// where it showed them until their own window is up, and only then is
 	// the window made again (finishDeskTurn), with no frame of nothing.
@@ -354,11 +318,9 @@ func (a *app) deskSettleSoon() {
 			return
 		}
 		b := a.deskWin.Bounds()
-		under := a.deskToolsUnder()
-		x, y, below := a.deskFitSpot(b.X, b.Y-deskShift(under), a.desk.vertical)
-		below = below && !a.desk.vertical
-		if wy := y + deskShift(below); x != b.X || wy != b.Y || below != under {
-			a.setDeskToolsUnder(below)
+		x, y, p := a.deskFitSpot(b.X, b.Y-a.deskShiftNow(), a.desk.vertical)
+		if wy := y + deskShift(a.desk.vertical, p.side); x != b.X || wy != b.Y || p != a.desk.place {
+			a.setDeskPlace(p)
 			a.placeDesk(x, wy)
 			s := &a.settings
 			s.DeskX, s.DeskY = x, y
@@ -523,10 +485,8 @@ func (a *app) deskView(c *ui.Context) {
 	// than in the middle: the tools stay just over them however many lines
 	// or how large, and the line sung stays put as the one under it comes
 	// and goes.
-	top := float32(deskToolsRoom)
-	if !s.DeskVertical {
-		top = a.deskBodyTop() // under the tools, or over them by the screen's top
-	}
+	// Under the tools, or with them beside or under (desk_edge.go).
+	top := a.deskBodyTop()
 	root := ui.Column(c.Key("desk")).Fill().AlignItems(ui.Center).Padding(top, 24, 0, 24)
 	// Letting the pointer through, the window may hear of it leaving late.
 	over := root.Hovered() && !a.desk.through
@@ -916,18 +876,42 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 			style = i
 		}
 	}
+	// They come in from the lyrics' side, on the side of them toward the
+	// screen's middle (desk_edge.go).
 	pose := ui.Pose{Y: 6, Scale: 0.96, Fade: 1}
-	if a.deskToolsUnder() {
-		pose.Y = -6 // from the lyrics, over them
+	switch a.desk.place.side {
+	case deskToolsUnder:
+		pose.Y = -6
+	case deskToolsLeft:
+		pose.X, pose.Y = 6, 0
+	case deskToolsRight:
+		pose.X, pose.Y = -6, 0
 	}
 	if shown {
 		pose = ui.Pose{}
 	}
 	fade := ui.Animation{Duration: 120 * time.Millisecond}
-	// As wide as the window, as the lyrics are centered in it: the capsule
-	// centers over them, and the pointer goes through the rest to drag them.
-	ui.Row(c.Key("tools-row")).Absolute().Top(a.deskToolsTop()).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-		bar := ui.Row(c.Key("tools")).Height(30).Padding(2).Gap(1).Radius(999).AlignItems(ui.Center).
+	vertical := a.desk.vertical
+	at := a.deskToolsNow()
+	var holder ui.Element
+	if vertical {
+		// Standing, a column of them beside the lyrics.
+		holder = ui.Box(c.Key("tools-row")).Absolute().Left(at.X).Top(at.Y).PassThrough()
+	} else {
+		// As wide as the window, as the lyrics are centered in it: the
+		// capsule centers over them or under them, slid along to stay on the
+		// screen, and the pointer goes through the rest to drag them.
+		n := a.desk.place.nudge
+		holder = ui.Row(c.Key("tools-row")).Absolute().Top(at.Y).Left(2 * max(n, 0)).Right(2 * max(-n, 0)).Justify(ui.Center).PassThrough()
+	}
+	holder.Children(func() {
+		var bar ui.Element
+		if vertical {
+			bar = ui.Column(c.Key("tools")).Width(deskToolsThick)
+		} else {
+			bar = ui.Row(c.Key("tools")).Height(deskToolsThick)
+		}
+		bar.Padding(2).Gap(1).Radius(999).AlignItems(ui.Center).
 			Background(a.miniSurface().Alpha(0.94)).Border(1, white.Alpha(0.14)).Shadow(0, 6, 16, -6, ui.RGBA(0, 0, 0, 0.5))
 		a.desk.toolsAt = bar.LayoutBounds()
 		bar.AnimatePose(pose, ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.18}})
@@ -952,7 +936,13 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 				}
 				return b
 			}
-			rule := func() { ui.Box(c).Size(1, 14).Margin(0, 4).Background(white.Alpha(0.14)) }
+			rule := func() {
+				if vertical {
+					ui.Box(c).Size(14, 1).Margin(4, 0).Background(white.Alpha(0.14))
+					return
+				}
+				ui.Box(c).Size(1, 14).Margin(0, 4).Background(white.Alpha(0.14))
+			}
 			hover := white.Alpha(0.12)
 
 			// The style: a dot of its colors, the words' on what they lie on
