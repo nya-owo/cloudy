@@ -298,6 +298,8 @@ func (a *app) automationWindow(name string) (*mygo.Window, error) {
 		w = a.miniWin
 	case "lyrics":
 		w = a.deskWin
+	case "mini-panel":
+		w = a.more.miniMore.win
 	default:
 		return nil, fmt.Errorf("unknown window %q", name)
 	}
@@ -483,7 +485,7 @@ func (a *app) automationState() automationState {
 	for _, track := range queue[:min(len(queue), 100)] {
 		out.Queue = append(out.Queue, describe(track))
 	}
-	for _, name := range []string{"main", "mini", "lyrics"} {
+	for _, name := range []string{"main", "mini", "mini-panel", "lyrics"} {
 		if w, err := a.automationWindow(name); err == nil {
 			x, y := w.AutomationSize()
 			out.Windows = append(out.Windows, automationWindow{Name: name, Title: w.Title(), Width: x, Height: y, Visible: w.IsVisible(), Minimized: w.IsMinimized()})
