@@ -29,7 +29,7 @@ func (a *app) songActions(tr *netease.Track, pid int64) [][]menuAction {
 	song := *tr
 	next := menuAction{label: "下一首播放", icon: iconNext, do: func() { a.playNext([]netease.Track{song}) }}
 	if tr.ProgramID != 0 {
-		return a.withCoverAction(append([][]menuAction{{next}}, a.programActions(tr)...), tr)
+		return a.withCoverAction(append([][]menuAction{a.withComments([]menuAction{next}, song)}, a.programActions(tr)...), tr)
 	}
 	a.loadDownloads(false)
 	save := menuAction{label: "下载到本机", icon: iconDownload, do: func() { a.startDownload(song) }}
@@ -43,7 +43,7 @@ func (a *app) songActions(tr *netease.Track, pid int64) [][]menuAction {
 		}}
 	}
 	groups := [][]menuAction{
-		{next},
+		a.withComments([]menuAction{next}, song),
 		{
 			{label: "复制歌名", icon: iconCopy, do: func() { copyText(tr.Name) }},
 			{label: "复制歌名和歌手", icon: iconCopy, do: func() { copyText(tr.Name + " - " + tr.ArtistNames()) }},
