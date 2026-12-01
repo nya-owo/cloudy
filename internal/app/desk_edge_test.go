@@ -2,13 +2,14 @@ package app
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 // The lyrics go right up to any edge of the screen, their tools on the side of
-// them toward its middle, kept on it whole (#109).
+// them toward its middle, deskToolsGap from them, kept on it whole (#109).
 func TestDeskLyricsReachEveryEdge(t *testing.T) {
 	areas := []mygo.Rectangle{{X: 0, Y: 0, Width: 1920, Height: 1040}}
 	type want struct {
@@ -18,13 +19,11 @@ func TestDeskLyricsReachEveryEdge(t *testing.T) {
 	}
 	check := func(name string, vertical bool, body ui.Rect, x, y int, w want) {
 		t.Helper()
-		ww, wh := deskW, deskH+36
-		tw, th := float32(300), float32(deskToolsThick)
+		tw, th, cur := float32(300), float32(deskToolsThick), deskToolsOver
 		if vertical {
-			ww, wh = deskVW, deskVH
-			tw, th = deskToolsThick, 230
+			tw, th, cur = deskToolsThick, 230, deskToolsLeft
 		}
-		nx, ny, p, ok := deskFit(areas, x, y, ww, wh, body, tw, th, vertical)
+		nx, ny, p, ok := deskFit(areas, x, y, body, tw, th, vertical, cur)
 		if !ok {
 			t.Fatalf("%s: no area", name)
 		}
@@ -33,14 +32,14 @@ func TestDeskLyricsReachEveryEdge(t *testing.T) {
 			t.Errorf("%s: lyrics at %d, %d, tools %v nudged %v; want %d, %d, %v nudged %v", name, bx, by, p.side, p.nudge, w.x, w.y, w.side, w.nudge)
 		}
 		// The window as it is laid out: the body where it was said, and the
-		// tools whole on the screen.
+		// tools deskToolsGap from it, whole on the screen.
 		b := body
-		b.Y = deskBodyTop(vertical, p.side)
-		wy := ny + deskShift(vertical, p.side)
+		b.Y = deskBodyTop(vertical)
+		wy := ny + deskShift(vertical)
 		if got := wy + int(b.Y); got != by {
 			t.Errorf("%s: the body hangs at %d in its window, at %d on the screen", name, got, by)
 		}
-		tr := deskToolsRect(ww, wh, b, p.side, tw, th)
+		tr := deskToolsRect(b, p.side, tw, th)
 		tx, ty := float32(nx)+tr.X, float32(wy)+tr.Y
 		if vertical {
 			ty += p.nudge
@@ -49,6 +48,15 @@ func TestDeskLyricsReachEveryEdge(t *testing.T) {
 		}
 		if tx < 0 || ty < 0 || tx+tr.W > 1920 || ty+tr.H > 1040 {
 			t.Errorf("%s: tools at %v, %v off the screen", name, tx, ty)
+		}
+		gap := map[deskSide]float32{
+			deskToolsOver:  b.Y - (tr.Y + tr.H),
+			deskToolsUnder: tr.Y - (b.Y + b.H),
+			deskToolsLeft:  b.X - (tr.X + tr.W),
+			deskToolsRight: tr.X - (b.X + b.W),
+		}[p.side]
+		if gap != deskToolsGap {
+			t.Errorf("%s: tools %v from the lyrics", name, gap)
 		}
 	}
 	line := ui.Rect{X: 300, W: 320, H: 70}
@@ -78,7 +86,29 @@ func TestDeskLyricsReachEveryEdge(t *testing.T) {
 	check("short column by the foot", true, low, -100, 1000-deskToolsRoom, want{0, 940, deskToolsRight, -130})
 }
 
-// The tools are drawn on the side of the lyrics deskPlace says.
+// Dragged about the screen's middle, the tools stay on their side until the
+// lyrics are deskSideSlack past it, and do not flip back and forth.
+func TestDeskToolsKeepTheirSideAboutTheMiddle(t *testing.T) {
+	area := mygo.Rectangle{Width: 1920, Height: 1040}
+	at := func(mid float32) ui.Rect { return ui.Rect{X: 800, Y: mid - 35, W: 320, H: 70} }
+	for _, c := range []struct {
+		mid       float32
+		cur, want deskSide
+	}{
+		{520 + 10, deskToolsUnder, deskToolsUnder},
+		{520 + deskSideSlack + 1, deskToolsUnder, deskToolsOver},
+		{520 - 10, deskToolsOver, deskToolsOver},
+		{520 - deskSideSlack - 1, deskToolsOver, deskToolsUnder},
+	} {
+		if got := deskSideFor(area, at(c.mid), false, c.cur); got != c.want {
+			t.Errorf("lyrics' middle at %v, tools %v: went %v, want %v", c.mid, c.cur, got, c.want)
+		}
+	}
+}
+
+// The tools are drawn on the side of the lyrics deskPlace says, deskToolsGap
+// from them; going over to the other side, the capsule there grows in as the
+// other leaves, and the lyrics stay where they are.
 func TestDeskToolsOnEverySide(t *testing.T) {
 	for _, c := range []struct {
 		vertical bool
@@ -87,7 +117,7 @@ func TestDeskToolsOnEverySide(t *testing.T) {
 		a := newTestApp()
 		a.settings.DeskLyrics = true
 		a.desk.vertical, a.desk.place = c.vertical, deskPlace{side: c.side}
-		w, h := deskW, deskH+a.deskExtraH()
+		w, h := deskW, a.deskLieH()
 		body := ui.Rect{X: float32(w)/2 - 160, W: 320, H: 70}
 		if c.vertical {
 			w, h = deskVW, deskVH
@@ -95,28 +125,28 @@ func TestDeskToolsOnEverySide(t *testing.T) {
 		}
 		body.Y = a.deskBodyTop()
 		a.desk.bodyAt = body
+		shown := false
 		tt := ui.NewTester(func(ctx *ui.Context) {
-			a.deskTools(ctx, a.deskLookOf(a.settings.DeskStyle), true)
+			a.deskTools(ctx, a.deskLookOf(a.settings.DeskStyle), shown)
 		}, w, h)
 		tt.Frame()
-		tt.Frame()
+		shown = true
+		for range 30 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
 		got := a.desk.toolsAt
 		if got.W == 0 {
 			t.Fatalf("%v: no tools laid out", c.side)
 		}
-		ok := true
-		switch c.side {
-		case deskToolsOver:
-			ok = got.Y+got.H <= body.Y
-		case deskToolsUnder:
-			ok = got.Y >= body.Y+body.H && got.Y+got.H <= float32(h)
-		case deskToolsLeft:
-			ok = got.X+got.W <= body.X && got.H > got.W
-		case deskToolsRight:
-			ok = got.X >= body.X+body.W && got.X+got.W <= float32(w) && got.H > got.W
-		}
-		if !ok {
-			t.Errorf("%v: tools at %v, the lyrics at %v, in a window %dx%d", c.side, got, body, w, h)
+		gap := map[deskSide]float32{
+			deskToolsOver:  body.Y - (got.Y + got.H),
+			deskToolsUnder: got.Y - (body.Y + body.H),
+			deskToolsLeft:  body.X - (got.X + got.W),
+			deskToolsRight: got.X - (body.X + body.W),
+		}[c.side]
+		if gap < deskToolsGap-0.5 || gap > deskToolsGap+0.5 || got.X < 0 || got.Y < 0 || got.X+got.W > float32(w) || got.Y+got.H > float32(h) {
+			t.Errorf("%v: tools at %v, %v from the lyrics at %v, in a window %dx%d", c.side, got, gap, body, w, h)
 		}
 	}
 }

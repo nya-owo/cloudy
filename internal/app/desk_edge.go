@@ -16,11 +16,13 @@ import (
 // screen; along it, the tools slide back onto the screen as far as they would
 // leave it (deskPlace.nudge).
 //
-// Where the lyrics are left (settings DeskX, DeskY) is where their window
-// would be with the lyrics deskToolsRoom under its top, as lying lyrics with
-// their tools over them always were: the lyrics' top is that far under DeskY,
-// whichever side their tools are on, and settings from before still put them
-// where they were.
+// The lyrics stay where they are in their window whichever side their tools
+// are on: the window has room for the tools all around them, and the tools
+// alone move, deskToolsGap from the lyrics however large they are. Lying,
+// the lyrics hang deskToolsRoom under the window's top; standing,
+// deskBodyPad. Where they are left (settings DeskX, DeskY) is where a window
+// would be with them deskToolsRoom under its top, as lying lyrics always
+// were: standing ones' window is deskShift(true) lower than DeskY.
 
 // A deskSide is the side of the lyrics their tools are on.
 type deskSide uint8
@@ -39,41 +41,41 @@ type deskPlace struct {
 	nudge float32
 }
 
-// deskBodyPad is how far under the window's top the lyrics hang when their
-// tools are not over them.
-const deskBodyPad = 6
-
-// deskToolsGap is the room between the lyrics and tools beside them, and
-// deskToolsThick how thick the tools' capsule is.
 const (
-	deskToolsGap   = 6
-	deskToolsThick = 30
+	deskBodyPad    = 6  // standing lyrics under their window's top
+	deskToolsGap   = 8  // between the lyrics and their tools, any side
+	deskToolsThick = 30 // how thick the tools' capsule is
+	// deskSideSlack is how far past the screen's middle the lyrics go before
+	// their tools go over to its other side: dragged about the middle, they
+	// would flip back and forth.
+	deskSideSlack = 24
 )
 
-// deskBodyTop is how far under its window's top lyrics hang, standing or
-// lying, their tools on side.
-func deskBodyTop(vertical bool, side deskSide) float32 {
-	if !vertical && side == deskToolsOver {
-		return deskToolsRoom
+// deskBodyTop is how far under their window's top lyrics hang, standing or
+// lying.
+func deskBodyTop(vertical bool) float32 {
+	if vertical {
+		return deskBodyPad
 	}
-	return deskBodyPad
+	return deskToolsRoom
 }
 
-// deskShift is how much lower than where the lyrics were left (DeskY) their
-// window is, standing or lying, their tools on side.
-func deskShift(vertical bool, side deskSide) int {
-	return int(deskToolsRoom - deskBodyTop(vertical, side))
+// deskShift is how much lower than where the lyrics are left (DeskY) their
+// window is.
+func deskShift(vertical bool) int {
+	return int(deskToolsRoom - deskBodyTop(vertical))
 }
 
 // deskShiftNow is deskShift for the lyrics' window as it is.
-func (a *app) deskShiftNow() int {
-	return deskShift(a.desk.vertical, a.desk.place.side)
-}
+func (a *app) deskShiftNow() int { return deskShift(a.desk.vertical) }
 
 // deskBodyTop is how far under the window's top the lyrics hang now.
-func (a *app) deskBodyTop() float32 {
-	return deskBodyTop(a.desk.vertical, a.desk.place.side)
-}
+func (a *app) deskBodyTop() float32 { return deskBodyTop(a.desk.vertical) }
+
+// deskLieH is how tall the lying lyrics' window is: room for the lyrics at
+// their largest, the reading over them (deskExtraH), and their tools over or
+// under them.
+func (a *app) deskLieH() int { return deskH + a.deskExtraH() + deskToolsRoom }
 
 // setDeskPlace puts the tools where p says, and draws the window again for it.
 func (a *app) setDeskPlace(p deskPlace) {
@@ -86,34 +88,48 @@ func (a *app) setDeskPlace(p deskPlace) {
 	}
 }
 
-// deskToolsRect is where the tools' capsule is in a window w×h of lyrics
-// lying or standing at body, on side, before it slides (deskPlace.nudge):
-// tw×th is how large the capsule is.
-func deskToolsRect(w, h int, body ui.Rect, side deskSide, tw, th float32) ui.Rect {
+// deskToolsRect is where the tools' capsule, tw×th, is beside lyrics at body,
+// on side, before it slides along (deskPlace.nudge).
+func deskToolsRect(body ui.Rect, side deskSide, tw, th float32) ui.Rect {
+	cx := body.X + body.W/2 - tw/2
 	switch side {
 	case deskToolsUnder:
-		return ui.Rect{X: float32(w)/2 - tw/2, Y: float32(h) - deskToolsRoom + 5, W: tw, H: th}
+		return ui.Rect{X: cx, Y: body.Y + body.H + deskToolsGap, W: tw, H: th}
 	case deskToolsLeft:
 		return ui.Rect{X: body.X - deskToolsGap - tw, Y: body.Y, W: tw, H: th}
 	case deskToolsRight:
 		return ui.Rect{X: body.X + body.W + deskToolsGap, Y: body.Y, W: tw, H: th}
 	}
-	return ui.Rect{X: float32(w)/2 - tw/2, Y: deskToolsRoom - 35, W: tw, H: th}
+	return ui.Rect{X: cx, Y: body.Y - deskToolsGap - th, W: tw, H: th}
+}
+
+// deskSides are the sides the tools may be on, lying or standing.
+func deskSides(vertical bool) [2]deskSide {
+	if vertical {
+		return [2]deskSide{deskToolsLeft, deskToolsRight}
+	}
+	return [2]deskSide{deskToolsOver, deskToolsUnder}
 }
 
 // deskSideFor is the side for lyrics lying or standing at body, a rectangle on
-// the screen, in area: toward the screen's middle.
-func deskSideFor(area mygo.Rectangle, body ui.Rect, vertical bool) deskSide {
+// the screen, in area: toward the screen's middle. From cur, the side they
+// are on, they go over only once the lyrics are deskSideSlack past it.
+func deskSideFor(area mygo.Rectangle, body ui.Rect, vertical bool, cur deskSide) deskSide {
+	at, mid := body.Y+body.H/2, float32(area.Y)+float32(area.Height)/2
+	near, far := deskToolsUnder, deskToolsOver // the side in the first half, the other
 	if vertical {
-		if body.X+body.W/2 < float32(area.X)+float32(area.Width)/2 {
-			return deskToolsRight
-		}
-		return deskToolsLeft
+		at, mid = body.X+body.W/2, float32(area.X)+float32(area.Width)/2
+		near, far = deskToolsRight, deskToolsLeft
 	}
-	if body.Y+body.H/2 < float32(area.Y)+float32(area.Height)/2 {
-		return deskToolsUnder
+	switch {
+	case cur == near && at < mid+deskSideSlack:
+		return near
+	case cur == far && at > mid-deskSideSlack:
+		return far
+	case at < mid:
+		return near
 	}
-	return deskToolsOver
+	return far
 }
 
 // areaOf is the area r is in: the one its middle is in, or the one it has
@@ -136,25 +152,34 @@ func areaOf(areas []mygo.Rectangle, r ui.Rect) int {
 
 func clampF(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
 
-// deskFit places lyrics left at x, y (DeskX, DeskY), in a window w×h, lying
-// or standing: body is where they are in their window across (its X and W)
-// and how tall, tw×th how large their tools are. Their tools go toward the
-// middle of the screen they are on, and the lyrics with that side of them
-// are brought onto it as little as it takes; the tools slide along to stay
-// on it. It returns where the lyrics go, again as DeskX, DeskY, and where
-// their tools are; ok is false if no area has them.
-func deskFit(areas []mygo.Rectangle, x, y, w, h int, body ui.Rect, tw, th float32, vertical bool) (nx, ny int, p deskPlace, ok bool) {
-	on := ui.Rect{X: float32(x) + body.X, Y: float32(y + deskToolsRoom), W: body.W, H: body.H}
+// deskNudge is how far tools at r, on the screen, slide along their side to
+// stay in area: across for lying lyrics, up or down for standing ones.
+func deskNudge(area mygo.Rectangle, r ui.Rect, vertical bool) float32 {
+	if vertical {
+		return clampF(r.Y, float32(area.Y), float32(area.Y+area.Height)-r.H) - r.Y
+	}
+	return clampF(r.X, float32(area.X), float32(area.X+area.Width)-r.W) - r.X
+}
+
+// deskFit places lyrics left at x, y (DeskX, DeskY), lying or standing: body
+// is where they are in their window across (its X and W) and how tall, tw×th
+// how large their tools are, and cur the side the tools are on. The tools go
+// toward the middle of the screen the lyrics are on, and the lyrics with that
+// side of them are brought onto it as little as it takes; the tools slide
+// along to stay on it. It returns where the lyrics go, again as DeskX, DeskY,
+// and where their tools are; ok is false if no area has them.
+func deskFit(areas []mygo.Rectangle, x, y int, body ui.Rect, tw, th float32, vertical bool, cur deskSide) (nx, ny int, p deskPlace, ok bool) {
+	b := body
+	b.Y = deskBodyTop(vertical)
+	wx, wy := float32(x), float32(y+deskShift(vertical))
+	on := ui.Rect{X: wx + b.X, Y: wy + b.Y, W: b.W, H: b.H}
 	i := areaOf(areas, on)
 	if i < 0 {
-		return x, y, deskPlace{}, false
+		return x, y, deskPlace{side: cur}, false
 	}
 	area := areas[i]
-	p.side = deskSideFor(area, on, vertical)
-	top := deskBodyTop(vertical, p.side)
-	b := body
-	b.Y = top
-	tools := deskToolsRect(w, h, b, p.side, tw, th)
+	p.side = deskSideFor(area, on, vertical, cur)
+	tools := deskToolsRect(b, p.side, tw, th)
 	// What is kept on the screen: the lyrics, and their tools across from
 	// them, not along.
 	keep := b
@@ -165,28 +190,45 @@ func deskFit(areas []mygo.Rectangle, x, y, w, h int, body ui.Rect, tw, th float3
 		y0, y1 := min(b.Y, tools.Y), max(b.Y+b.H, tools.Y+tools.H)
 		keep.Y, keep.H = y0, y1-y0
 	}
-	wx, wy := float32(x), float32(y+deskToolsRoom)-top
-	ax0, ay0 := float32(area.X), float32(area.Y)
-	ax1, ay1 := float32(area.X+area.Width), float32(area.Y+area.Height)
-	kx := clampF(wx+keep.X, ax0, ax1-float32(math.Ceil(float64(keep.W))))
-	ky := clampF(wy+keep.Y, ay0, ay1-float32(math.Ceil(float64(keep.H))))
+	kx := clampF(wx+keep.X, float32(area.X), float32(area.X+area.Width)-float32(math.Ceil(float64(keep.W))))
+	ky := clampF(wy+keep.Y, float32(area.Y), float32(area.Y+area.Height)-float32(math.Ceil(float64(keep.H))))
 	wx, wy = kx-keep.X, ky-keep.Y
-	if vertical {
-		ty := wy + tools.Y
-		p.nudge = clampF(ty, ay0, ay1-tools.H) - ty
-	} else {
-		tx := wx + tools.X
-		p.nudge = clampF(tx, ax0, ax1-tools.W) - tx
-	}
+	tools.X, tools.Y = tools.X+wx, tools.Y+wy
+	p.nudge = deskNudge(area, tools, vertical)
 	nx = int(math.Round(float64(wx)))
-	ny = int(math.Round(float64(wy+top))) - deskToolsRoom
+	ny = int(math.Round(float64(wy))) - deskShift(vertical)
 	return nx, ny, p, true
+}
+
+// deskPlaceAt is where the tools of the lyrics' window at win go, as it is:
+// for the tools to go over to the other side as the lyrics are dragged across
+// the screen's middle, and slide along as they are dragged past its edge,
+// without the lyrics moving.
+func (a *app) deskPlaceAt(areas []mygo.Rectangle, win mygo.Rectangle) (deskPlace, bool) {
+	v := a.desk.vertical
+	w := deskW
+	if v {
+		w = deskVW
+	}
+	b := a.deskBodyRect(v, w)
+	b.Y = deskBodyTop(v)
+	on := ui.Rect{X: float32(win.X) + b.X, Y: float32(win.Y) + b.Y, W: b.W, H: b.H}
+	i := areaOf(areas, on)
+	if i < 0 {
+		return a.desk.place, false
+	}
+	p := deskPlace{side: deskSideFor(areas[i], on, v, a.desk.place.side)}
+	tw, th := a.deskToolsSize(v)
+	tools := deskToolsRect(b, p.side, tw, th)
+	tools.X, tools.Y = tools.X+float32(win.X), tools.Y+float32(win.Y)
+	p.nudge = deskNudge(areas[i], tools, v)
+	return p, true
 }
 
 // deskToolsSize is how large the tools' capsule is, lying or standing: as
 // laid out last, or as it first is.
 func (a *app) deskToolsSize(vertical bool) (float32, float32) {
-	if t := a.desk.toolsAt; t.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
+	if t := a.desk.toolsAt; t.W > 0 && a.desk.vertical == vertical {
 		return t.W, t.H
 	}
 	if vertical {
@@ -198,14 +240,14 @@ func (a *app) deskToolsSize(vertical bool) (float32, float32) {
 // deskToolsNow is where the tools' capsule is in the lyrics' window now,
 // slid as far as it slides.
 func (a *app) deskToolsNow() ui.Rect {
-	w, h := deskW, deskH+a.deskExtraH()
+	w := deskW
 	if a.desk.vertical {
-		w, h = deskVW, deskVH
+		w = deskVW
 	}
 	body := a.deskBodyRect(a.desk.vertical, w)
 	body.Y = a.deskBodyTop()
 	tw, th := a.deskToolsSize(a.desk.vertical)
-	r := deskToolsRect(w, h, body, a.desk.place.side, tw, th)
+	r := deskToolsRect(body, a.deskSideNow(), tw, th)
 	if a.desk.vertical {
 		r.Y += a.desk.place.nudge
 	} else {
@@ -214,10 +256,20 @@ func (a *app) deskToolsNow() ui.Rect {
 	return r
 }
 
+// deskSideNow is the side the tools are on, one of the lyrics' window as it
+// is made, lying or standing.
+func (a *app) deskSideNow() deskSide {
+	s := deskSides(a.desk.vertical)
+	if p := a.desk.place.side; p == s[0] || p == s[1] {
+		return p
+	}
+	return s[0]
+}
+
 // deskBodyRect is where the lyrics are in their window, w wide, lying or
 // standing: as laid out last, or as they show at first.
 func (a *app) deskBodyRect(vertical bool, w int) ui.Rect {
-	if b := a.desk.bodyAt; b.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
+	if b := a.desk.bodyAt; b.W > 0 && a.desk.vertical == vertical {
 		return b
 	}
 	if vertical {

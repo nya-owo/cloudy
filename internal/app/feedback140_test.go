@@ -85,7 +85,7 @@ func TestPlainDeskTranslationFollowsTheColor(t *testing.T) {
 func TestStandingDeskKeepsItsWholeTools(t *testing.T) {
 	areas := []mygo.Rectangle{{Width: 1920, Height: 1040}}
 	body := ui.Rect{X: 100, W: 80, H: 300}
-	x, _, p, _ := deskFit(areas, 1920-180, 200, deskVW, deskVH, body, deskToolsThick, 230, true)
+	x, _, p, _ := deskFit(areas, 1920-180, 200, body, deskToolsThick, 230, true, deskToolsLeft)
 	if tools := float32(x) + body.X - deskToolsGap - deskToolsThick; p.side != deskToolsLeft || tools < 0 {
 		t.Errorf("standing by the right edge, tools %v at %v", p.side, tools)
 	}
