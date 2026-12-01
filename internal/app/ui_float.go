@@ -117,7 +117,9 @@ func (a *app) applyDeskLyrics() {
 					return
 				}
 				a.desk.placedSet = false
-				s.DeskX, s.DeskY = b.X, b.Y
+				// Where they are left is where the window is with the
+				// tools over them (desk_edge.go).
+				s.DeskX, s.DeskY = b.X, b.Y-deskShift(a.deskToolsUnder())
 				a.placeDeskMore()
 				a.deskSettleSoon()
 			}
@@ -187,12 +189,16 @@ func (a *app) fitDeskSize() {
 		// A flyout made another size goes back by its anchor, the tray's
 		// icon: put where it was, kept on its screen.
 		a.deskWin.SetSize(w, h)
-		a.placeDesk(a.deskFitSpot(b.X, b.Y, false))
+		x, y, below := a.deskFitSpot(b.X, b.Y-deskShift(a.deskToolsUnder()), false)
+		a.setDeskToolsUnder(below)
+		a.placeDesk(x, y+deskShift(below))
 		a.placeDeskMore()
 	}
 }
 
-// deskSpot returns where the lyrics' window goes, left at x, y.
+// deskSpot returns where the lyrics' window goes, left at x, y (as
+// desk_edge.go has it, with the tools over them), and puts their tools under
+// them if it goes by the screen's top.
 func (a *app) deskSpot(x, y int) (int, int) {
 	w, h := a.deskSize()
 	if a.settings.DeskVertical && x == 0 && y == 0 && mygo.App.IsReady() {
@@ -200,34 +206,48 @@ func (a *app) deskSpot(x, y int) (int, int) {
 		wa := mygo.Screen.PrimaryDisplay().WorkArea
 		return wa.X + wa.Width - w - 40, wa.Y + (wa.Height-h)/2
 	}
-	return a.deskFitSpot(x, y, a.settings.DeskVertical)
+	nx, ny, below := a.deskFitSpot(x, y, a.settings.DeskVertical)
+	if a.settings.DeskVertical {
+		return nx, ny
+	}
+	a.setDeskToolsUnder(below)
+	return nx, ny + deskShift(below)
 }
 
 // deskFitSpot returns where the lyrics' window, lying or standing, goes,
 // left at x, y: there, if what of them shows is on a screen, or brought
-// just as far as that needs. The window is far larger than they are, and
-// clear around them; brought on the screen whole, lyrics left by its edge
-// moved away from it as they were locked (1.3.9).
-func (a *app) deskFitSpot(x, y int, vertical bool) (int, int) {
+// just as far as that needs, and whether their tools go under them for it.
+// Both places are those of the window with the tools over the lyrics
+// (desk_edge.go). The window is far larger than they are, and clear around
+// them; brought on the screen whole, lyrics left by its edge moved away
+// from it as they were locked (1.3.9).
+func (a *app) deskFitSpot(x, y int, vertical bool) (int, int, bool) {
 	w, h := deskW, deskH+a.deskExtraH()
 	if vertical {
 		w, h = deskVW, deskVH
 	}
 	if !mygo.App.IsReady() || (x == 0 && y == 0) {
-		return spot(x, y, w, h, 40)
+		x, y := spot(x, y, w, h, 40)
+		return x, y, false
 	}
-	k := a.deskKeep(vertical, w)
-	kx, ky := x+int(k.X), y+int(k.Y)
-	if fx, fy, ok := fitIn(screenAreas(), kx, ky, int(math.Ceil(float64(k.W))), int(math.Ceil(float64(k.H)))); ok {
-		return x + fx - kx, y + fy - ky
+	body, tools := a.deskKeepParts(vertical, w)
+	if nx, ny, below, ok := deskFit(screenAreas(), x, y, w, h, body, tools, vertical); ok {
+		return nx, ny, below
 	}
-	return spot(0, 0, w, h, 40)
+	x, y = spot(0, 0, w, h, 40)
+	return x, y, false
 }
 
 // deskKeep is what of the lyrics shows in their window, w wide, lying or
-// standing: the lyrics as laid out last, and their tools over them, or as
-// they show at first if not laid out so yet.
+// standing, with their tools over them.
 func (a *app) deskKeep(vertical bool, w int) ui.Rect {
+	return unionRect(a.deskKeepParts(vertical, w))
+}
+
+// deskKeepParts is where the lyrics are in their window, w wide, lying or
+// standing, and their tools, the tools over them: as laid out last, or as
+// they show at first if not laid out so yet.
+func (a *app) deskKeepParts(vertical bool, w int) (body, tools ui.Rect) {
 	// The whole capsule of tools, its lock and close at its ends: kept by
 	// its middle only, standing lyrics left by the screen's right edge had
 	// them off it, and could not be locked there (a viewer, 1.4.0).
@@ -235,17 +255,25 @@ func (a *app) deskKeep(vertical bool, w int) ui.Rect {
 	if vertical {
 		tw = 230
 	}
-	tools := ui.Rect{X: float32(w)/2 - tw/2, Y: deskToolsRoom - 35, W: tw, H: 30}
-	if t := a.desk.toolsAt; t.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
-		tools = t
+	laid := a.deskWin != nil && a.desk.vertical == vertical
+	under := laid && a.deskToolsUnder()
+	tools = ui.Rect{X: float32(w)/2 - tw/2, Y: deskToolsRoom - 35, W: tw, H: 30}
+	if t := a.desk.toolsAt; t.W > 0 && laid {
+		tools.X, tools.W = t.X, t.W
+		if !under {
+			tools = t
+		}
 	}
-	if body := a.desk.bodyAt; body.W > 0 && a.deskWin != nil && a.desk.vertical == vertical {
-		return unionRect(body, tools)
+	if b := a.desk.bodyAt; b.W > 0 && laid {
+		if under {
+			b.Y += float32(deskShift(true))
+		}
+		return b, tools
 	}
 	if vertical {
-		return unionRect(tools, ui.Rect{X: float32(w)/2 - 40, Y: deskToolsRoom, W: 80, H: 300})
+		return ui.Rect{X: float32(w)/2 - 40, Y: deskToolsRoom, W: 80, H: 300}, tools
 	}
-	return unionRect(tools, ui.Rect{X: float32(w)/2 - 160, Y: deskToolsRoom, W: 320, H: 70})
+	return ui.Rect{X: float32(w)/2 - 160, Y: deskToolsRoom, W: 320, H: 70}, tools
 }
 
 // setDeskVertical stands the lyrics up or lays them down: their window is
@@ -275,7 +303,15 @@ func (a *app) setDeskVertical(v bool) {
 		w, h = deskW, deskH+a.deskExtraH()
 	}
 	to := mygo.Rectangle{Width: w, Height: h}
-	to.X, to.Y = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2, v)
+	var below bool
+	to.X, to.Y, below = a.deskFitSpot(old.X+old.Width/2-w/2, old.Y+old.Height/2-h/2, v)
+	// Lying, with the tools under them by the screen's top, the window is
+	// lower for the same place (deskSpot puts them there as it is made).
+	a.desk.turnShift = 0
+	if !v {
+		a.desk.turnShift = deskShift(below)
+		to.Y += a.desk.turnShift
+	}
 	// The characters take over from the window before it goes: they show
 	// where it showed them until their own window is up, and only then is
 	// the window made again (finishDeskTurn), with no frame of nothing.
@@ -290,7 +326,8 @@ func (a *app) setDeskVertical(v bool) {
 func (a *app) turnDesk(v bool, to mygo.Rectangle) {
 	s := &a.settings
 	s.DeskVertical = v
-	s.DeskX, s.DeskY = to.X, to.Y
+	s.DeskX, s.DeskY = to.X, to.Y-a.desk.turnShift
+	a.desk.turnShift = 0
 	// A long line slides afresh the other way: slid as far as it was
 	// across, it glided there down its column as it landed.
 	a.deskSlider = deskSlideState{}
@@ -317,8 +354,12 @@ func (a *app) deskSettleSoon() {
 			return
 		}
 		b := a.deskWin.Bounds()
-		if x, y := a.deskFitSpot(b.X, b.Y, a.desk.vertical); x != b.X || y != b.Y {
-			a.placeDesk(x, y)
+		under := a.deskToolsUnder()
+		x, y, below := a.deskFitSpot(b.X, b.Y-deskShift(under), a.desk.vertical)
+		below = below && !a.desk.vertical
+		if wy := y + deskShift(below); x != b.X || wy != b.Y || below != under {
+			a.setDeskToolsUnder(below)
+			a.placeDesk(x, wy)
 			s := &a.settings
 			s.DeskX, s.DeskY = x, y
 			a.placeDeskMore()
@@ -482,7 +523,11 @@ func (a *app) deskView(c *ui.Context) {
 	// than in the middle: the tools stay just over them however many lines
 	// or how large, and the line sung stays put as the one under it comes
 	// and goes.
-	root := ui.Column(c.Key("desk")).Fill().AlignItems(ui.Center).Padding(deskToolsRoom, 24, 0, 24)
+	top := float32(deskToolsRoom)
+	if !s.DeskVertical {
+		top = a.deskBodyTop() // under the tools, or over them by the screen's top
+	}
+	root := ui.Column(c.Key("desk")).Fill().AlignItems(ui.Center).Padding(top, 24, 0, 24)
 	// Letting the pointer through, the window may hear of it leaving late.
 	over := root.Hovered() && !a.desk.through
 	a.desk.over = over
@@ -872,13 +917,16 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 		}
 	}
 	pose := ui.Pose{Y: 6, Scale: 0.96, Fade: 1}
+	if a.deskToolsUnder() {
+		pose.Y = -6 // from the lyrics, over them
+	}
 	if shown {
 		pose = ui.Pose{}
 	}
 	fade := ui.Animation{Duration: 120 * time.Millisecond}
 	// As wide as the window, as the lyrics are centered in it: the capsule
 	// centers over them, and the pointer goes through the rest to drag them.
-	ui.Row(c.Key("tools-row")).Absolute().Top(deskToolsRoom - 35).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+	ui.Row(c.Key("tools-row")).Absolute().Top(a.deskToolsTop()).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 		bar := ui.Row(c.Key("tools")).Height(30).Padding(2).Gap(1).Radius(999).AlignItems(ui.Center).
 			Background(a.miniSurface().Alpha(0.94)).Border(1, white.Alpha(0.14)).Shadow(0, 6, 16, -6, ui.RGBA(0, 0, 0, 0.5))
 		a.desk.toolsAt = bar.LayoutBounds()
