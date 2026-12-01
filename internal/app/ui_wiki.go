@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -215,11 +216,15 @@ const wikiCoverPx = 300
 
 // wikiGrid is how many cards go in a row of the wiki pane width wide, and
 // how wide each is: those of songs and playlists, a cover and two lines.
+// Each is a whole DIP wide, rounded down: the layout puts the cards on whole
+// pixels, a fraction wider each, and a row that came out wider than the pane
+// wrapped its last card under the others. Dragging the window's edge, the
+// cards jumped between that and the rows they were meant to be in (#201).
 func wikiGrid(width float32) (int, float32) {
 	const gap, pad = 10, 2*12 + 8
 	inner := max(200, width-pad)
 	cols := max(2, min(6, int((inner+gap)/(130+gap))))
-	return cols, (inner - gap*float32(cols-1)) / float32(cols)
+	return cols, float32(math.Floor(float64((inner - gap*float32(cols-1)) / float32(cols))))
 }
 
 // wikiTile is a moment of the listener's history, as a small card: what it
