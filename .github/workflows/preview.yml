@@ -22,6 +22,9 @@ on:
         description: 用上面填的内容作为完整的更新说明（Markdown），不再列出提交标题
         type: boolean
         default: false
+      commit:
+        description: 要发布的提交（可以不填，默认是 main 上最新一个测试通过的；填了必须在 main 上、测试通过过）
+        required: false
 
 permissions:
   contents: write # the prereleases
@@ -43,9 +46,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Find the newest commit whose tests passed
+        env:
+          ASKED_COMMIT: ${{ inputs.commit }}
         run: |
-          sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch main --event push \
-            --status success --limit 1 --json headSha -q '.[0].headSha')
+          if [ -n "$ASKED_COMMIT" ]; then
+            # A commit the owner chose, as to leave out what came after it:
+            # one of main's, whose tests passed.
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ASKED_COMMIT" -q .sha)
+            on=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" -q .status)
+            if [ "$on" != ahead ] && [ "$on" != identical ]; then
+              echo "::error::$ASKED_COMMIT is not on main"
+              exit 1
+            fi
+            passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --commit "$sha" \
+              --status success --limit 1 --json headSha -q '.[0].headSha')
+            if [ "$passed" != "$sha" ]; then
+              echo "::error::the tests of $ASKED_COMMIT have not passed"
+              exit 1
+            fi
+          else
+            sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch main --event push \
+              --status success --limit 1 --json headSha -q '.[0].headSha')
+          fi
           test -n "$sha"
           echo "SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
