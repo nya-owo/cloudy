@@ -485,11 +485,16 @@ func (a *app) automationState() automationState {
 	for _, track := range queue[:min(len(queue), 100)] {
 		out.Queue = append(out.Queue, describe(track))
 	}
-	for _, name := range []string{"main", "mini", "mini-panel", "lyrics"} {
+	for _, name := range []string{"main", "mini", "lyrics"} {
 		if w, err := a.automationWindow(name); err == nil {
 			x, y := w.AutomationSize()
 			out.Windows = append(out.Windows, automationWindow{Name: name, Title: w.Title(), Width: x, Height: y, Visible: w.IsVisible(), Minimized: w.IsMinimized()})
 		}
+	}
+	// The mini window's panel, while it is open (mini_more.go).
+	if w, err := a.automationWindow("mini-panel"); err == nil {
+		x, y := w.AutomationSize()
+		out.Windows = append(out.Windows, automationWindow{Name: "mini-panel", Title: w.Title(), Width: x, Height: y, Visible: w.IsVisible(), Minimized: w.IsMinimized()})
 	}
 	return out
 }
