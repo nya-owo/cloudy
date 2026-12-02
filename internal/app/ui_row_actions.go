@@ -147,3 +147,7 @@ func (a *app) openSongComments(tr netease.Track) {
 		a.toggleSongComments(tr)
 	}
 }
+
+// commentAbout keys the line of the comments' drawer saying whose they
+// are (drawComments).
+type commentAbout struct{ text string }

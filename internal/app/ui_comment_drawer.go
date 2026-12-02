@@ -114,6 +114,3 @@ func (a *app) cmShimmer(c *ui.Context) shimmer {
 	ink := a.cmInk()
 	return shimmer{base: ink.Alpha(0.1), sheen: ink.Alpha(0.2)}.in(c)
 }
-
-// commentAbout keys the line saying whose the comments are.
-type commentAbout struct{ text string }

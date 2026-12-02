@@ -43,13 +43,15 @@ func (a *app) songActions(tr *netease.Track, pid int64) [][]menuAction {
 		}}
 	}
 	groups := [][]menuAction{
-		a.withComments([]menuAction{next}, song),
+		{next},
 		{
 			{label: "复制歌名", icon: iconCopy, do: func() { copyText(tr.Name) }},
 			{label: "复制歌名和歌手", icon: iconCopy, do: func() { copyText(tr.Name + " - " + tr.ArtistNames()) }},
 			{label: "复制链接", icon: iconLink, do: func() { copyText(tr.URL()) }},
 		},
 	}
+	// 查看评论 beside the first (#245).
+	groups[0] = a.withComments(groups[0], song)
 	if tr.LocalPath != "" {
 		groups = append(groups, []menuAction{
 			{label: "在文件夹中显示", icon: iconFolder, do: func() { mygo.Shell.ShowItemInFolder(song.LocalPath) }},
