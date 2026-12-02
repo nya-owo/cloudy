@@ -88,11 +88,7 @@ func (a *app) downloadsHeader(c *ui.Context) {
 		cover: a.downloadArtURL(), covers: a.downloadCovers(), tracks: tracks,
 		buttons: func(c *ui.Context, words bool) {
 			count := a.downloadQueueCount() + len(a.dl.queue.failed)
-			label := "下载队列"
-			if count > 0 {
-				label = fmt.Sprintf("下载队列 %d", count)
-			}
-			if a.wordPill(c.Key("queue"), iconQueue, label, words).Clicked() {
+			if a.countPill(c.Key("queue"), iconQueue, "下载队列", count, words).Clicked() {
 				a.openDownloadQueue()
 			}
 		},

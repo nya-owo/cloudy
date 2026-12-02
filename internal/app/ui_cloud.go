@@ -121,14 +121,12 @@ func (a *app) cloudHeader(c *ui.Context) {
 			if a.wordPill(c.Key("upload"), iconUpload, "上传音乐", words).Clicked() {
 				a.pickUploads()
 			}
+			// How far the song going up has come stays in the words.
 			label := "上传列表"
-			if n := a.uploadQueueCount(); n > 0 {
-				label = fmt.Sprintf("上传列表 %d", n)
-				if q := &a.up.queue; q.running != nil && q.size > 0 && q.done > 0 {
-					label += fmt.Sprintf(" · %d%%", q.done*100/q.size)
-				}
+			if q := &a.up.queue; q.running != nil && q.size > 0 && q.done > 0 {
+				label = fmt.Sprintf("上传中 %d%%", q.done*100/q.size)
 			}
-			if a.wordPill(c.Key("uploads"), iconQueue, label, words).Clicked() {
+			if a.countPill(c.Key("uploads"), iconQueue, label, a.uploadQueueCount(), words).Clicked() {
 				a.openUploadQueue()
 			}
 		},
