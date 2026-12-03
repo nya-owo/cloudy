@@ -326,3 +326,42 @@ func TestPageGalleryFrames(t *testing.T) {
 		f.Close()
 	}
 }
+
+// 自定义背景 opens the gallery, and a second click on it closes it: the
+// press closed it, outside it, and the click it ended in opened it again.
+func TestPageGalleryRowToggles(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settingsView.tab = settingsAppearance
+	tt := ui.NewTester(a.settingsBody, 900, 1400)
+	tt.Frame()
+	r, ok := tt.Find("自定义背景")
+	if !ok {
+		t.Fatal("no row")
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	click := func() {
+		tt.Press(x, y)
+		tt.Frame()
+		tt.Advance(60 * time.Millisecond)
+		tt.Release(x, y)
+		for range 4 {
+			tt.Frame()
+			tt.Advance(100 * time.Millisecond)
+		}
+	}
+	click()
+	if !a.pageGallery.open {
+		t.Fatal("did not open")
+	}
+	// The pane is over the middle of the window, the row by its side.
+	click()
+	if a.pageGallery.open {
+		t.Fatal("clicked again: opened again")
+	}
+	tt.Advance(time.Second)
+	click()
+	if !a.pageGallery.open {
+		t.Error("a later click did not open it")
+	}
+}

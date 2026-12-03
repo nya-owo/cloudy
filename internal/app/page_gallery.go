@@ -28,6 +28,7 @@ type pageImageItem struct {
 // copies for its previews, by path.
 type pageGallery struct {
 	open      bool
+	shutAt    time.Time // when a press outside it closed it
 	deleting  string
 	deleteAt  time.Time
 	thumbs    map[string]*pageThumb
@@ -43,6 +44,10 @@ type pageThumb struct {
 
 // pageThumbLong is how many pixels across a picture's preview keeps.
 const pageThumbLong = 480
+
+// pageShutFor is how soon after a press outside closed the gallery a
+// click on what opens it is the end of that press, not one to open it.
+const pageShutFor = 500 * time.Millisecond
 
 // pageDeleteFor is how long the second click that deletes a picture may
 // come after the first.
@@ -212,7 +217,20 @@ func (a *app) pageImageRows(k *settingsKit) {
 			value = "已设置"
 		}
 	}
-	o := &rowOpens{key: "page-gallery", name: "自定义背景", toggle: func() { g.open = true }}
+	o := &rowOpens{key: "page-gallery", name: "自定义背景", open: g.open}
+	o.toggle = func() {
+		switch {
+		case g.open:
+			g.open = false
+			a.growShut("page-gallery")
+		case c.Now().Sub(g.shutAt) < pageShutFor:
+			// The press that closed it, outside it, on this row: the
+			// click it ends in does not open it again.
+		default:
+			a.growFromRect("page-gallery", o.at, 14)
+			g.open = true
+		}
+	}
 	k.rowOf(settingRow{label: "自定义背景", desc: "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", opens: o}, func() {
 		bg := ui.Color{}
 		if o.hovered {
@@ -227,9 +245,6 @@ func (a *app) pageImageRows(k *settingsKit) {
 			})
 		})
 	})
-	if g.open && o.at.W > 0 && a.growKeep("page-gallery").from.W == 0 {
-		a.growFromRect("page-gallery", o.at, 14)
-	}
 	a.pageGalleryPane(c, o.at)
 	on := s.PageImage != ""
 	k.sub("图片显示程度", "越高图片越清楚，越低文字越好认", on, func() {
@@ -272,7 +287,10 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 	ui.Overlay(c, func() {
 		spec := growSpec{key: "page-gallery", k: k, open: g.open, from: from, fromRadius: 14, full: full, guess: h, radius: 26}
 		shape, _ := a.growPane(c, spec, func(panel ui.Element) {
-			panel.Padding(14, 16, 18, 16).Gap(12).TextColor(ink.text).Label("自定义背景")
+			// Solid, not glass: it opens over the settings, a pane of their
+			// own, and a light glass over another let their rows read
+			// through it.
+			panel.Radius(26).Background(a.pal.bg).Padding(14, 16, 18, 16).Gap(12).TextColor(ink.text).Label("自定义背景")
 			panel.Children(func() {
 				ui.Row(c).Height(32).AlignItems(ui.Center).PaddingX(4).Children(func() {
 					ui.Text(c, "自定义背景").FontSize(17).FontWeight(700).LetterSpacing(-0.2).Grow(1)
@@ -282,9 +300,11 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 					}
 				})
 				items := a.pageImages()
-				cols := max(1, int((w-32+14)/(pageCardW+14)))
+				cols := max(1, int((w-32-8+14)/(pageCardW+14)))
 				ui.Scroll(c.Key("page-gallery-cards")).MaxHeight(min(wh-160, 3*(pageCardH+46))).Children(func() {
-					ui.Grid(c.Key("page-gallery-grid")).Columns(cols).GapX(14).GapY(14).Children(func() {
+					// Room about the cards for the ring of the one chosen, and
+					// their shadow, which the scroll would cut.
+					ui.Grid(c.Key("page-gallery-grid")).Columns(cols).GapX(14).GapY(14).Padding(4).Children(func() {
 						a.pageCard(c, pageImageItem{}, ink)
 						for _, it := range items {
 							a.pageCard(c, it, ink)
@@ -295,7 +315,7 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 			})
 		})
 		if g.open && (shape.PressedOutside() || shape.OverlayShortcut(0, ui.KeyEscape)) {
-			g.open = false
+			g.open, g.shutAt = false, c.Now()
 			a.growShut("page-gallery")
 		}
 	})
