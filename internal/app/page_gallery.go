@@ -28,17 +28,17 @@ type pageImageItem struct {
 // deleted and when (a second click deletes it), and the pictures' small
 // copies for its previews, by path.
 type pageGallery struct {
-	open      bool
-	shutAt    time.Time // when a press outside it closed it
-	deleting  string
-	deleteAt  time.Time
-	leave     *pageLeave // the picture on its way out, or back in
-	undo      *pageUndo  // the picture last deleted, which may be put back
-	cellH     float32    // how far down a row of cards the next one is
-	cols      int        // how many cards a row has
+	open     bool
+	shutAt   time.Time // when a press outside it closed it
+	deleting string
+	deleteAt time.Time
+	leave    *pageLeave // the picture on its way out, or back in
+	undo     *pageUndo  // the picture last deleted, which may be put back
+	cellH    float32    // how far down a row of cards the next one is
+	cols     int        // how many cards a row has
 	// gpu is set while the gallery paints on the GPU, which a card burns
 	// on: on the CPU it fades, as in Lite.
-	gpu bool
+	gpu       bool
 	thumbs    map[string]*pageThumb
 	thumbBusy map[string]bool
 }
