@@ -29,7 +29,7 @@ const pageImageLong = 2560
 // pageImageShow is how much of the picture shows through its veil by
 // default, and the least and most the listener can choose.
 const (
-	pageImageShowDefault = 0.45
+	pageImageShowDefault = 0.3
 	pageImageShowMin     = 0.1
 	pageImageShowMax     = 0.9
 )
