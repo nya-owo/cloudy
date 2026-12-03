@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -233,42 +234,61 @@ func TestChorusFadeFrames(t *testing.T) {
 	}
 }
 
-// Now Playing opening out of the player bar brings the choruses of its bar
-// in with it, each time it opens, rather than show them at once (#94).
-func TestChorusComesInWithNowPlaying(t *testing.T) {
+// Opening Now Playing out of the player bar, and closing it, the choruses
+// fly with the progress, stretching as it does, rather than leave with the
+// bar and show up at once when the view is there (#94).
+func TestChorusFliesWithNowPlaying(t *testing.T) {
 	a := playerBarLayoutApp()
 	a.motion = motionFull
 	a.settings.NpCalm = false
 	a.pl.SetLyrics(chorusLyrics())
 	tt := ui.NewTester(a.view, 1200, 780)
-	run := func(n int) {
+	run := func(n int, step time.Duration) {
 		for range n {
-			tt.Advance(100 * time.Millisecond)
+			tt.Advance(step)
 			tt.Frame()
 		}
 	}
-	run(10)
-	if k := a.barScrub.chorusIn; k < 0.99 {
-		t.Fatalf("the player bar's choruses are not in: %v", k)
-	}
-	for round := range 2 {
-		a.npScrub.chorusIn = -1
-		a.nowPlaying = true
-		run(1)
-		if k := a.npScrub.chorusIn; k < 0 || k > 0.5 {
-			t.Errorf("round %d: as Now Playing opened, its bar's choruses were %v in", round, k)
+	run(10, 100*time.Millisecond)
+	for _, open := range []bool{true, false} {
+		a.nowPlaying = open
+		flew := false
+		for range 40 {
+			run(1, 16*time.Millisecond)
+			if a.npFlying() && a.npK > 0.1 && a.npK < 0.9 {
+				if a.npScrub.flownChoruses == 0 {
+					t.Fatalf("open=%v: at %.2f of the way the progress flies without its choruses", open, a.npK)
+				}
+				flew = true
+			}
 		}
-		run(10)
-		if k := a.npScrub.chorusIn; k < 0.99 {
-			t.Errorf("round %d: they never came in (%v)", round, k)
+		if !flew {
+			t.Fatalf("open=%v: nothing flew", open)
 		}
-		a.nowPlaying = false
-		run(10)
 	}
 }
 
-// With NM_FRAMES set, saves Now Playing opening out of the player bar, every
-// 70 ms, its bar's choruses coming in.
+// The choruses of the flight hand over to the scrubber at either end
+// without both showing: together as faint as one.
+func TestFlyChorusHandsOver(t *testing.T) {
+	const a = 0.3
+	for _, k := range []float32{0, flightTouch / 2, 1 - flightTouch/2, 1} {
+		if got := flyChorusIn(k, a); got != 0 {
+			t.Errorf("at %v the flight draws %v; the scrubber is all there", k, got)
+		}
+	}
+	if got := flyChorusIn(0.5, a); got != 1 {
+		t.Errorf("mid-way the flight draws %v", got)
+	}
+	k := float32(1 - (flightEnd+flightTouch)/2)
+	land := easeRange(k, 1-flightEnd, 1-flightTouch)
+	if sum := a*land + a*flyChorusIn(k, a)*(1-a*land); sum < a-0.001 || sum > a+0.001 {
+		t.Errorf("handing over, the two make %v, want %v", sum, a)
+	}
+}
+
+// With NM_FRAMES set, saves Now Playing opening out of the player bar and
+// closing into it, every 40 ms, its choruses on the flying progress.
 func TestChorusNowPlayingFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
 	if dir == "" {
@@ -288,12 +308,18 @@ func TestChorusNowPlayingFrames(t *testing.T) {
 		tt.Advance(100 * time.Millisecond)
 		tt.Frame()
 	}
-	a.nowPlaying = true
-	for i := range 9 {
-		tt.Frame()
-		f, _ := os.Create(filepath.Join(dir, "np-open-"+string(rune('0'+i))+".png"))
-		png.Encode(f, tt.Image())
-		f.Close()
-		tt.Advance(70 * time.Millisecond)
+	for _, open := range []bool{true, false} {
+		a.nowPlaying = open
+		name := "np-close-"
+		if open {
+			name = "np-open-"
+		}
+		for i := range 16 {
+			tt.Frame()
+			f, _ := os.Create(filepath.Join(dir, fmt.Sprintf("%s%02d.png", name, i)))
+			png.Encode(f, tt.Image())
+			f.Close()
+			tt.Advance(40 * time.Millisecond)
+		}
 	}
 }
