@@ -451,6 +451,7 @@ func (a *app) materialGroup(k *settingsKit) {
 			}
 			a.changed()
 		})
+		a.pageImageRows(k)
 		open := sv.materialOpen
 		k.opens("material-custom", "自定义材质", "自定义", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
 			sv.materialOpen = !open

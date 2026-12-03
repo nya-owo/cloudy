@@ -1,0 +1,314 @@
+package app
+
+import (
+	"image"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	xdraw "golang.org/x/image/draw"
+)
+
+// The main window's own background picture (#222, #162): one the listener
+// chose, behind the sidebar and the pages, under a veil of the window's
+// color as thick as they want, sharp or blurred. Copied into the app's
+// data, for the original to be moved or deleted.
+
+// pageImageName is the copy's name in the app's data, its extension kept.
+const pageImageName = "page-background"
+
+// pageImageLong is the most pixels across the picture keeps, sharp: a
+// window as large as a 4K screen at 150 %, no more held on the GPU.
+const pageImageLong = 2560
+
+// pageImageShow is how much of the picture shows through its veil by
+// default, and the least and most the listener can choose.
+const (
+	pageImageShowDefault = 0.45
+	pageImageShowMin     = 0.1
+	pageImageShowMax     = 0.9
+)
+
+// pageImageState is the picture as loaded: for which file, blurred or not.
+type pageImageState struct {
+	path    string
+	blur    bool
+	loading bool
+	failed  bool
+	bmp     *ui.Bitmap
+	w, h    int
+}
+
+// pageImageShowOf is how much of the picture shows through its veil.
+func (s settings) pageImageShowOf() float32 {
+	v := s.PageImageShow
+	if v == 0 {
+		v = pageImageShowDefault
+	}
+	return float32(max(pageImageShowMin, min(v, pageImageShowMax)))
+}
+
+// pageImageOn says the main window shows the picture now: one chosen, and
+// loaded. Saving power, the window is plain.
+func (a *app) pageImageOn() bool {
+	s := &a.settings
+	if s.PageImage == "" || s.PowerSaver {
+		return false
+	}
+	a.loadPageImage()
+	g := &a.pageImg
+	return g.bmp != nil && g.path == s.PageImage
+}
+
+// loadPageImage loads the picture chosen, off the main thread, once per
+// file and blur: a picture that fails says so once.
+func (a *app) loadPageImage() {
+	s, g := &a.settings, &a.pageImg
+	if s.PageImage == "" || g.loading || (g.path == s.PageImage && g.blur == s.PageImageBlur && (g.bmp != nil || g.failed)) {
+		return
+	}
+	path, blur := s.PageImage, s.PageImageBlur
+	g.loading = true
+	go func() {
+		img, err := readPageImage(path, blur)
+		a.post(func() {
+			g.loading = false
+			g.path, g.blur, g.failed = path, blur, err != nil
+			if err != nil {
+				g.bmp = nil
+				a.toast = "背景图片读取失败，请换一张"
+				return
+			}
+			b := img.Bounds()
+			g.bmp, g.w, g.h = ui.NewBitmap(img), b.Dx(), b.Dy()
+		})
+	}()
+}
+
+// readPageImage decodes the picture at path, no larger than pageImageLong
+// across, or blurred: shrunk, softened and drawn large, as the cover's
+// backdrops are.
+func readPageImage(path string, blur bool) (image.Image, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	img, err := decodeImage(b)
+	if err != nil {
+		return nil, err
+	}
+	if blur {
+		return blurPageImage(img), nil
+	}
+	return fitImage(img, pageImageLong), nil
+}
+
+// fitImage returns img no more than long pixels across or down, its shape
+// kept.
+func fitImage(img image.Image, long int) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= long && h <= long {
+		return img
+	}
+	k := float64(long) / float64(max(w, h))
+	out := image.NewRGBA(image.Rect(0, 0, max(1, int(math.Round(float64(w)*k))), max(1, int(math.Round(float64(h)*k)))))
+	xdraw.CatmullRom.Scale(out, out.Bounds(), img, b, xdraw.Src, nil)
+	return out
+}
+
+// blurPageImage is img shrunk to 160 across its longer side and blurred,
+// its shape kept: drawn large, it is a soft field of its colors.
+func blurPageImage(img image.Image) *image.RGBA {
+	small := fitImage(img, 160)
+	b := small.Bounds()
+	w, h := b.Dx(), b.Dy()
+	px := make([][3]float64, w*h)
+	for y := range h {
+		for x := range w {
+			r, g, bl, _ := small.At(b.Min.X+x, b.Min.Y+y).RGBA()
+			px[y*w+x] = [3]float64{float64(r >> 8), float64(g >> 8), float64(bl >> 8)}
+		}
+	}
+	tmp := make([][3]float64, w*h)
+	for range 3 {
+		boxBlurRect(px, tmp, w, h, 4)
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i, p := range px {
+		for c := range 3 {
+			out.Pix[4*i+c] = uint8(math.Max(0, math.Min(255, p[c])))
+		}
+		out.Pix[4*i+3] = 255
+	}
+	return out
+}
+
+// boxBlurRect blurs px of w×h pixels by a box of radius r, across then
+// down, clamping at the edges.
+func boxBlurRect(px, tmp [][3]float64, w, h, r int) {
+	d := float64(2*r + 1)
+	for y := range h {
+		for x := range w {
+			var s [3]float64
+			for k := -r; k <= r; k++ {
+				p := px[y*w+max(0, min(w-1, x+k))]
+				s[0], s[1], s[2] = s[0]+p[0], s[1]+p[1], s[2]+p[2]
+			}
+			tmp[y*w+x] = [3]float64{s[0] / d, s[1] / d, s[2] / d}
+		}
+	}
+	for y := range h {
+		for x := range w {
+			var s [3]float64
+			for k := -r; k <= r; k++ {
+				p := tmp[max(0, min(h-1, y+k))*w+x]
+				s[0], s[1], s[2] = s[0]+p[0], s[1]+p[1], s[2]+p[2]
+			}
+			px[y*w+x] = [3]float64{s[0] / d, s[1] / d, s[2] / d}
+		}
+	}
+}
+
+// imagePageBackdrop paints the picture behind the sidebar and the pages:
+// the window's color, the picture over it filling the window, cut to its
+// shape, at the share the listener chose, and over the top and the foot a
+// little more of the window's color, where the bars are.
+func (a *app) imagePageBackdrop(page ui.Element) {
+	g, bg := &a.pageImg, a.pal.bg
+	show := a.settings.pageImageShowOf()
+	// It comes in as it loads, and goes out as another comes.
+	show = page.AnimateTo("page-image", show, ui.Animation{Duration: backdropFade})
+	bmp, w, h := g.bmp, float32(g.w), float32(g.h)
+	page.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(r, bg, 0)
+		if bmp == nil || w <= 0 || h <= 0 {
+			return
+		}
+		p.Clip(r, 0, func() {
+			p.ImageRegion(bmp, ui.Rect{}, coverRect(r, w, h), ui.ImageOptions{Tint: white.Alpha(show)})
+		})
+		// The bars over the top and the foot read on it as on the page.
+		p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: min(120, r.H/3)}, ui.LinearGradient{Angle: 180, From: bg.Alpha(0.35), To: bg.Alpha(0)}, 0)
+		foot := min(140, r.H/3)
+		p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - foot, W: r.W, H: foot}, ui.LinearGradient{Angle: 180, From: bg.Alpha(0), To: bg.Alpha(0.4)}, 0)
+	})
+}
+
+// pickPageImage asks for a picture for the main window's background, and
+// keeps a copy of it in the app's data.
+func (a *app) pickPageImage() {
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择背景图片",
+			Filters: []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp", "bmp", "gif"}}}})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		kept, err := keepPageImage(paths[0])
+		a.post(func() {
+			if err != nil {
+				a.toast = "背景图片读取失败，请换一张"
+				return
+			}
+			a.settings.PageImageLabel = filepath.Base(paths[0])
+			a.setPageImage(kept)
+		})
+	}()
+}
+
+// setPageImage makes path the background picture, or none if "": the
+// picture before loads anew, the cover's backdrop and the copy kept go with
+// none.
+func (a *app) setPageImage(path string) {
+	s := &a.settings
+	s.PageImage = path
+	a.pageImg = pageImageState{}
+	if path == "" {
+		s.PageImageLabel = ""
+		removePageImages("")
+	} else {
+		removePageImages(path)
+		a.loadPageImage()
+	}
+	a.changed()
+}
+
+// keepPageImage copies the picture at from into the app's data, under a
+// name of its own each time, for the window to load the new one rather
+// than the one it has of the old name.
+func keepPageImage(from string) (string, error) {
+	b, err := os.ReadFile(from)
+	if err != nil {
+		return "", err
+	}
+	if _, err := decodeImage(b); err != nil {
+		return "", err
+	}
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	ext := strings.ToLower(filepath.Ext(from))
+	to := filepath.Join(dir, pageImageName+"-"+strconv.FormatInt(time.Now().UnixNano(), 36)+ext)
+	if err := os.WriteFile(to, b, 0o644); err != nil {
+		return "", err
+	}
+	return to, nil
+}
+
+// removePageImages deletes the copies of background pictures kept in the
+// app's data, but keep.
+func removePageImages(keep string) {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return
+	}
+	old, _ := filepath.Glob(filepath.Join(dir, pageImageName+"-*"))
+	for _, p := range old {
+		if !strings.EqualFold(p, keep) {
+			os.Remove(p)
+		}
+	}
+}
+
+// pageImageRows are the background picture's settings: the picture, by its
+// name, with what can be done with it; chosen, how much of it shows, and
+// whether it is soft.
+func (a *app) pageImageRows(k *settingsKit) {
+	c, s := k.c, &a.settings
+	k.row("背景图片", "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", func() {
+		value, acts := "无", []string{"选择图片…"}
+		if s.PageImage != "" {
+			value = s.PageImageLabel
+			if value == "" {
+				value = "已设置"
+			}
+			acts = []string{"更换图片…", "移除背景图片"}
+		}
+		k.menu("page-image", "背景图片", value, acts, func(i int) {
+			if i == 0 {
+				a.pickPageImage()
+				return
+			}
+			a.setPageImage("")
+		})
+	})
+	on := s.PageImage != ""
+	k.sub("图片显示程度", "越高图片越清楚，越低文字越好认", on, func() {
+		v := float64(s.pageImageShowOf())
+		a.settingSlider(c.Key("page-image-show"), "图片显示程度", &v, on, k.ink)
+		v = max(pageImageShowMin, min(v, pageImageShowMax))
+		if float32(v) != s.pageImageShowOf() {
+			s.PageImageShow = v
+		}
+	})
+	k.sub("模糊图片", "", on, func() {
+		k.toggle("page-image-blur", "模糊背景图片", &s.PageImageBlur, !on, nil)
+	})
+}
