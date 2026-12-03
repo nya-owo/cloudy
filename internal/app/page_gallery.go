@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,10 @@ type pageGallery struct {
 	leave     *pageLeave // the picture on its way out, or back in
 	undo      *pageUndo  // the picture last deleted, which may be put back
 	cellH     float32    // how far down a row of cards the next one is
+	cols      int        // how many cards a row has
+	// gpu is set while the gallery paints on the GPU, which a card burns
+	// on: on the CPU it fades, as in Lite.
+	gpu bool
 	thumbs    map[string]*pageThumb
 	thumbBusy map[string]bool
 }
@@ -341,14 +346,15 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 						}
 					}
 					place := 0
-					shift := func() (dx, dy float32) {
-						j := place
+					shift := func() (dx, dy float32, j int) {
+						j = place
 						place++
-						if lead < 0 || j <= lead {
-							return 0, 0
+						if lead >= 0 && j > lead {
+							dx, dy = a.pageSlotShift(j, cols, slide)
 						}
-						return a.pageSlotShift(j, cols, slide)
+						return dx, dy, j
 					}
+					g.cols = cols
 					ui.Grid(c.Key("page-gallery-grid")).Columns(cols).GapX(14).GapY(14).Padding(4).Children(func() {
 						if col := a.pageCard(c, pageImageItem{}, ink, shift); col.LayoutBounds().H > 0 {
 							g.cellH = col.LayoutBounds().H + 14
@@ -373,7 +379,7 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 // it rises a little and offers to delete it, which a second click does.
 // shift says how far it stands from its place, as the cards about one on
 // its way slide (pageSlotShift); it returns the card's column.
-func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func() (float32, float32)) ui.Element {
+func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func() (float32, float32, int)) ui.Element {
 	s, g := &a.settings, &a.pageGallery
 	chosen := s.PageImage == it.Path
 	label := it.Label
@@ -386,7 +392,19 @@ func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func(
 	}
 	look, leaving := a.pageLeaving(it, c.Now())
 	col := ui.Column(c.Key("page-card-" + it.Path)).Gap(8)
-	if dx, dy := shift(); dx != 0 || dy != 0 {
+	dx, dy, j := shift()
+	// Near a card burning, lit on the side facing it, leaning away.
+	heat, fire := a.pageBurnLight(j, g.cols, c.Now())
+	if heat > 0.005 {
+		ax, ay := pageCardW/2-fire.X, pageCardH/2-fire.Y
+		if n := float32(math.Hypot(float64(ax), float64(ay))); n > 0 {
+			lean := 3 * heat / 0.42
+			dx, dy = dx+ax/n*lean, dy+ay/n*lean
+		}
+		k := 1 - 0.006*heat/0.42
+		col.Scale(k, k)
+	}
+	if dx != 0 || dy != 0 {
 		col.Translate(dx, dy)
 	}
 	col.Children(func() {
@@ -400,24 +418,21 @@ func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func(
 		}
 		card.AnimatePose(press, ui.Snappy)
 		ring := card.AnimateTo("ring", b2f(chosen), motionFast)
-		wash := float32(0)
 		if leaving {
-			wash = a.pageLeaveCard(card, look)
+			a.pageLeaveCard(card, look)
 		}
 		accent := a.pal.accent
 		dark, bg, text := a.pal.dark, a.pal.bg, a.pal.text
 		show, soft := s.pageImageShowOf(), s.PageImageBlur
 		card.Draw(func(p *ui.Painter, r ui.Rect) {
+			g.gpu = p.Accelerated()
 			if lift > 0.01 {
 				p.Shadow(r, 14, 0, 4+6*lift, 10+12*lift, -4, ui.RGBA(0, 0, 0, 0.14+0.14*lift))
 			}
 			p.Clip(r, 14, func() {
 				drawPagePreview(p, r, thumb, show, soft, dark, bg, text)
-				// Going into its dot, it fades toward the pane.
-				if wash > 0.01 {
-					p.Fill(r, bg.Alpha(wash), 0)
-				}
 			})
+			drawBurnLight(p, r, heat, fire, dark)
 			p.Stroke(r, text.Alpha(0.08), 14, 1)
 			if ring > 0.01 {
 				o := ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}
@@ -431,6 +446,13 @@ func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func(
 			}
 			if it.Path != "" && !leaving && (hot || g.deleting == it.Path) {
 				a.pageDeleteButton(c, it)
+			}
+			// Burning, its 删除 burns first, with the card.
+			if leaving && look.burning {
+				ui.Box(c.Key("delete")).Absolute().Left(8).Top(8).Height(24).Width(max(g.leave.dotW, 24)).Radius(999).Center().
+					PassThrough().Background(dangerColor).Children(func() {
+					ui.Text(c, "删除").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				})
 			}
 			if thumb != nil && thumb.failed {
 				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().PassThrough().Children(func() {
@@ -448,8 +470,8 @@ func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func(
 		name := ui.Text(c, label).FontSize(12.5).FontWeight(weight).TextColor(ink.text.Alpha(0.86)).SingleLine().MaxWidth(pageCardW).TextAlign(ui.Center).Width(pageCardW)
 		if leaving {
 			name.Opacity(1 - look.name)
-			// The dot it goes into, over it, not drawn into it.
-			a.pageLeaveDot(c, look)
+			// Its sparks, over it, not burnt with it.
+			a.pageBurnSparks(c, look)
 		}
 	})
 	return col
@@ -493,9 +515,9 @@ func (a *app) pageDeleteButton(c *ui.Context, it pageImageItem) {
 }
 
 // pageAddCard adds pictures to the gallery.
-func (a *app) pageAddCard(c *ui.Context, ink paneInk, shift func() (float32, float32)) {
+func (a *app) pageAddCard(c *ui.Context, ink paneInk, shift func() (float32, float32, int)) {
 	col := ui.Column(c.Key("page-card-add")).Gap(8)
-	if dx, dy := shift(); dx != 0 || dy != 0 {
+	if dx, dy, _ := shift(); dx != 0 || dy != 0 {
 		col.Translate(dx, dy)
 	}
 	col.Children(func() {

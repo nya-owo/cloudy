@@ -54,7 +54,7 @@ func confirmDelete(t *testing.T, tt *ui.Tester, it pageImageItem) {
 	}
 }
 
-// Deleted, a picture goes into its dot before it leaves the list, the cards
+// Deleted, a picture burns before it leaves the list, the cards
 // after it sliding into its place on the way; the background it was goes
 // at once, fading. 撤销删除 then puts it back where it was, its copy and
 // its choice with it, until it is no longer offered.
@@ -72,14 +72,17 @@ func TestPageGalleryDeleteMotion(t *testing.T) {
 			tt.Frame()
 		}
 	}
-	step(280 * time.Millisecond)
+	if l := a.pageGallery.leave; l == nil || l.burn {
+		t.Fatal("drawn on the CPU, it burns rather than fade")
+	}
+	step(120 * time.Millisecond)
 	if len(a.pageImages()) != 3 {
-		t.Fatal("it left the list before going into its dot")
+		t.Fatal("it left the list before it faded")
 	}
 	if dx, _ := a.pageSlotShift(2, 3, 0.5); dx >= 0 {
 		t.Errorf("a card after it moves %v, not toward its place", dx)
 	}
-	step(400 * time.Millisecond)
+	step(pageLiteDone)
 	if len(a.pageImages()) != 2 || a.pageGallery.leave != nil {
 		t.Fatalf("after its motion, %d kept", len(a.pageImages()))
 	}
@@ -103,7 +106,7 @@ func TestPageGalleryDeleteMotion(t *testing.T) {
 		t.Error("its copy was not written back")
 	}
 	if l := a.pageGallery.leave; l == nil || !l.back {
-		t.Error("it did not come back out of its dot")
+		t.Error("it did not come back in")
 	}
 	step(500 * time.Millisecond)
 	if a.pageGallery.leave != nil {
@@ -111,7 +114,7 @@ func TestPageGalleryDeleteMotion(t *testing.T) {
 	}
 	// Deleted again, 撤销删除 goes after a while.
 	confirmDelete(t, tt, items[1])
-	step(700 * time.Millisecond)
+	step(pageLiteDone + 40*time.Millisecond)
 	if a.pageGallery.undo == nil {
 		t.Fatal("no undo")
 	}
@@ -137,7 +140,7 @@ func TestPageGalleryShutSettles(t *testing.T) {
 }
 
 // The cards slide in on a light spring: a little past their place, then
-// exactly there at its end; the dot pops a little before it goes.
+// exactly there at its end.
 func TestPageLeaveCurves(t *testing.T) {
 	peak := float32(0)
 	for i := range 101 {
@@ -146,17 +149,27 @@ func TestPageLeaveCurves(t *testing.T) {
 	if peak <= 1 || peak > 1.06 || springOut(1) != 1 || springOut(0) != 0 {
 		t.Errorf("spring: peak %v, end %v", peak, springOut(1))
 	}
-	if dotPop(0) != 1 || dotPop(0.35) <= 1.1 || dotPop(1) != 0 {
-		t.Errorf("pop: %v %v %v", dotPop(0), dotPop(0.35), dotPop(1))
+	// Burning, the card stays a while, the cards after it closing the gap
+	// from 0.9 s.
+	start := time.Now()
+	l := &pageLeave{at: start, burn: true}
+	if look := l.look(motionFull, start.Add(280*time.Millisecond)); look.done || !look.burning || look.slide != 0 {
+		t.Errorf("burning at 280 ms: %+v", look)
+	}
+	if look := l.look(motionFull, start.Add(burnSlide+burnClose)); look.done || look.slide != 1 || look.card != 1 {
+		t.Errorf("burnt, the gap closed: %+v", look)
+	}
+	if look := l.look(motionFull, start.Add(burnDone)); !look.done {
+		t.Errorf("burning at its end: %+v", look)
 	}
 	for _, m := range []int{motionOff, motionLite, motionFull} {
-		l := &pageLeave{at: time.Now().Add(-time.Second)}
+		l := &pageLeave{at: time.Now().Add(-burnDone), burn: true}
 		if look := l.look(m, time.Now()); !look.done || look.card != 1 || look.slide != 1 {
-			t.Errorf("motion %d, a second on: %+v", m, look)
+			t.Errorf("motion %d, done: %+v", m, look)
 		}
 		l.back = true
 		if look := l.look(m, time.Now()); !look.done || look.card != 0 || look.slide != 0 {
-			t.Errorf("motion %d, back a second on: %+v", m, look)
+			t.Errorf("motion %d, back done: %+v", m, look)
 		}
 	}
 }
@@ -169,6 +182,8 @@ func TestPageGalleryDeleteFrames(t *testing.T) {
 		t.Skip("NM_FRAMES not set")
 	}
 	os.MkdirAll(dir, 0o755)
+	burnAlways = true
+	defer func() { burnAlways = false }()
 	for _, dark := range []bool{false, true} {
 		theme := "light"
 		if dark {
@@ -218,7 +233,7 @@ func TestPageGalleryDeleteFrames(t *testing.T) {
 		for i := range 18 {
 			tt.Frame()
 			save(fmt.Sprintf("leave-%02d", i))
-			tt.Advance(40 * time.Millisecond)
+			tt.Advance(120 * time.Millisecond)
 		}
 		tt.Click("撤销删除")
 		for i := range 14 {
@@ -256,5 +271,28 @@ func TestPageImageFadesOut(t *testing.T) {
 	}
 	if a.pageImageOn() || redness() > 10 {
 		t.Errorf("it never went: on %v, %d red", a.pageImageOn(), redness())
+	}
+}
+
+// The burn's shaders compile, and the fire starts at the 删除 pressed,
+// reaching the far corner of the card as the front ends.
+func TestBurnShaders(t *testing.T) {
+	burnShader()
+	burnLightShader()
+	from := pageBurnFrom(24)
+	if from.X != 20 || from.Y != 20 {
+		t.Errorf("from %v", from)
+	}
+	if l := burnLevel(burnFront); l < 1.29 || l > 1.31 {
+		t.Errorf("level at the front's end %v", l)
+	}
+	if k := burnK(pageCardW, pageCardH); k != 0.6 {
+		t.Errorf("k %v", k)
+	}
+	if k, _ := burnLight(1, 500*time.Millisecond, from, pageCardW, pageCardH); k <= 0.2 {
+		t.Errorf("next card lit %v", k)
+	}
+	if k, _ := burnLight(3, 500*time.Millisecond, from, pageCardW, pageCardH); k != 0 {
+		t.Errorf("far card lit %v", k)
 	}
 }

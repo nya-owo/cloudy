@@ -9,16 +9,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Deleting a picture of the gallery (收回红点, the user, 2026-12-03): the
-// card draws itself into the red dot it was deleted with, blurring and
-// fading as it goes, the dot gives a small pop and is gone, and from about
-// half way the cards after it slide up a place, with a light spring, to
-// close the gap. For a while after, 撤销删除 in the gallery's head puts it
-// back, coming out of its dot again as the others make room.
+// Deleting a picture of the gallery: the card burns from the 删除 pressed
+// (page_gallery_burn.go), and from 0.9 s the cards after it slide up a
+// place, with a light spring, to close the gap. For a while after,
+// 撤销删除 in the gallery's head puts it back, coming in again as the
+// others make room.
 
-// pageLeave is a picture of the gallery going into its dot, or, back,
-// coming out of it, since at. dotW is how wide its 删除 was when pressed,
-// which narrows to the dot.
+// pageLeave is a picture of the gallery burning, or, back, coming in
+// again, since at. dotW is how wide its 删除 was when pressed, where the
+// fire starts.
 type pageLeave struct {
 	item pageImageItem
 	at   time.Time
@@ -26,6 +25,8 @@ type pageLeave struct {
 	dotW float32
 	// wasChosen is set if it was the background as it started to go.
 	wasChosen bool
+	// burn is set if it burns: on the GPU, in the full motion.
+	burn bool
 	// read brings the picture's copy, read as it starts to go, to write it
 	// back if 撤销删除 asks; nil for a picture of the listener's own, which
 	// is not deleted. Its file is deleted once read: on Windows a file open
@@ -46,18 +47,10 @@ type pageUndo struct {
 // pageUndoFor is how long 撤销删除 is offered.
 const pageUndoFor = 8 * time.Second
 
-// The full motion's times, from the second press on 删除.
+// The times of coming back, and of Lite; burnSlide and so on those of
+// burning.
 const (
-	pageLeaveDot      = 120 * time.Millisecond // 删除 narrows to a dot
-	pageLeaveCardFrom = 40 * time.Millisecond  // the card starts into it
-	pageLeaveCardTo   = 340 * time.Millisecond
-	pageLeavePopFrom  = 300 * time.Millisecond // the dot pops and goes
-	pageLeavePopTo    = 430 * time.Millisecond
-	pageLeaveSlide    = 260 * time.Millisecond // the cards after it move up
-	pageLeaveDone     = 660 * time.Millisecond
-	// Coming back.
-	pageBackDot  = 140 * time.Millisecond
-	pageBackCard = 80 * time.Millisecond // it comes out of the dot, until pageBackDone
+	pageBackCard = 80 * time.Millisecond // it comes in, until pageBackDone
 	pageBackRoom = 340 * time.Millisecond
 	pageBackDone = 440 * time.Millisecond
 	// Lite: a fade, a little smaller, the others sliding without a spring.
@@ -66,13 +59,15 @@ const (
 	pageLiteDone      = 270 * time.Millisecond
 )
 
-// pageLeaveLook is how far a picture is on its way at a moment: card into
-// its dot (0 all there, 1 gone into it), dot (0 there, 1 gone), name under
+// pageLeaveLook is how far a picture is on its way at a moment: card gone
+// (0 all there, 1 gone), as it fades in Lite or comes back, name under
 // it, slide of the cards after it (0 where they were, 1 a place up, a
-// little past it on the spring), pop the dot's size, and done.
+// little past it on the spring), burn how long it has burnt, if it burns,
+// and done.
 type pageLeaveLook struct {
-	card, dot, name, slide, pop float32
-	done                        bool
+	card, name, slide float32
+	burn              time.Duration
+	burning, done     bool
 }
 
 // look is how far l is at now, in motion m.
@@ -84,39 +79,37 @@ func (l *pageLeave) look(m int, now time.Time) pageLeaveLook {
 		}
 		return clamp01(float32(t-from) / float32(to-from))
 	}
+	if m == motionFull && !l.back && !l.burn {
+		m = motionLite // no GPU to burn on
+	}
 	switch {
 	case m == motionOff:
 		k := float32(1)
 		if l.back {
 			k = 0
 		}
-		return pageLeaveLook{card: k, dot: k, name: k, slide: k, pop: 1, done: true}
+		return pageLeaveLook{card: k, name: k, slide: k, done: true}
 	case m == motionLite:
 		fade := easeOutCubic(span(0, pageLiteFade))
 		if l.back {
-			return pageLeaveLook{card: 1 - fade, dot: 1, name: 1 - fade, slide: 1 - easeOutCubic(span(0, pageLiteFade)), pop: 1, done: t >= pageLiteFade}
+			return pageLeaveLook{card: 1 - fade, name: 1 - fade, slide: 1 - easeOutCubic(span(0, pageLiteFade)), done: t >= pageLiteFade}
 		}
-		return pageLeaveLook{card: fade, dot: 1, name: fade, slide: easeOutCubic(span(pageLiteSlideFrom, pageLiteDone)), pop: 1, done: t >= pageLiteDone}
+		return pageLeaveLook{card: fade, name: fade, slide: easeOutCubic(span(pageLiteSlideFrom, pageLiteDone)), done: t >= pageLiteDone}
 	case l.back:
-		in := span(0, pageBackDot)
 		return pageLeaveLook{
-			card: 1 - easeOutCubic(span(pageBackCard, pageBackDone)),
-			// The dot it comes out of, there first, goes as it is out.
-			dot:   max(1-easeOutCubic(in), easeOutCubic(span(pageBackDone-180*time.Millisecond, pageBackDone))),
+			card:  1 - easeOutCubic(span(pageBackCard, pageBackDone)),
 			name:  1 - easeOutCubic(span(pageBackCard+120*time.Millisecond, pageBackDone)),
 			slide: 1 - easeOutCubic(span(0, pageBackRoom)),
-			pop:   0.6 + 0.4*springOut(in),
 			done:  t >= pageBackDone,
 		}
 	}
-	pop := span(pageLeavePopFrom, pageLeavePopTo)
 	return pageLeaveLook{
-		card:  easeInOutCubic(span(pageLeaveCardFrom, pageLeaveCardTo)),
-		dot:   pop,
-		name:  easeOutCubic(span(0, 200*time.Millisecond)),
-		slide: springOut(span(pageLeaveSlide, pageLeaveDone)),
-		pop:   dotPop(pop),
-		done:  t >= pageLeaveDone,
+		card:    b2f(t >= burnFront),
+		name:    easeOutCubic(span(0, 400*time.Millisecond)),
+		slide:   springOut(span(burnSlide, burnSlide+burnClose)),
+		burn:    t,
+		burning: true,
+		done:    t >= burnDone,
 	}
 }
 
@@ -130,32 +123,13 @@ func springOut(t float32) float32 {
 	return float32(f(float64(t)) / f(1))
 }
 
-// dotPop is the dot's size as it goes, k of the way: a little larger first,
-// then down to nothing.
-func dotPop(k float32) float32 {
-	const up = 0.35
-	if k < up {
-		return 1 + 0.18*easeOutCubic(k/up)
-	}
-	u := (k - up) / (1 - up)
-	return 1.18 * (1 - u*u*u)
-}
-
-func easeInOutCubic(t float32) float32 {
-	if t < 0.5 {
-		return 4 * t * t * t
-	}
-	u := -2*t + 2
-	return 1 - u*u*u/2
-}
-
 // startPageDelete starts the picture it on its way out of the gallery: the
 // background it was is none at once, and it goes from the list as the
 // motion ends (settlePageLeave). Another on its way goes at once.
 func (a *app) startPageDelete(it pageImageItem, dotW float32, now time.Time) {
 	g := &a.pageGallery
 	a.settlePageLeave(now, true)
-	l := &pageLeave{item: it, at: now, dotW: dotW}
+	l := &pageLeave{item: it, at: now, dotW: dotW, burn: g.gpu || burnAlways}
 	g.leave = l
 	if a.settings.PageImage == it.Path {
 		a.choosePageImage("")
@@ -259,44 +233,63 @@ func (a *app) pageLeaving(it pageImageItem, now time.Time) (pageLeaveLook, bool)
 	return l.look(a.motion, now), true
 }
 
-// pageLeaveDot is the red dot a card goes into, over it at the 删除's
-// place, narrowing from the width the 删除 was, popping as it goes.
-func (a *app) pageLeaveDot(c *ui.Context, look pageLeaveLook) {
-	now := c.Now()
+// pageBurnFrom is where a card's fire starts: the middle of its 删除, as
+// wide as it was when pressed, in DIPs from the card's corner.
+func pageBurnFrom(dotW float32) ui.Point {
+	return ui.Point{X: 8 + max(dotW, 24)/2, Y: 20}
+}
+
+// pageLeaveCard poses the card of a picture on its way, look: burning,
+// coming back in as a material arriving, a little small and soft first,
+// or, in Lite, a little smaller as it fades.
+func (a *app) pageLeaveCard(card ui.Element, look pageLeaveLook) {
 	l := a.pageGallery.leave
-	if l == nil || look.dot >= 1 || a.motion != motionFull {
-		return
-	}
-	narrow := float32(1)
-	if !l.back {
-		narrow = easeOutCubic(clamp01(float32(now.Sub(l.at)) / float32(pageLeaveDot)))
-	}
-	w := lerp(max(l.dotW, 24), 24, narrow)
-	words := 1 - clamp01(narrow*1.6)
-	dot := ui.Box(c.Key("leave-dot")).Absolute().Left(8).Top(8).Size(w, 24).Radius(999).Center().PassThrough().
-		Background(dangerColor).TransformOrigin(12/w, 0.5).Scale(look.pop, look.pop)
-	dot.Opacity(1 - easeRange(look.dot, 0.55, 1))
-	if words > 0.01 {
-		dot.Children(func() {
-			ui.Text(c, "删除").FontSize(12).FontWeight(600).TextColor(white).Opacity(words).SingleLine()
-		})
+	switch {
+	case a.motion == motionLite || a.motion == motionFull && l != nil && !l.back && !l.burn:
+		k := 1 - 0.04*look.card
+		card.Scale(k, k).Opacity(1 - look.card)
+	case look.burning && l != nil:
+		if look.card >= 1 {
+			card.Opacity(0) // burnt
+			return
+		}
+		card.Effect(burnEffect(look.burn, pageBurnFrom(l.dotW), pageCardW, pageCardH, 14, a.pal.dark))
+	case look.card > 0.001:
+		k := 1 - 0.06*look.card
+		card.Scale(k, k).Opacity(1 - look.card).Blur(6 * look.card)
 	}
 }
 
-// pageLeaveCard poses the card of a picture on its way, look: drawn into
-// its dot at the top left, softening, or, in Lite, a little smaller as it
-// fades. It returns how far it fades toward the pane.
-func (a *app) pageLeaveCard(card ui.Element, look pageLeaveLook) float32 {
-	if a.motion == motionLite {
-		k := 1 - 0.04*look.card
-		card.Scale(k, k).Opacity(1 - look.card)
-		return 0
+// pageBurnSparks draws the sparks and flakes off a card burning, over it,
+// and over the cards about it.
+func (a *app) pageBurnSparks(c *ui.Context, look pageLeaveLook) {
+	l := a.pageGallery.leave
+	if l == nil || !look.burning {
+		return
 	}
-	s := lerp(1, 24/float32(pageCardH), look.card)
-	card.TransformOrigin(20/float32(pageCardW), 20/float32(pageCardH)).Scale(s, s)
-	if look.card > 0.01 {
-		card.Blur(6 * look.card)
+	from, t, dark := pageBurnFrom(l.dotW), look.burn, a.pal.dark
+	ui.Box(c.Key("burn-sparks")).Absolute().Left(0).Top(0).Size(pageCardW, pageCardH).PassThrough().
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			p.AnimationFrame()
+			drawBurnParticles(p, r, t, from, dark)
+		})
+}
+
+// pageBurnLight is how the fire of a card burning lights the card at place
+// j of the grid, cols across, and where it is, from that card's corner.
+func (a *app) pageBurnLight(j, cols int, now time.Time) (float32, ui.Point) {
+	g := &a.pageGallery
+	l := g.leave
+	if l == nil || l.back || !l.burn || a.motion != motionFull || cols <= 0 {
+		return 0, ui.Point{}
 	}
-	card.Opacity(1 - easeRange(look.card, 0.55, 1))
-	return 0.5 * look.card
+	i := slices.IndexFunc(a.pageImages(), func(it pageImageItem) bool { return it.Path == l.item.Path }) + 1 // 不使用 is first
+	if i <= 0 || j == i {
+		return 0, ui.Point{}
+	}
+	k, at := burnLight(j-i, now.Sub(l.at), pageBurnFrom(l.dotW), pageCardW, pageCardH)
+	// From the burning card's corner to this one's.
+	ox := float32(j%cols-i%cols) * (pageCardW + 14)
+	oy := float32(j/cols-i/cols) * g.cellH
+	return k, ui.Point{X: at.X - ox, Y: at.Y - oy}
 }
