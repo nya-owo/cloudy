@@ -935,6 +935,10 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 		}
 		a.sleepRow(c, sleepRow)
 		a.podcastSpeedRow(c, k.row)
+		k.row("标出副歌", "在进度条上用浅色标出副歌，鼠标停在上面显示时间；歌曲菜单里可以跳到副歌。网易云没有标的歌，按歌词里重复的段落推测", func() {
+			on := !s.ChorusOff
+			k.toggle("chorus-marks", "在进度条上标出副歌", &on, false, func() { s.ChorusOff = !on })
+		})
 	})
 	if a.captionsShown() {
 		k.group("播客字幕", func() { a.captionSettings(k) })

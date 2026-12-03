@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
+	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/player"
 )
 
@@ -16,6 +17,9 @@ import (
 // the levels of the music its smoke follows.
 type scrubState struct {
 	v float64
+	// chorusNamed is the chorus the pointer was last over, named as it
+	// goes (#94).
+	chorusNamed netease.Chorus
 	// held is set while the pointer pressed on the bar is down, wherever
 	// it has gone since: Pressed is false off the bar, which is thin.
 	held   bool
@@ -103,13 +107,14 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 		smoking = 1
 	}
 	smoking = s.AnimateTo("smoke", smoking, ui.Animation{Duration: 600 * time.Millisecond})
-	// Where the chorus is, named while the pointer is over it (#94).
-	chorus, hasChorus := a.chorusOf(pl.Current())
+	// Where the choruses are, coming in as they are known, each named
+	// while the pointer is over it (#94).
+	choruses, chorusSince := a.choruses(c.Now())
 	named := float32(0)
 	if s.Hovered() && !pressed {
 		if px, _, in := s.PointerPosition(); in {
-			if x0, x1, ok := chorusSpan(chorus, hasChorus, 0, s.LayoutBounds().W, dur); ok && px >= x0 && px <= x1 {
-				named = 1
+			if ch, ok := chorusUnder(choruses, px, 0, s.LayoutBounds().W, dur); ok {
+				st.chorusNamed, named = ch, 1
 			}
 		}
 	}
@@ -140,9 +145,16 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 		if got, ok := pl.Downloaded(); ok && float32(got) < 1 {
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * float32(got), H: thick}, track, thick/2)
 		}
-		x0, x1, chorusShown := chorusSpan(chorus, hasChorus, r.X, r.W, dur)
-		if chorusShown {
-			drawChorus(p, x0, x1, y, thick, fill)
+		if len(choruses) > 0 {
+			in := a.chorusAlpha(chorusSince, p.Now())
+			if in < 1 {
+				p.AnimationFrame()
+			}
+			for _, ch := range choruses {
+				if x0, x1, ok := chorusSpan(ch, r.X, r.W, dur); ok {
+					drawChorus(p, x0, x1, y, thick, fill, in)
+				}
+			}
 		}
 		played := ui.Rect{X: r.X, Y: y, W: max(thick, head-r.X), H: thick}
 		if st.lamp {
@@ -170,8 +182,10 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 			// Dragged, the time it would go to, to a tenth of a second,
 			// over the knob.
 			drawScrubTime(p, r, head, cy-max(thick, 12*knob)/2, at)
-		} else if chorusShown && named > 0.01 {
-			drawChorusName(p, r, (x0+x1)/2, cy-thick/2, chorus, named)
+		} else if named > 0.01 {
+			if x0, x1, ok := chorusSpan(st.chorusNamed, r.X, r.W, dur); ok {
+				drawChorusName(p, r, (x0+x1)/2, cy-thick/2, st.chorusNamed, named)
+			}
 		}
 		switch {
 		case smoking > 0.01 && (pl.Playing() || smoking < 1):

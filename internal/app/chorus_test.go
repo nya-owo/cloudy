@@ -4,11 +4,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"netease-music-mygo/internal/lyrics"
 	"netease-music-mygo/internal/netease"
 )
 
@@ -53,14 +55,17 @@ func TestChorusAskedOnce(t *testing.T) {
 // Where the chorus lies along a bar.
 func TestChorusSpan(t *testing.T) {
 	span := netease.Chorus{Start: 60 * time.Second, End: 90 * time.Second}
-	x0, x1, ok := chorusSpan(span, true, 100, 200, 120)
+	x0, x1, ok := chorusSpan(span, 100, 200, 120)
 	if !ok || x0 != 200 || x1 != 250 {
 		t.Errorf("at %v to %v, %v", x0, x1, ok)
 	}
-	if _, _, ok := chorusSpan(span, false, 0, 200, 120); ok {
-		t.Error("a chorus not known shows")
+	if c, ok := chorusUnder([]netease.Chorus{span}, 220, 100, 200, 120); !ok || c != span {
+		t.Error("the chorus under the pointer is not found")
 	}
-	if _, _, ok := chorusSpan(span, true, 0, 200, 0); ok {
+	if _, ok := chorusUnder([]netease.Chorus{span}, 150, 100, 200, 120); ok {
+		t.Error("a chorus found where there is none")
+	}
+	if _, _, ok := chorusSpan(span, 0, 200, 0); ok {
 		t.Error("a chorus shows before the song's length is known")
 	}
 }
@@ -165,4 +170,108 @@ func TestChorusFrames(t *testing.T) {
 		tt.Advance(300 * time.Millisecond)
 	}
 	save("np-chorus.png", tt)
+}
+
+// chorusLyrics is a song's lyrics: verse, a chorus of three lines, verse,
+// the chorus again, a bridge, and the chorus twice more, four seconds a
+// line.
+func chorusLyrics() []lyrics.Line {
+	texts := []string{"作词 : 某人", "第一段主歌一", "第一段主歌二",
+		"副歌第一句", "副歌第二句，", "副歌第三句!",
+		"第二段主歌一", "第二段主歌二",
+		"副歌第一句", "副歌第二句", "副歌第三句",
+		"桥段", "",
+		"副歌第一句", "副歌第二句", "副歌第三句", "副歌第一句", "副歌第二句", "副歌第三句"}
+	lines := make([]lyrics.Line, len(texts))
+	for i, s := range texts {
+		lines[i] = lyrics.Line{At: time.Duration(i*4) * time.Second, End: time.Duration(i*4+4) * time.Second, Text: s}
+	}
+	return lines
+}
+
+// NetEase marks one chorus: those sung again are found in the lyrics, the
+// two last as one; with none marked, the lines sung most often are (#94).
+func TestChorusSegments(t *testing.T) {
+	s := func(a, b int) netease.Chorus {
+		return netease.Chorus{Start: time.Duration(a) * time.Second, End: time.Duration(b) * time.Second}
+	}
+	lines := chorusLyrics()
+	official := s(12, 24)
+	want := []netease.Chorus{s(12, 24), s(32, 44), s(52, 76)}
+	if got := chorusSegments(&official, lines); !slices.Equal(got, want) {
+		t.Errorf("marked: %v, want %v", got, want)
+	}
+	if got := chorusSegments(nil, lines); !slices.Equal(got, want) {
+		t.Errorf("none marked: %v, want %v", got, want)
+	}
+	// No lyrics: NetEase's alone; neither, none.
+	if got := chorusSegments(&official, nil); !slices.Equal(got, []netease.Chorus{official}) {
+		t.Errorf("no lyrics: %v", got)
+	}
+	if got := chorusSegments(nil, lines[:8]); len(got) != 0 {
+		t.Errorf("nothing sung twice: %v", got)
+	}
+}
+
+// The choruses come in on the bars over a moment, at once with no motion;
+// turned off, none show (#94).
+func TestChorusesComeInAndTurnOff(t *testing.T) {
+	a := playerBarLayoutApp()
+	a.motion = motionFull
+	a.pl.SetLyrics(chorusLyrics())
+	now := time.Now()
+	segs, since := a.choruses(now)
+	if len(segs) != 3 || !since.Equal(now) {
+		t.Fatalf("%d choruses since %v", len(segs), since)
+	}
+	if k := a.chorusAlpha(since, now); k != 0 {
+		t.Errorf("in at once: %v", k)
+	}
+	if k := a.chorusAlpha(since, now.Add(chorusFade/2)); k <= 0 || k >= 1 {
+		t.Errorf("half way: %v", k)
+	}
+	if k := a.chorusAlpha(since, now.Add(chorusFade)); k != 1 {
+		t.Errorf("after: %v", k)
+	}
+	// Asked again, they came in when they did.
+	if _, again := a.choruses(now.Add(time.Second)); !again.Equal(since) {
+		t.Error("came in again")
+	}
+	a.motion = motionOff
+	if k := a.chorusAlpha(now, now); k != 1 {
+		t.Errorf("no motion: %v", k)
+	}
+	a.settings.ChorusOff = true
+	if segs, _ := a.choruses(now); len(segs) != 0 {
+		t.Error("shown, turned off")
+	}
+	if _, ok := a.chorusAction(a.pl.Current()); ok {
+		t.Error("跳到副歌 offered, turned off")
+	}
+}
+
+// With NM_FRAMES set, saves the player bar as the choruses come in, every
+// 90 ms, three of them from the lyrics.
+func TestChorusFadeFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip("NM_FRAMES not set")
+	}
+	os.MkdirAll(dir, 0o755)
+	a := playerBarLayoutApp()
+	a.motion = motionFull
+	tt := ui.NewTester(a.view, 1200, 780)
+	tt.Frame()
+	lines := chorusLyrics()
+	for i := range lines {
+		lines[i].At, lines[i].End = lines[i].At*3, lines[i].End*3
+	}
+	a.pl.SetLyrics(lines)
+	for i := range 6 {
+		tt.Frame()
+		f, _ := os.Create(filepath.Join(dir, "fade-"+string(rune('0'+i))+".png"))
+		png.Encode(f, tt.Image())
+		f.Close()
+		tt.Advance(90 * time.Millisecond)
+	}
 }
