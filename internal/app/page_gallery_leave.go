@@ -129,7 +129,7 @@ func springOut(t float32) float32 {
 func (a *app) startPageDelete(it pageImageItem, dotW float32, now time.Time) {
 	g := &a.pageGallery
 	a.settlePageLeave(now, true)
-	l := &pageLeave{item: it, at: now, dotW: dotW, burn: g.gpu || burnAlways}
+	l := &pageLeave{item: it, at: now, dotW: dotW, burn: now.Sub(g.gpuAt) < 2*time.Second || burnAlways}
 	g.leave = l
 	if a.settings.PageImage == it.Path {
 		a.choosePageImage("")

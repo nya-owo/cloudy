@@ -36,9 +36,10 @@ type pageGallery struct {
 	undo     *pageUndo  // the picture last deleted, which may be put back
 	cellH    float32    // how far down a row of cards the next one is
 	cols     int        // how many cards a row has
-	// gpu is set while the gallery paints on the GPU, which a card burns
-	// on: on the CPU it fades, as in Lite.
-	gpu       bool
+	// gpuAt is when the gallery last painted on the GPU, which a card
+	// burns on: on the CPU it fades, as in Lite. A paint off screen, on the
+	// CPU, as a capture of the window hidden, leaves it.
+	gpuAt     time.Time
 	thumbs    map[string]*pageThumb
 	thumbBusy map[string]bool
 }
@@ -425,7 +426,9 @@ func (a *app) pageCard(c *ui.Context, it pageImageItem, ink paneInk, shift func(
 		dark, bg, text := a.pal.dark, a.pal.bg, a.pal.text
 		show, soft := s.pageImageShowOf(), s.PageImageBlur
 		card.Draw(func(p *ui.Painter, r ui.Rect) {
-			g.gpu = p.Accelerated()
+			if p.Accelerated() {
+				g.gpuAt = p.Now()
+			}
 			if lift > 0.01 {
 				p.Shadow(r, 14, 0, 4+6*lift, 10+12*lift, -4, ui.RGBA(0, 0, 0, 0.14+0.14*lift))
 			}
