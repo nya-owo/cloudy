@@ -185,7 +185,12 @@ func LayerEffect(pos vec2) vec4 {
 	rgb = mix(rgb, vec3(255, 204, 66)/255.0, band(d, 0.024, 0.006)*0.95*flick*on)
 	rgb = mix(rgb, vec3(255, 250, 214)/255.0, band(d, 0.008, 0.008)*flick*on)
 	// Stray points catching ahead of it.
-	spark := smoothstep(0.78, 0.84, noise(q*0.17)) * smoothstep(0.02, 0.04, d) * (1.0 - smoothstep(0.12, 0.15, d))
+	// Round, one in some cells of a grid, each where its cell puts it.
+	g := q * 0.12
+	cell := floor(g)
+	at := vec2(0.25, 0.25) + 0.5*vec2(hash(cell+3.1), hash(cell+7.7))
+	dot := step(0.8, hash(cell)) * (1.0 - smoothstep(0.1, 0.2, length(fract(g)-at)))
+	spark := dot * smoothstep(0.02, 0.04, d) * (1.0 - smoothstep(0.12, 0.15, d))
 	spark *= 0.6 + 0.4*sin(18.0*Time+noise(q*0.05)*30.0)
 	rgb = mix(rgb, vec3(255, 184, 64)/255.0, clamp(spark, 0.0, 1.0)*on)
 	out := vec4(rgb*a, a)
