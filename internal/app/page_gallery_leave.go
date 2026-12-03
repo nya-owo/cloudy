@@ -100,7 +100,7 @@ func (l *pageLeave) look(m int, now time.Time) pageLeaveLook {
 	case l.back:
 		in := span(0, pageBackDot)
 		return pageLeaveLook{
-			card:  1 - easeOutCubic(span(pageBackCard, pageBackDone)),
+			card: 1 - easeOutCubic(span(pageBackCard, pageBackDone)),
 			// The dot it comes out of, there first, goes as it is out.
 			dot:   max(1-easeOutCubic(in), easeOutCubic(span(pageBackDone-180*time.Millisecond, pageBackDone))),
 			name:  1 - easeOutCubic(span(pageBackCard+120*time.Millisecond, pageBackDone)),
