@@ -13,8 +13,7 @@ import (
 )
 
 // Where a song's choruses are shows on the progress bars as lighter
-// stretches, each named under the pointer, and 跳到副歌 seeks to the next
-// (#94). NetEase marks one chorus a song, of some songs: the lyrics give
+// stretches, each named under the pointer (#94). NetEase marks one chorus a song, of some songs: the lyrics give
 // the rest, the same lines sung again, or, where NetEase marks none, the
 // lines sung most often. 设置 → 播放 turns them off.
 
@@ -249,30 +248,6 @@ func chorusSegments(official *netease.Chorus, lines []lyrics.Line) []netease.Cho
 		merged = append(merged, c)
 	}
 	return merged
-}
-
-// chorusAction is 跳到副歌 for tr, the song playing, where its choruses are
-// known: it plays from the next chorus on, or the first past the last.
-func (a *app) chorusAction(tr *netease.Track) (menuAction, bool) {
-	if cur := a.pl.Current(); cur == nil || tr == nil || cur.ID != tr.ID {
-		return menuAction{}, false
-	}
-	segs, _ := a.choruses(time.Now())
-	if len(segs) == 0 {
-		return menuAction{}, false
-	}
-	next := segs[0]
-	pos := a.pl.Position()
-	for _, c := range segs {
-		if c.Start > pos+time.Second {
-			next = c
-			break
-		}
-	}
-	return menuAction{label: "跳到副歌", icon: iconForward, note: clock(next.Start), do: func() {
-		a.pl.Seek(next.Start)
-		a.say("chorus", "跳到副歌")
-	}}, true
 }
 
 // drawChorus marks a chorus, from x0 to x1 along the bar at y, thick, in

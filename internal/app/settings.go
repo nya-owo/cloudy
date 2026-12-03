@@ -200,8 +200,7 @@ type settings struct {
 	// DeskColor is the color the desktop lyrics light in: "" for the
 	// cover's, "accent" for the app's, else one of deskColors.
 	DeskColor string `json:"deskColor,omitempty"`
-	// ChorusOff leaves the choruses off the progress bars, and 跳到副歌 out
-	// of the song's menu (#94).
+	// ChorusOff leaves the choruses off the progress bars (#94).
 	ChorusOff bool `json:"chorusOff,omitempty"`
 	// DeskFont is the desktop lyrics' own font, "" for the lyrics'.
 	DeskFont string `json:"deskFont,omitempty"`

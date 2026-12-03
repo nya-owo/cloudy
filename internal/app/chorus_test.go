@@ -70,46 +70,6 @@ func TestChorusSpan(t *testing.T) {
 	}
 }
 
-// 跳到副歌, in the song playing's menu where its chorus is known, plays from
-// it (#94).
-func TestJumpToChorus(t *testing.T) {
-	a := playerBarLayoutApp()
-	a.chorus = chorusState{spans: map[int64]netease.Chorus{7: {Start: 61 * time.Second, End: 95 * time.Second}}, asked: map[int64]bool{7: true}}
-	tt := ui.NewTester(a.view, 1200, 780)
-	tt.Frame()
-	if err := tt.Click("歌曲详情"); err != nil {
-		t.Fatal(err)
-	}
-	// The menu grows out of its button.
-	for range 4 {
-		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
-	}
-	if err := tt.Click("跳到副歌"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if at := a.pl.Position(); at < 60*time.Second || at > 62*time.Second {
-		t.Errorf("at %v after 跳到副歌", at)
-	}
-
-	// Not known, not offered.
-	b := playerBarLayoutApp()
-	tt = ui.NewTester(b.view, 1200, 780)
-	tt.Frame()
-	tt.Click("歌曲详情")
-	for range 4 {
-		tt.Advance(100 * time.Millisecond)
-		tt.Frame()
-	}
-	if !tt.HasText("音效") {
-		t.Fatal("the menu did not open")
-	}
-	if tt.HasText("跳到副歌") {
-		t.Error("offers 跳到副歌 with no chorus known")
-	}
-}
-
 // With NM_FRAMES set, saves the player bar with the chorus marked, the
 // pointer away and over it, light and dark, and Now Playing's bar.
 func TestChorusFrames(t *testing.T) {
@@ -244,9 +204,6 @@ func TestChorusesComeInAndTurnOff(t *testing.T) {
 	a.settings.ChorusOff = true
 	if segs, _ := a.choruses(now); len(segs) != 0 {
 		t.Error("shown, turned off")
-	}
-	if _, ok := a.chorusAction(a.pl.Current()); ok {
-		t.Error("跳到副歌 offered, turned off")
 	}
 }
 
