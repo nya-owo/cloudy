@@ -191,7 +191,9 @@ func LayerEffect(pos vec2) vec4 {
 	out := vec4(rgb*a, a)
 
 	// The light the fire throws on the page about it, behind the paper.
-	near := exp(-max(sdf, 0.0) / (26.0 * K))
+	// Gone well inside the margin the burn draws in, which would cut it
+	// straight.
+	near := exp(-max(sdf, 0.0)/(26.0*K)) * (1.0 - smoothstep(12.0, 30.0, sdf))
 	glow := exp(-abs(d)/0.07) * near * 0.3 * (1.0 - smoothstep(1.1, 1.3, Level))
 	out += vec4(vec3(255, 158, 56)/255.0*glow, glow) * (1.0 - out.a)
 

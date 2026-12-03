@@ -296,3 +296,33 @@ func TestBurnShaders(t *testing.T) {
 		t.Errorf("far card lit %v", k)
 	}
 }
+
+// A picture leaving takes its row with it: the gallery eases to its new
+// height rather than jump there, as it did once the picture left the
+// list, long after the cards had closed the gap.
+func TestPageGalleryHeightEases(t *testing.T) {
+	a, tt, items := galleryWith(t, "one", "two")
+	a.motion = motionFull
+	g := a.growKeep("page-gallery")
+	before := g.h
+	confirmDelete(t, tt, items[1])
+	for range 20 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+		if g.h < before {
+			break
+		}
+	}
+	tt.Frame()
+	if g.h >= before {
+		t.Fatalf("still %v tall, a row gone", g.h)
+	}
+	if g.easeTo != g.h || g.easeFrom <= g.h+1 {
+		t.Fatalf("from %v to %v, %v tall: it jumped", g.easeFrom, g.easeTo, g.h)
+	}
+	a.motion = motionOff
+	tt.Frame()
+	if g.easeFrom != g.h {
+		t.Error("with motion off it eases")
+	}
+}

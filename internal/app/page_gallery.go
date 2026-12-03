@@ -298,13 +298,13 @@ func (a *app) pageGalleryPane(c *ui.Context, from ui.Rect) {
 	ink := a.inkOn(false)
 	ww, wh := c.Size()
 	w := min(float32(pageGalleryW), ww-48)
-	h := a.growKeep("page-gallery").h
+	h := a.growEasedH(c, "page-gallery")
 	if h <= 0 {
 		h = 420
 	}
 	full := ui.Rect{X: (ww - w) / 2, Y: max(24, (wh-h)/2), W: w}
 	ui.Overlay(c, func() {
-		spec := growSpec{key: "page-gallery", k: k, open: g.open, from: from, fromRadius: 14, full: full, guess: h, radius: 26}
+		spec := growSpec{key: "page-gallery", k: k, open: g.open, from: from, fromRadius: 14, full: full, guess: h, radius: 26, easeH: true}
 		shape, _ := a.growPane(c, spec, func(panel ui.Element) {
 			// Solid, not glass: it opens over the settings, a pane of their
 			// own, and a light glass over another let their rows read
