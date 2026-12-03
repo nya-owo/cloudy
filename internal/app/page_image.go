@@ -34,11 +34,15 @@ const (
 	pageImageShowMax     = 0.9
 )
 
+// pageImageRetry is how long a load of the picture may take before it is
+// tried again, as lost.
+const pageImageRetry = 10 * time.Second
+
 // pageImageState is the picture as loaded: for which file, blurred or not.
 type pageImageState struct {
 	path    string
 	blur    bool
-	loading bool
+	loading time.Time // when the load on its way began, zero for none
 	failed  bool
 	bmp     *ui.Bitmap
 	w, h    int
@@ -66,18 +70,25 @@ func (a *app) pageImageOn() bool {
 }
 
 // loadPageImage loads the picture chosen, off the main thread, once per
-// file and blur: a picture that fails says so once.
+// file and blur: a picture that fails says so once. Not before the window
+// is there to hand it to: the first frames are built before it is, and what
+// is posted then is dropped, which left the picture loading for good, never
+// shown (test.23). A load that never came back is tried again after
+// pageImageRetry.
 func (a *app) loadPageImage() {
 	s, g := &a.settings, &a.pageImg
-	if s.PageImage == "" || g.loading || (g.path == s.PageImage && g.blur == s.PageImageBlur && (g.bmp != nil || g.failed)) {
+	if s.PageImage == "" || a.win == nil || (g.path == s.PageImage && g.blur == s.PageImageBlur && (g.bmp != nil || g.failed)) {
+		return
+	}
+	if !g.loading.IsZero() && time.Since(g.loading) < pageImageRetry {
 		return
 	}
 	path, blur := s.PageImage, s.PageImageBlur
-	g.loading = true
+	g.loading = time.Now()
 	go func() {
 		img, err := readPageImage(path, blur)
 		a.post(func() {
-			g.loading = false
+			g.loading = time.Time{}
 			g.path, g.blur, g.failed = path, blur, err != nil
 			if err != nil {
 				g.bmp = nil

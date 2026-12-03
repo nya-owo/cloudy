@@ -186,3 +186,15 @@ func TestPageImageSettingsFrames(t *testing.T) {
 		f.Close()
 	}
 }
+
+// Before the window is there, the picture does not begin to load: what it
+// posted then was dropped, and it stayed loading for good (test.23).
+func TestPageImageWaitsForTheWindow(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.PageImage = redPicture(t, 8, 8)
+	a.loadPageImage()
+	if !a.pageImg.loading.IsZero() {
+		t.Error("began to load with no window to hand the picture to")
+	}
+}
