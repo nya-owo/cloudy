@@ -173,7 +173,11 @@ func (a *app) songMenuLabeled(c *ui.Context, tr *netease.Track, onDark bool, siz
 	if b.Clicked() {
 		// The details of what plays, which the sound effects shape too.
 		fx := menuAction{label: "音效", icon: iconWave, note: a.effectsNote(), do: a.openEffects}
-		groups := append([][]menuAction{{fx, a.qualityAction(tr)}}, extra...)
+		first := []menuAction{fx, a.qualityAction(tr)}
+		if jump, ok := a.chorusAction(tr); ok {
+			first = append(first, jump)
+		}
+		groups := append([][]menuAction{first}, extra...)
 		a.menuBelow(b, onDark, append(groups, a.songActions(tr, 0)...), a.songHead(tr))
 	}
 	return b

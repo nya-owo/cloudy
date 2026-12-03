@@ -291,6 +291,7 @@ type app struct {
 	deskLineAt            ui.Rect            // where the desktop lyrics laid out their line last
 	deskStood             []deskStood        // where the standing lyrics laid out each character last
 	deskSlider            deskSlideState     // how far the desktop lyrics' long line has slid (desk_scroll.go)
+	chorus                chorusState        // where songs' choruses are (chorus.go)
 	desk                  deskState          // the desktop lyrics' unlock button, and what they keep out of the way of
 	sleep                 sleepState         // the timer that pauses the music
 	keys                  shortcutState      // the global keys and the menu keys
