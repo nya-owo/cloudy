@@ -57,8 +57,12 @@ func (s settings) pageImageShowOf() float32 {
 // loaded. Saving power, the window is plain.
 func (a *app) pageImageOn() bool {
 	s := &a.settings
-	if s.PageImage == "" || s.PowerSaver {
+	if s.PowerSaver {
 		return false
+	}
+	if s.PageImage == "" {
+		// The one there was, fading out.
+		return a.pageImgOut.bmp != nil
 	}
 	a.loadPageImage()
 	g := &a.pageImg
@@ -189,8 +193,15 @@ func boxBlurRect(px, tmp [][3]float64, w, h, r int) {
 func (a *app) imagePageBackdrop(page ui.Element) {
 	g, bg := &a.pageImg, a.pal.bg
 	show := a.settings.pageImageShowOf()
+	if a.settings.PageImage == "" {
+		// None chosen: the one there was goes out.
+		g, show = &a.pageImgOut, 0
+	}
 	// It comes in as it loads, and goes out as another comes.
 	show = page.AnimateTo("page-image", show, ui.Animation{Duration: backdropFade})
+	if g == &a.pageImgOut && (show < 0.005 || a.motion == motionOff) {
+		a.pageImgOut = pageImageState{}
+	}
 	bmp, w, h := g.bmp, float32(g.w), float32(g.h)
 	page.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, bg, 0)
