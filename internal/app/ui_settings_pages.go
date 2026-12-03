@@ -711,7 +711,7 @@ func (k *settingsKit) rowOpening(o *rowOpens) ui.Element {
 		return ui.Row(k.c)
 	}
 	row := ui.Row(k.c.Key(o.key)).Role(ui.RoleDisclosure).Label(o.name).Expanded(o.open).FocusRing(false)
-	o.hovered = row.Hovered()
+	o.hovered, o.at = row.Hovered(), row.Bounds()
 	if row.Clicked() {
 		o.toggle()
 	}

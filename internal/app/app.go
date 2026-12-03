@@ -292,6 +292,7 @@ type app struct {
 	deskStood             []deskStood        // where the standing lyrics laid out each character last
 	deskSlider            deskSlideState     // how far the desktop lyrics' long line has slid (desk_scroll.go)
 	pageImg               pageImageState     // the main window's own background picture, as loaded
+	pageGallery           pageGallery        // the pictures kept for it, in a gallery (page_gallery.go)
 	desk                  deskState          // the desktop lyrics' unlock button, and what they keep out of the way of
 	sleep                 sleepState         // the timer that pauses the music
 	keys                  shortcutState      // the global keys and the menu keys

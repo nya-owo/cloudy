@@ -107,6 +107,9 @@ type settings struct {
 	// PageImageLabel is the chosen picture's own file name, for the
 	// settings to show.
 	PageImageLabel string `json:"pageImageLabel,omitempty"`
+	// PageImages are the pictures kept for the background, the gallery of
+	// 自定义背景 (page_gallery.go), PageImage one of them.
+	PageImages []pageImageItem `json:"pageImages,omitempty"`
 	// GlassPreviewBg is the picture the glass preview lies over, by its
 	// label in glassBackdrops: "" for the first.
 	GlassPreviewBg string `json:"glassPreviewBg,omitempty"`
