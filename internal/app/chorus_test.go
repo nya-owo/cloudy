@@ -232,3 +232,68 @@ func TestChorusFadeFrames(t *testing.T) {
 		tt.Advance(90 * time.Millisecond)
 	}
 }
+
+// Now Playing opening out of the player bar brings the choruses of its bar
+// in with it, each time it opens, rather than show them at once (#94).
+func TestChorusComesInWithNowPlaying(t *testing.T) {
+	a := playerBarLayoutApp()
+	a.motion = motionFull
+	a.settings.NpCalm = false
+	a.pl.SetLyrics(chorusLyrics())
+	tt := ui.NewTester(a.view, 1200, 780)
+	run := func(n int) {
+		for range n {
+			tt.Advance(100 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	run(10)
+	if k := a.barScrub.chorusIn; k < 0.99 {
+		t.Fatalf("the player bar's choruses are not in: %v", k)
+	}
+	for round := range 2 {
+		a.npScrub.chorusIn = -1
+		a.nowPlaying = true
+		run(1)
+		if k := a.npScrub.chorusIn; k < 0 || k > 0.5 {
+			t.Errorf("round %d: as Now Playing opened, its bar's choruses were %v in", round, k)
+		}
+		run(10)
+		if k := a.npScrub.chorusIn; k < 0.99 {
+			t.Errorf("round %d: they never came in (%v)", round, k)
+		}
+		a.nowPlaying = false
+		run(10)
+	}
+}
+
+// With NM_FRAMES set, saves Now Playing opening out of the player bar, every
+// 70 ms, its bar's choruses coming in.
+func TestChorusNowPlayingFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip("NM_FRAMES not set")
+	}
+	os.MkdirAll(dir, 0o755)
+	a := playerBarLayoutApp()
+	a.motion = motionFull
+	a.settings.NpCalm = false
+	lines := chorusLyrics()
+	for i := range lines {
+		lines[i].At, lines[i].End = lines[i].At*3, lines[i].End*3
+	}
+	a.pl.SetLyrics(lines)
+	tt := ui.NewTester(a.view, 1200, 780)
+	for range 6 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	a.nowPlaying = true
+	for i := range 9 {
+		tt.Frame()
+		f, _ := os.Create(filepath.Join(dir, "np-open-"+string(rune('0'+i))+".png"))
+		png.Encode(f, tt.Image())
+		f.Close()
+		tt.Advance(70 * time.Millisecond)
+	}
+}

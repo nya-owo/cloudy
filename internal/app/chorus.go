@@ -124,6 +124,26 @@ func (a *app) chorusAlpha(since, now time.Time) float32 {
 	return easeOutCubic(clamp01(float32(now.Sub(since)) / float32(fade)))
 }
 
+// chorusBarIn is how far the choruses are in on the bar s, apart from when
+// they came to be known: from nothing the first time the bar shows them,
+// as a bar that came in with Now Playing, over chorusFade; at once with no
+// motion.
+func (a *app) chorusBarIn(s ui.Element, has bool) float32 {
+	seen := ui.Local(s, "chorus-seen", func() bool { return false })
+	if a.motion == motionOff {
+		return 1
+	}
+	if has && !*seen {
+		*seen = true
+		s.Jump("chorus-in", 0)
+	}
+	anim := ui.Animation{Duration: chorusFade, Ease: ui.CubicBezier(0.22, 0.8, 0.25, 1)}
+	if a.motion == motionLite {
+		anim.Duration = chorusLiteFade
+	}
+	return clamp01(s.AnimateTo("chorus-in", b2f(has), anim))
+}
+
 // chorusLine is a line of the lyrics as its words are, for telling the
 // same line sung again: no case, spaces or punctuation.
 func chorusLine(text string) string {

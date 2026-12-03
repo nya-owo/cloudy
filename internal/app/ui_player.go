@@ -20,6 +20,8 @@ type scrubState struct {
 	// chorusNamed is the chorus the pointer was last over, named as it
 	// goes (#94).
 	chorusNamed netease.Chorus
+	// chorusIn is how far its choruses are in, as it came in (chorusBarIn).
+	chorusIn float32
 	// held is set while the pointer pressed on the bar is down, wherever
 	// it has gone since: Pressed is false off the bar, which is thin.
 	held   bool
@@ -110,6 +112,10 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 	// Where the choruses are, coming in as they are known, each named
 	// while the pointer is over it (#94).
 	choruses, chorusSince := a.choruses(c.Now())
+	// A bar that comes in, as Now Playing opens out of the player bar,
+	// brings its choruses in with it rather than show them at once (#94).
+	barIn := a.chorusBarIn(s, len(choruses) > 0)
+	st.chorusIn = barIn
 	named := float32(0)
 	if s.Hovered() && !pressed {
 		if px, _, in := s.PointerPosition(); in {
@@ -146,7 +152,7 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W * float32(got), H: thick}, track, thick/2)
 		}
 		if len(choruses) > 0 {
-			in := a.chorusAlpha(chorusSince, p.Now())
+			in := a.chorusAlpha(chorusSince, p.Now()) * barIn
 			if in < 1 {
 				p.AnimationFrame()
 			}
