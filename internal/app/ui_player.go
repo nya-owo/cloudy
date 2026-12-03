@@ -122,6 +122,8 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 		}
 	}
 	named = s.AnimateTo("chorus-name", named, ui.Animation{Duration: 120 * time.Millisecond})
+	near := s.AnimateTo("chorus-near", b2f(s.Hovered() || pressed), motionHover)
+	chorusIn := chorusColor(fill, smoke)
 	s.Draw(func(p *ui.Painter, r ui.Rect) {
 		at := st.v
 		if !st.active {
@@ -155,7 +157,11 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 			}
 			for _, ch := range choruses {
 				if x0, x1, ok := chorusSpan(ch, r.X, r.W, dur); ok {
-					drawChorus(p, x0, x1, y, thick, fill, in)
+					hot := near * 0.5
+					if ch == st.chorusNamed {
+						hot = max(hot, named)
+					}
+					drawChorus(p, x0, x1, y, thick, chorusIn, in, hot)
 				}
 			}
 		}

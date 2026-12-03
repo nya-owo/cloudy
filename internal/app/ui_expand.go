@@ -209,10 +209,10 @@ func (a *app) flyScrub(c *ui.Context, r ui.Rect, track, fill, smoke ui.Color, k,
 			if in < 1 {
 				p.AnimationFrame()
 			}
-			in *= flyChorusIn(k, 0.3*in) // drawChorus fills at 0.3 of in
+			in *= flyChorusIn(k, 0.34*in) // drawChorus washes at 0.34 of in
 			for _, ch := range choruses {
 				if x0, x1, ok := chorusSpan(ch, b.X, b.W, dur); ok {
-					drawChorus(p, x0, x1, y, thick, fill, in)
+					drawChorus(p, x0, x1, y, thick, chorusColor(fill, smoke), in, 0)
 					st.flownChoruses++
 				}
 			}

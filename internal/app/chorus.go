@@ -15,7 +15,7 @@ import (
 // Where a song's choruses are shows on the progress bars as lighter
 // stretches, each named under the pointer (#94). NetEase marks one chorus a song, of some songs: the lyrics give
 // the rest, the same lines sung again, or, where NetEase marks none, the
-// lines sung most often. 设置 → 播放 turns them off.
+// lines sung most often. 设置 → 播放 turns them on.
 
 // songChoruses asks NetEase where songs' choruses are; tests replace it.
 var songChoruses = netease.Choruses
@@ -82,7 +82,7 @@ func (a *app) chorusOf(tr *netease.Track) (netease.Chorus, bool) {
 func (a *app) choruses(now time.Time) ([]netease.Chorus, time.Time) {
 	st := &a.chorus
 	tr := a.pl.Current()
-	if a.settings.ChorusOff || tr == nil || tr.ProgramID != 0 {
+	if !a.settings.ChorusMarks || tr == nil || tr.ProgramID != 0 {
 		st.song, st.shown = 0, nil
 		return nil, time.Time{}
 	}
@@ -251,13 +251,30 @@ func chorusSegments(official *netease.Chorus, lines []lyrics.Line) []netease.Cho
 }
 
 // drawChorus marks a chorus, from x0 to x1 along the bar at y, thick, in
-// fill, faint, alpha of the way in: the track a little lighter there,
+// color, alpha of the way in, hot as the pointer is over the bar (1 over
+// this one): a wash of the bar's own color over the track, its ends soft,
+// so that it reads as a place in the song rather than a part loaded,
 // under what has played.
-func drawChorus(p *ui.Painter, x0, x1, y, thick float32, fill ui.Color, alpha float32) {
-	if x1-x0 < 1 || alpha <= 0.01 {
+func drawChorus(p *ui.Painter, x0, x1, y, thick float32, color ui.Color, alpha, hot float32) {
+	w := x1 - x0
+	if w < 1 || alpha <= 0.01 {
 		return
 	}
-	p.Fill(ui.Rect{X: x0, Y: y, W: x1 - x0, H: thick}, solid(fill).Alpha(0.3*alpha), thick/2)
+	c := solid(color)
+	k := (0.34 + 0.34*hot) * alpha
+	soft := min(12, w/3) / w
+	p.FillGradient(ui.Rect{X: x0, Y: y, W: w, H: thick}, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+		{Color: c.Alpha(0), At: 0}, {Color: c.Alpha(k), At: soft}, {Color: c.Alpha(k), At: 1 - soft}, {Color: c.Alpha(0), At: 1},
+	}}, thick/2)
+}
+
+// chorusColor is the color a bar marks its choruses in: its smoke's, the
+// color it glows in, or, for a bar with none, its fill's.
+func chorusColor(fill, smoke ui.Color) ui.Color {
+	if smoke.A > 0 {
+		return smoke
+	}
+	return fill
 }
 
 // drawChorusName names the chorus with the pointer over it, k of the way

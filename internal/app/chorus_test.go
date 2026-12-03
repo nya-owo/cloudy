@@ -94,12 +94,14 @@ func TestChorusFrames(t *testing.T) {
 		}
 		for _, chorus := range []bool{false, true} {
 			a := playerBarLayoutApp()
+			a.settings.ChorusMarks = true
 			if chorus {
 				a.chorus = chorusState{spans: map[int64]netease.Chorus{7: {Start: 140 * time.Second, End: 190 * time.Second}}, asked: map[int64]bool{7: true}}
 			}
 			tt := ui.NewTester(a.view, 1200, 780)
 			tt.SetDark(dark)
 			tt.Frame()
+			tt.Advance(chorusFade)
 			tt.Frame()
 			name := theme + "-bar-none.png"
 			if chorus {
@@ -122,6 +124,7 @@ func TestChorusFrames(t *testing.T) {
 		}
 	}
 	a := playerBarLayoutApp()
+	a.settings.ChorusMarks = true
 	a.chorus = chorusState{spans: map[int64]netease.Chorus{7: {Start: 140 * time.Second, End: 190 * time.Second}}, asked: map[int64]bool{7: true}}
 	a.nowPlaying = true
 	a.settings.NpCalm = false
@@ -178,6 +181,7 @@ func TestChorusSegments(t *testing.T) {
 // turned off, none show (#94).
 func TestChorusesComeInAndTurnOff(t *testing.T) {
 	a := playerBarLayoutApp()
+	a.settings.ChorusMarks = true
 	a.motion = motionFull
 	a.pl.SetLyrics(chorusLyrics())
 	now := time.Now()
@@ -202,7 +206,7 @@ func TestChorusesComeInAndTurnOff(t *testing.T) {
 	if k := a.chorusAlpha(now, now); k != 1 {
 		t.Errorf("no motion: %v", k)
 	}
-	a.settings.ChorusOff = true
+	a.settings.ChorusMarks = false
 	if segs, _ := a.choruses(now); len(segs) != 0 {
 		t.Error("shown, turned off")
 	}
@@ -217,6 +221,7 @@ func TestChorusFadeFrames(t *testing.T) {
 	}
 	os.MkdirAll(dir, 0o755)
 	a := playerBarLayoutApp()
+	a.settings.ChorusMarks = true
 	a.motion = motionFull
 	tt := ui.NewTester(a.view, 1200, 780)
 	tt.Frame()
@@ -239,6 +244,7 @@ func TestChorusFadeFrames(t *testing.T) {
 // bar and show up at once when the view is there (#94).
 func TestChorusFliesWithNowPlaying(t *testing.T) {
 	a := playerBarLayoutApp()
+	a.settings.ChorusMarks = true
 	a.motion = motionFull
 	a.settings.NpCalm = false
 	a.pl.SetLyrics(chorusLyrics())
@@ -296,6 +302,7 @@ func TestChorusNowPlayingFrames(t *testing.T) {
 	}
 	os.MkdirAll(dir, 0o755)
 	a := playerBarLayoutApp()
+	a.settings.ChorusMarks = true
 	a.motion = motionFull
 	a.settings.NpCalm = false
 	lines := chorusLyrics()
@@ -321,5 +328,18 @@ func TestChorusNowPlayingFrames(t *testing.T) {
 			f.Close()
 			tt.Advance(40 * time.Millisecond)
 		}
+	}
+}
+
+// The choruses are off until turned on, also for those updating, whose
+// settings say nothing of them (#94).
+func TestChorusMarksOffByDefault(t *testing.T) {
+	if defaultSettings().ChorusMarks {
+		t.Error("on by default")
+	}
+	a := playerBarLayoutApp()
+	a.pl.SetLyrics(chorusLyrics())
+	if segs, _ := a.choruses(time.Now()); len(segs) != 0 {
+		t.Errorf("%d shown, never turned on", len(segs))
 	}
 }
