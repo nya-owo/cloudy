@@ -119,3 +119,42 @@ func TestNowPlayingDrumIsEven(t *testing.T) {
 		t.Fatalf("a line past the drum's top shows: %+v", last)
 	}
 }
+
+// The glow over the line sung was only the words sung so far, a text of its
+// own: set centered, as tall, it grew from the middle of the line out, over
+// words not sung yet, and it could wrap elsewhere than the line. It is the
+// line again, word over word, those to come all but unseen.
+func TestNowPlayingGlowIsTheWholeLine(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.NpLight = true
+	a.pl.Cue([]netease.Track{{ID: 1, Name: "星星点灯", Duration: 200000}})
+	var lines []lyrics.Line
+	for i := 0; i < 10; i++ {
+		at := time.Duration(i) * 4 * time.Second
+		l := lyrics.Line{At: at, Text: "温暖孩子的心", Timed: true}
+		for k, r := range []rune(l.Text) {
+			s := at + time.Duration(k)*400*time.Millisecond
+			l.Words = append(l.Words, lyrics.Word{Text: string(r), Start: s, End: s + 400*time.Millisecond})
+		}
+		lines = append(lines, l)
+	}
+	a.pl.SetLyrics(lines)
+	a.pl.Seek(8*time.Second + 900*time.Millisecond) // three words sung of six
+	a.nowPlaying = true
+	old := npCursor
+	npCursor = func() mygo.Point { return mygo.Point{X: 10, Y: 10} }
+	t.Cleanup(func() { npCursor = old })
+	a.more.npPortrait = true
+	tt := ui.NewTester(a.view, 912, 1368)
+	tt.Move(880, 30)
+	for i := 0; i < 20; i++ {
+		tt.Advance(32 * time.Millisecond)
+		tt.Frame()
+	}
+	for _, s := range tt.Texts() {
+		if s == "温暖孩" || s == "温暖孩子" {
+			t.Fatalf("the glow is the words sung alone, %q, not the line", s)
+		}
+	}
+}
