@@ -93,3 +93,29 @@ func TestNowPlayingTallHolds(t *testing.T) {
 		}
 	}
 }
+
+// The drum turns the lines before the one sung as it turns those after it:
+// a line as far above as another is below comes as far toward the middle,
+// as small and as faint, and the farther, the closer packed. Drawn through
+// the pane's image, those above crowded onto the line sung while those
+// below spread out.
+func TestNowPlayingDrumIsEven(t *testing.T) {
+	r := npDrumRadius(30, 1)
+	if d := npDrumAt(0, r); d.shift != 0 || d.scale != 1 || d.squash != 1 || d.light != 1 {
+		t.Fatalf("the line sung moves: %+v", d)
+	}
+	last := npDrumAt(0, r)
+	for s := float32(40); s < 3*r; s += 40 {
+		up, down := npDrumAt(-s, r), npDrumAt(s, r)
+		if abs32(up.shift+down.shift) > 0.01 || abs32(up.scale-down.scale) > 1e-4 || abs32(up.light-down.light) > 1e-4 {
+			t.Fatalf("at %v: above %+v, below %+v", s, up, down)
+		}
+		if down.shift > 0 || down.scale > last.scale || down.light > last.light {
+			t.Fatalf("at %v: %+v after %+v: not turning away", s, down, last)
+		}
+		last = down
+	}
+	if last.light != 0 {
+		t.Fatalf("a line past the drum's top shows: %+v", last)
+	}
+}

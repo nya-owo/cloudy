@@ -101,3 +101,51 @@ func (a *app) npPortrait(c *ui.Context, tr *netease.Track, art *artwork, accent 
 		}
 	})
 }
+
+// The drum the perspective lyrics go round, laid out tall: the lines are
+// laid out flat, down the pane, and each is drawn where it would be on a
+// drum whose front is level with the line sung, npDrumFocus of the way down
+// the pane, its axis across it. A line a distance s down from the front
+// would be an angle s/r round: drawn r·sin of it from the front, turned
+// as far away, smaller as far as it went back, fainter the further round
+// it is, and gone over the top or under the foot. It turns away as a
+// face of the drum seen square on does, squashed to the cosine of its
+// angle: each line turned in 3D about its own axis drew elsewhere than
+// it was hit.
+const (
+	npDrumFocus = 0.4  // how far down the pane the line sung is
+	npDrumDepth = 1100 // the distance the drum is seen from
+	npDrumMost  = 1.45 // the furthest round a line is drawn, in radians
+)
+
+// npDrumRadius is the drum's radius for lines size high and the tilt the
+// listener set (0 to 2): at the usual tilt each line goes about a tenth
+// of a right angle further round than the one before it, at the most
+// about a fifth; at none, the drum is flat.
+func npDrumRadius(size, tilt float32) float32 {
+	pitch := size*1.25 + 26 // a line and the room about it
+	return pitch / max(0.01, 0.16*tilt)
+}
+
+// npDrumPose is where a line goes on the drum: shift is how far to move
+// it from where it was laid out, scale how much smaller it is for being
+// further back, squash how much shorter for turning away, and light how
+// much of it shows.
+type npDrumPose struct {
+	shift, scale, squash, light float32
+}
+
+// npDrumAt is the pose of a line laid out s below the drum's front (above
+// it, negative), on a drum r in radius.
+func npDrumAt(s, r float32) npDrumPose {
+	th := max(-npDrumMost, min(npDrumMost, s/r))
+	sin, cos := math.Sincos(float64(th))
+	y := r * float32(sin)
+	back := r * (1 - float32(cos))
+	return npDrumPose{
+		shift:  y - s,
+		scale:  npDrumDepth / (npDrumDepth + back),
+		squash: float32(cos),
+		light:  clamp01(1 - abs32(th)/npDrumMost*1.15),
+	}
+}

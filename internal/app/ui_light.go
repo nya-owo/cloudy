@@ -93,6 +93,10 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st lines
 	}
 	line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).
 		Blur(st.size * 0.22).PassThrough()
+	if st.center {
+		// Over the line, wrapped and centered as it is.
+		line.TextAlign(ui.Center)
+	}
 }
 
 // drawBarGlow paints the haze of a bar around fill, to a head at cy. A shadow spreads
