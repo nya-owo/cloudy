@@ -894,7 +894,7 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 			}
 		})
 		if s.transition() == transitionFade {
-			k.row("淡入淡出时长", "两首歌重叠的时间", func() {
+			k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", true, func() {
 				labels := make([]string, len(crossfadeChoices))
 				chosen := ""
 				for i, n := range crossfadeChoices {
