@@ -65,3 +65,31 @@ func TestTogetherCommandPosition(t *testing.T) {
 		t.Fatalf("paused: %s", got)
 	}
 }
+
+// TogetherState decodes NetEase's roomCreateTime so restored rooms keep
+// their real start time.
+func TestTogetherStateDecodesCreateTime(t *testing.T) {
+	body := `{"inRoom":true,"status":"CONNECTED",
+		"roomInfo":{"roomId":"r1","creatorId":7,"roomCreateTime":1794932605000,
+			"roomUsers":[{"userId":7,"nickname":"甲"},{"userId":42,"nickname":"乙"}]}}`
+	var st TogetherState
+	if err := json.Unmarshal([]byte(body), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.InRoom || st.Status != "CONNECTED" || st.Room.CreateTime != 1794932605000 {
+		t.Fatalf("state %+v", st)
+	}
+}
+
+// TogetherRelationStats decodes the cumulative counters returned by
+// /api/listen/together/relation/statistics/get/v2.
+func TestTogetherRelationStatsDecodes(t *testing.T) {
+	body := `{"listenCount":2611,"totalConnectionTime":9311656}`
+	var stats TogetherRelationStats
+	if err := json.Unmarshal([]byte(body), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.TotalSeconds != 9311656 || stats.TotalSongs != 2611 {
+		t.Fatalf("stats %+v", stats)
+	}
+}

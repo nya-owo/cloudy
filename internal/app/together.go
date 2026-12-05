@@ -45,8 +45,14 @@ type togetherState struct {
 	// natural is whether the song before ended by itself: only the
 	// leader tells the room to go on, the other waits for it.
 	natural bool
-	since   time.Time // when the two came to listen together
-	songs   int       // the songs they heard, here
+	since time.Time // when the two came to listen together
+	songs int       // the songs they heard, here
+	// stats is NetEase's live relation statistics for this room and partner,
+	// with statsAt marking when they were fetched so durations tick forward.
+	stats        netease.TogetherRelationStats
+	statsAt      time.Time
+	statsTriedAt time.Time
+	statsLoading bool
 
 	// The panel.
 	open    bool
@@ -396,6 +402,76 @@ func expandTogetherLink(text string) string {
 	return resp.Request.URL.String()
 }
 
+// fetchTogetherStats queries NetEase for cumulative and current-room
+// listening statistics; tests replace it.
+var fetchTogetherStats = netease.TogetherRelationStatistics
+
+// togetherRoomStart returns NetEase's room creation time when available and
+// not in the future, falling back to fallback otherwise.
+func togetherRoomStart(room together.Room, fallback time.Time) time.Time {
+	if !room.CreatedAt.IsZero() && !room.CreatedAt.After(fallback) {
+		return room.CreatedAt
+	}
+	return fallback
+}
+
+// loadTogetherStats fetches live cumulative statistics from NetEase for the
+// active connected room.
+func (a *app) loadTogetherStats(force bool) {
+	t := &a.together
+	if !t.in || !t.room.Connected || t.room.ID == "" || t.statsLoading || a.profile == nil || isolatedProfile {
+		return
+	}
+	if !force && !t.statsTriedAt.IsZero() && time.Since(t.statsTriedAt) < 30*time.Second {
+		return
+	}
+	ids := make([]int64, 0, len(t.room.Members))
+	for _, m := range t.room.Members {
+		if m.UserID > 0 {
+			ids = append(ids, int64(m.UserID))
+		}
+	}
+	if len(ids) < 2 {
+		return
+	}
+	t.statsLoading = true
+	t.statsTriedAt = time.Now()
+	gen, roomID := t.gen, t.room.ID
+	go func() {
+		stats, err := fetchTogetherStats(roomID, ids)
+		now := time.Now()
+		a.post(func() {
+			if gen != a.together.gen {
+				return
+			}
+			a.together.statsLoading = false
+			if err != nil {
+				return
+			}
+			a.together.stats = stats
+			a.together.statsAt = now
+			a.redraw()
+		})
+	}()
+}
+
+// togetherTotals returns the live listening duration and song count shown in
+// the room panel, preferring NetEase's cumulative counters when available.
+func (a *app) togetherTotals(now time.Time) (time.Duration, int) {
+	t := &a.together
+	if !t.statsAt.IsZero() && t.stats.TotalSeconds > 0 {
+		elapsed := time.Duration(0)
+		if t.room.Connected && !t.unstable && now.After(t.statsAt) {
+			elapsed = now.Sub(t.statsAt)
+		}
+		return time.Duration(t.stats.TotalSeconds)*time.Second + elapsed, int(max(t.stats.TotalSongs, int64(t.songs)))
+	}
+	if !t.since.IsZero() && now.After(t.since) {
+		return now.Sub(t.since), t.songs
+	}
+	return 0, t.songs
+}
+
 // togetherLeave leaves the room, which ends it, and says how long the two
 // listened.
 func (a *app) togetherLeave() {
@@ -441,6 +517,7 @@ func (a *app) togetherLeft(end togetherEnd) {
 	a.togetherStop()
 	t.in, t.room, t.open, t.unstable = false, together.Room{}, false, false
 	t.told, t.them = togetherTold{}, togetherTold{}
+	t.stats, t.statsAt, t.statsTriedAt, t.statsLoading = netease.TogetherRelationStats{}, time.Time{}, time.Time{}, false
 	t.invited = nil
 	t.gen++
 	if end.songs > 0 || end.length >= time.Minute {
@@ -462,11 +539,13 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	if t.invited == nil {
 		t.invited = map[int64]bool{}
 	}
+	now := time.Now()
+	t.stats, t.statsAt, t.statsTriedAt, t.statsLoading = netease.TogetherRelationStats{}, time.Time{}, time.Time{}, false
 	if room.Connected {
-		t.since, t.songs = time.Now(), 1
+		t.since, t.songs = togetherRoomStart(room, now), 1
+		a.loadTogetherStats(true)
 	}
 	l := a.togetherLocal()
-	now := time.Now()
 	t.told = togetherTold{song: l.Song, playing: l.Playing, pos: l.Position, at: now, list: localKey(l)}
 	t.them = t.told
 	t.stop = make(chan struct{})
@@ -533,8 +612,14 @@ func (a *app) togetherPolled(gen int, f *together.Follow, err error, room togeth
 		t.room = room
 		switch {
 		case room.Connected && !was:
-			t.since, t.songs = time.Now(), 1
+			t.since, t.songs = togetherRoomStart(room, time.Now()), 1
+			a.loadTogetherStats(true)
 			a.say("together", a.togetherPartnerName()+" 加入了，现在一起听")
+		case room.Connected && !room.CreatedAt.IsZero():
+			if start := togetherRoomStart(room, time.Now()); t.since.IsZero() || start.Before(t.since) {
+				t.since = start
+				a.loadTogetherStats(false)
+			}
 		case !room.Connected && was:
 			a.say("together", name+" 离开了，等对方回来")
 		}
@@ -559,7 +644,7 @@ func (a *app) onMain(fn func()) {
 // sameRoom reports whether a and b show the same: the members and whether
 // the other has come in.
 func sameRoom(a, b together.Room) bool {
-	if a.ID != b.ID || a.Connected != b.Connected || len(a.Members) != len(b.Members) {
+	if a.ID != b.ID || a.Connected != b.Connected || !a.CreatedAt.Equal(b.CreatedAt) || len(a.Members) != len(b.Members) {
 		return false
 	}
 	for i := range a.Members {
@@ -777,6 +862,9 @@ func (a *app) openTogether(tr *netease.Track) {
 		}
 	}
 	a.loadTogetherFriends()
+	if t.in && t.room.Connected {
+		a.loadTogetherStats(false)
+	}
 	a.redraw()
 }
 

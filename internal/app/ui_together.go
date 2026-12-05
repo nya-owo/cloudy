@@ -178,7 +178,8 @@ func (a *app) togetherRoomView(c *ui.Context, ink paneInk) {
 			status = "连接不稳，正在重连"
 		}
 		ui.Text(c, status).FontSize(12.5).TextColor(ink.muted).TextAlign(ui.Center)
-		ui.Text(c, togetherSoFar(time.Since(t.since), t.songs)).FontSize(12.5).TextColor(ink.muted).TextAlign(ui.Center).Margin(0, 0, 12, 0)
+		dur, songs := a.togetherTotals(time.Now())
+		ui.Text(c, togetherSoFar(dur, songs)).FontSize(12.5).TextColor(ink.muted).TextAlign(ui.Center).Margin(0, 0, 12, 0)
 		list := menuAction{label: "共享列表", icon: iconQueue, note: fmt.Sprintf("%d 首", len(a.pl.Queue()))}
 		if row := a.menuRow(c, list, false, true, ink); row.Clicked() {
 			t.open = false

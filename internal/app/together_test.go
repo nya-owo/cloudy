@@ -249,3 +249,34 @@ func TestTogetherFrames(t *testing.T) {
 		}
 	}
 }
+
+// Listen together prefers NetEase's live cumulative statistics when loaded,
+// and falls back to roomCreateTime rather than resetting to zero on launch.
+func TestTogetherRoomStartAndStats(t *testing.T) {
+	now := time.Date(2026, 12, 4, 20, 0, 0, 0, time.UTC)
+	created := now.Add(-150 * time.Minute)
+	if got := togetherRoomStart(together.Room{CreatedAt: created}, now); !got.Equal(created) {
+		t.Fatalf("room start = %v, want %v", got, created)
+	}
+	if got := togetherRoomStart(together.Room{CreatedAt: now.Add(time.Minute)}, now); !got.Equal(now) {
+		t.Fatalf("future room start = %v, want fallback %v", got, now)
+	}
+
+	a := newTestApp()
+	a.together.in = true
+	a.together.room = together.Room{ID: "r1", Connected: true, CreatedAt: created}
+	a.together.since = created
+	a.together.songs = 2
+	if dur, songs := a.togetherTotals(now); dur != 150*time.Minute || songs != 2 {
+		t.Fatalf("fallback totals = (%v, %d)", dur, songs)
+	}
+
+	a.together.stats = netease.TogetherRelationStats{
+		TotalSeconds: 9311656,
+		TotalSongs:   2611,
+	}
+	a.together.statsAt = now.Add(-30 * time.Second)
+	if dur, songs := a.togetherTotals(now); dur != 9311686*time.Second || songs != 2611 {
+		t.Fatalf("live totals = (%v, %d)", dur, songs)
+	}
+}

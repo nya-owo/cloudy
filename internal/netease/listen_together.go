@@ -39,9 +39,10 @@ type TogetherUser struct {
 
 // TogetherRoom is a room and who is in it.
 type TogetherRoom struct {
-	RoomID    string         `json:"roomId"`
-	CreatorID TogetherID     `json:"creatorId"`
-	Users     []TogetherUser `json:"roomUsers"`
+	RoomID     string         `json:"roomId"`
+	CreatorID  TogetherID     `json:"creatorId"`
+	CreateTime int64          `json:"roomCreateTime"`
+	Users      []TogetherUser `json:"roomUsers"`
 }
 
 // TogetherState is whether the account is in a room now, and which.
@@ -374,6 +375,26 @@ type TogetherTotals struct {
 	Seconds    int64 `json:"thisDuration"`
 	AllSongs   int64 `json:"totalListenCount"`
 	AllSeconds int64 `json:"totalDuration"`
+}
+
+// TogetherRelationStats is what NetEase counts of two listening together
+// while the room is active.
+type TogetherRelationStats struct {
+	TotalSeconds int64 `json:"totalConnectionTime"`
+	TotalSongs   int64 `json:"listenCount"`
+}
+
+// TogetherRelationStatistics returns the cumulative and current-room
+// listening statistics for the members of roomID.
+func TogetherRelationStatistics(roomID string, userIDs []int64) (TogetherRelationStats, error) {
+	ids, err := json.Marshal(userIDs)
+	if err != nil {
+		return TogetherRelationStats{}, err
+	}
+	var stats TogetherRelationStats
+	err = togetherCall("/api/listen/together/relation/statistics/get/v2",
+		map[string]any{"roomId": roomID, "roomUserIds": string(ids)}, &stats)
+	return stats, err
 }
 
 // TogetherEnd leaves the room, which may end it, and returns what NetEase

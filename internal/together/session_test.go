@@ -480,3 +480,26 @@ func TestLeave(t *testing.T) {
 		t.Fatalf("second join: %v", err)
 	}
 }
+
+// Restore keeps NetEase's room creation timestamp on the restored room.
+func TestRestorePreservesRoomCreateTime(t *testing.T) {
+	s, f, _ := newSession()
+	created := time.Date(2026, 11, 18, 0, 23, 25, 0, time.UTC)
+	f.status = netease.TogetherState{
+		InRoom: true,
+		Status: "CONNECTED",
+		Room: netease.TogetherRoom{
+			RoomID:     room,
+			CreatorID:  me,
+			CreateTime: created.UnixMilli(),
+			Users:      []netease.TogetherUser{{UserID: me}, {UserID: other}},
+		},
+	}
+	r, ok, err := s.Restore()
+	if err != nil || !ok {
+		t.Fatalf("restore %+v %v %v", r, ok, err)
+	}
+	if !r.CreatedAt.Equal(created) {
+		t.Fatalf("CreatedAt = %v, want %v", r.CreatedAt, created)
+	}
+}

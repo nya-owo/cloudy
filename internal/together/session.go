@@ -61,6 +61,7 @@ type Follow struct {
 type Room struct {
 	ID        string
 	Creator   int64
+	CreatedAt time.Time
 	Members   []netease.TogetherUser
 	Connected bool // somebody else has come in
 }
@@ -513,6 +514,9 @@ func (s *Session) attach(r netease.TogetherRoom, status string) {
 		s.room.ID = r.RoomID
 	}
 	s.room.Creator = int64(r.CreatorID)
+	if r.CreateTime > 0 {
+		s.room.CreatedAt = time.UnixMilli(r.CreateTime)
+	}
 	if r.Users != nil {
 		s.room.Members = r.Users
 	}
