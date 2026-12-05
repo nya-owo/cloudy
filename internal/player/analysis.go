@@ -302,17 +302,6 @@ func (p *Player) Analysis() (Analysis, bool) {
 	return an.at(chunk)
 }
 
-// AnalysisLows fills dst with the low end of the chunks up to the one
-// playing, oldest first, and returns how many of the latest were measured,
-// and how many chunks there are a second.
-func (p *Player) AnalysisLows(dst []float32) (n int, perSecond float64) {
-	an, chunk := p.analyzerNow()
-	if an == nil {
-		return 0, 0
-	}
-	return an.lows(chunk, dst), float64(p.stream.SampleRate()) / fftSize
-}
-
 func (p *Player) analyzerNow() (*analyzer, int64) {
 	if p.stream == nil || p.out == nil || !p.playing {
 		return nil, 0

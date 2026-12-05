@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/marrasen/gunim/audio/beat"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -1460,6 +1462,17 @@ type spectrum struct {
 	// time it is.
 	accL, accR []float32
 	an         atomic.Pointer[analyzer]
+	// The beat follower (bpm.go), made the first time it hears, and what
+	// it says: the tempo and how clearly, as bits of float64, and how many
+	// beats have fallen.
+	live    *beat.Live
+	bpmVal  atomic.Uint64
+	bpmConf atomic.Uint64
+	beatN   atomic.Int64
+	// holdAt is the frame the last reading of it was taken at, and hold
+	// what the readings are held to (bpm.go).
+	holdAt int64
+	hold   tempoHold
 }
 
 // analyzer returns the analysis's ring, or nil if none was measured.
@@ -1493,9 +1506,11 @@ func (s *spectrum) feed(at int64, stereo []float32) {
 		return
 	}
 	if s.accAt < 0 || at != s.accAt+int64(len(s.acc)) {
-		// The start, or a seek: begin a chunk at a chunk's boundary.
+		// The start, or a seek: begin a chunk at a chunk's boundary, and
+		// what the beat follower heard of the old place goes.
 		s.acc = s.acc[:0]
 		s.accL, s.accR = s.accL[:0], s.accR[:0]
+		s.forget()
 		skip := (fftSize - at%fftSize) % fftSize
 		if int(skip)*2 >= len(stereo) {
 			s.accAt = -1
@@ -1508,6 +1523,9 @@ func (s *spectrum) feed(at int64, stereo []float32) {
 	on := analyzing.Load()
 	if on && s.an.Load() == nil {
 		s.an.Store(newAnalyzer(s.rate))
+	}
+	if on {
+		s.follow(stereo, at)
 	}
 	for i := 0; i+1 < len(stereo); i += 2 {
 		s.acc = append(s.acc, (stereo[i]+stereo[i+1])/2)

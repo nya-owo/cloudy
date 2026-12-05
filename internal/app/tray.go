@@ -31,6 +31,22 @@ func showsTray(s settings) bool {
 	return runtime.GOOS != "darwin" || s.AppIcon != "dock"
 }
 
+// trayShown tells whether the icon is really there. A system can refuse it:
+// Windows answers Shell_NotifyIcon with access denied when the process may
+// not reach the notification area, and mygo goes on retrying without the
+// icon ever showing. A window hidden behind an icon that never showed could
+// not be opened again, so closing it quits instead (the window's close).
+func (a *app) trayShown() bool {
+	if a.tray == nil {
+		return false
+	}
+	if runtime.GOOS == "darwin" {
+		return true
+	}
+	b := a.tray.Bounds()
+	return b.Width > 0 && b.Height > 0
+}
+
 // activationPolicy is macOS's for the settings: no Dock icon for the menu
 // bar alone, unless a window is open, so the listener can switch to it
 // with Command-Tab and the app's menu shows.

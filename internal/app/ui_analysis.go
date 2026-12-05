@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,19 +72,33 @@ type anView struct {
 	live           bool      // measured lately
 	liveAt         time.Time // when last
 
-	// The loudness, ten times a second for 30 s: as shown, and linear,
-	// for the dynamic range.
-	loud, loudLin [300]float32
+	// How loud what plays is, moment to moment, ten times a second for a
+	// minute, the most the graph can show: as shown, and linear, for the
+	// dynamic range.
+	loud, loudLin [anLoudN]float32
 	loudN, loudI  int
 	loudAt        time.Time
 	dr            float32
+	loudPeak      float32   // the highest it showed lately, falling
+	lufsAt        time.Time // when the momentary loudness was last read
+	loudTarget    float32   // what it is read at, for the meter to follow
+	// scale is what the listener multiplied the tempo by, when the
+	// analysis answers at the wrong level: ½ or 2, by the ear, since the
+	// sound alone cannot say which level is the beat.
+	scale     float64
+	loudShown float32 // the meter's bar, rising at once and falling slowly
+	// speed is how fast the graph runs, in octaves: 0 a second a second,
+	// +1 twice as fast with half the song across it, -1 half as fast. The
+	// slider up its right edge sets it, between anSpeedLo and anSpeedHi.
+	speed float64
 
-	// What the player measures besides, read five times a second, for the
-	// numbers to be read: the loudness, momentary and short-term, in LUFS,
-	// and the short-term's last 30 s; the peak of the last moment and of
-	// the song so far, and how often it reached full scale; the song's
-	// loudness as a whole and how evening it out changes it; and the key,
-	// how sure, over how much of the song. of is the song these are of.
+	// What the player measures besides, for the numbers to be read: the
+	// loudness, momentary and short-term, in LUFS, read with each tenth of
+	// the graph below; the peak of the last moment and of the song so far,
+	// and how often it reached full scale; the song's loudness as a whole
+	// and how evening it out changes it; and the key, how sure, over how
+	// much of the song, those five times a second. of is the song these
+	// are of.
 	readAt             time.Time
 	lufsM, lufsS       float64
 	lufsOK             bool
@@ -101,14 +114,17 @@ type anView struct {
 	// greyed.
 	paused float32
 
-	// The tempo: the low end of the chunks played lately, its estimates,
-	// and a beat, fading.
-	lows    [420]float32
-	bpmHist []float32
+	// The tempo the beat follower hears, how clearly, and the beats it has
+	// counted, so that the dot lights as one falls; beat fades after each.
 	bpm     float32
-	tempoAt time.Time
+	bpmConf float32
+	bpmAt   time.Time // when it last moved more than a beat a minute
+	beats   int64
 	beat    float32
 	beatAt  time.Time
+	// The tap: the taps, and the tempo they make, which shows in place of
+	// the estimate until another song plays or the number is reset.
+	tap     tapTempo
 	flux    float32 // the low end's rises, on average
 	lastLow float32
 
@@ -154,6 +170,27 @@ type anLabel struct {
 
 // anGramW is how many columns the spectrogram keeps.
 const anGramW = 220
+
+// anLoudN is how many tenths of a second the loudness keeps: 30 s, the
+// most the graph shows.
+const anLoudN = 300
+
+// anLoudSpan is how many seconds of the song the loudness graph shows
+// across the card at a second a second, and anSpeedLo and anSpeedHi
+// bound how fast it runs, in octaves: a second a second, what it showed
+// before it could be sped up, to four times, 7.5 s across.
+// anLoudY and anLoudH are where the loudness row sits in the card, and how
+// tall it is: the momentary meter and the graph beside it.
+const (
+	anLoudY = 324
+	anLoudH = 76
+)
+
+const (
+	anLoudSpan = 30
+	anSpeedLo  = 0.0
+	anSpeedHi  = 2.0
+)
 
 // A new song's record comes out of its sleeve: it waits anOutWait, the
 // sleeve coming in, then slides out in anOut, from anTuck further left,
@@ -206,6 +243,8 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		v.of = cur.ID
 		v.peakSong, v.clips, v.key, v.keySure, v.songOK = 0, 0, "", 0, false
 		v.readAt = time.Time{}
+		v.tap.reset()
+		v.bpm, v.bpmConf, v.beats = 0, 0, 0
 	}
 	if !playing {
 		// Paused, all stays as it was, rather than falling away: still,
@@ -300,18 +339,19 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		v.peakBand = topI
 		v.peakHz = pl.AnalysisBandHz(topI)
 	}
-	// A beat: the low end rising well beyond how it has been rising.
+	// A beat: the low end rising well beyond how it has been rising. Until
+	// the beat follower hears a tempo, this is the dot's only clock; after,
+	// the beats it counts are.
 	if ok {
 		rise := max(0, an.Low-v.lastLow)
 		v.lastLow = an.Low
 		v.flux += (rise - v.flux) * 0.05
-		if rise > v.flux*1.8+0.03 && now.Sub(v.beatAt) > 220*time.Millisecond {
+		if v.bpm == 0 && rise > v.flux*1.8+0.03 && now.Sub(v.beatAt) > 220*time.Millisecond {
 			v.beat, v.beatAt = 1, now
 		}
 	}
 	if now.Sub(v.readAt) >= 200*time.Millisecond {
 		v.readAt = now
-		v.lufsM, v.lufsS, v.lufsOK = pl.AnalysisLoudness()
 		v.peak = pl.AnalysisPeak(0.3)
 		v.peakSong = max(v.peakSong, v.peak)
 		if v.peak >= anFull && now.Sub(v.clipAt) > 500*time.Millisecond {
@@ -331,27 +371,59 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		}
 		shown := (v.lvL + v.lvR) / 2
 		if v.lufsOK {
-			shown = lufsShown(v.lufsS)
+			shown = lufsShown(v.lufsM)
 		}
 		v.loud[v.loudI], v.loudLin[v.loudI] = shown, rms
 		v.loudI = (v.loudI + 1) % len(v.loud)
 		v.loudN = min(v.loudN+1, len(v.loud))
 		v.dr = dynamicRange(v.loudLin[:], v.loudI, v.loudN)
 	}
-	if now.Sub(v.tempoAt) >= time.Second {
-		v.tempoAt = now
-		n, per := pl.AnalysisLows(v.lows[:])
-		if bpm, ok := tempoOf(v.lows[len(v.lows)-n:], per); ok {
-			v.bpmHist = append(v.bpmHist, bpm)
-			if len(v.bpmHist) > 7 {
-				v.bpmHist = v.bpmHist[1:]
-			}
-			sorted := slices.Clone(v.bpmHist)
-			slices.Sort(sorted)
-			v.bpm = sorted[len(sorted)/2]
-		} else if !v.live && now.Sub(v.liveAt) > 20*time.Second {
-			v.bpmHist, v.bpm = v.bpmHist[:0], 0
+	// Momentary is 400 ms, a beat or two: read thirty times a second, more
+	// often than the graph, which keeps its tenth, so that the meter has
+	// something to follow on every frame. The analysis measures a chunk
+	// every 23 ms, so this is as fine as the sound it hears.
+	if now.Sub(v.lufsAt) >= 33*time.Millisecond {
+		v.lufsAt = now
+		if m, s, ok := pl.AnalysisLoudness(); ok {
+			v.lufsOK, v.lufsM, v.lufsS = true, m, s
+			v.loudTarget = lufsShown(m)
+		} else {
+			v.lufsOK = false
 		}
+	}
+	// The meter's bar rises at once and falls slowly, on every frame: read
+	// with the graph alone, it would step with it.
+	k := 1 - expf(-dt*45)
+	if v.loudShown > v.loudTarget {
+		k = 1 - expf(-dt*9)
+	}
+	v.loudShown += (v.loudTarget - v.loudShown) * k
+	// Its peak follows the bar, so that it is as smooth as it.
+	if v.loudShown > v.loudPeak {
+		v.loudPeak = v.loudShown
+	} else {
+		v.loudPeak = max(v.loudPeak-dt*0.12, v.loudShown)
+	}
+	// The tempo the beat follower hears, and the beats it counts: the dot
+	// lights as one falls, rather than as the low end jumps.
+	if bpm, conf, beats, ok := pl.AnalysisBPM(); ok {
+		if v.bpm == 0 || math.Abs(bpm-float64(v.bpm)) > 1 {
+			v.bpmAt = now
+		}
+		v.bpm, v.bpmConf = float32(bpm), float32(conf)
+		if beats > v.beats {
+			v.beat, v.beatAt = 1, now
+		}
+		v.beats = beats
+	} else if !v.live && now.Sub(v.liveAt) > 20*time.Second {
+		v.bpm, v.bpmConf = 0, 0
+	}
+	// The dot lights as a beat of the tempo shown falls, rather than as the
+	// follower's own: doubled, it lights twice as often.
+	if t := v.tempoShown(); t > 0 && !v.beatAt.IsZero() {
+		period := 60 / float64(t)
+		phase := math.Mod(now.Sub(v.beatAt).Seconds(), period) / period
+		v.beat = float32(max(0, 1-phase/0.35))
 	}
 }
 
@@ -442,64 +514,6 @@ func dynamicRange(ring []float32, i, n int) float32 {
 		return 0
 	}
 	return 20 * float32(math.Log10(float64(peak/mean)))
-}
-
-// tempoOf finds the tempo of lows, the low end of what played, per
-// chunks a second, oldest first: the lag at which its rises repeat most,
-// leaning to tempos near 120. False with too little, or no beat.
-func tempoOf(lows []float32, per float64) (float32, bool) {
-	n := len(lows)
-	if per <= 0 || float64(n) < per*5 {
-		return 0, false
-	}
-	x := make([]float64, n)
-	var mean float64
-	for i := 1; i < n; i++ {
-		x[i] = math.Max(0, float64(lows[i]-lows[i-1]))
-		mean += x[i]
-	}
-	mean /= float64(n)
-	var r0 float64
-	for i := range x {
-		x[i] -= mean
-		r0 += x[i] * x[i]
-	}
-	if r0 < 1e-6 {
-		return 0, false
-	}
-	r0 /= float64(n)
-	lagMin := max(2, int(per*60/200))
-	lagMax := min(n-20, int(math.Ceil(per*60/60)))
-	if lagMax <= lagMin+1 {
-		return 0, false
-	}
-	r := make([]float64, lagMax+2)
-	for lag := lagMin - 1; lag <= lagMax+1; lag++ {
-		var s float64
-		for i := lag; i < n; i++ {
-			s += x[i] * x[i-lag]
-		}
-		r[lag] = s / float64(n-lag)
-	}
-	best, bestScore := -1, -1.0
-	for lag := lagMin; lag <= lagMax; lag++ {
-		if r[lag] < r[lag-1] || r[lag] < r[lag+1] {
-			continue
-		}
-		o := math.Log2(per * 60 / float64(lag) / 120)
-		if score := r[lag] / r0 * math.Exp(-0.5*(o/0.8)*(o/0.8)); score > bestScore {
-			best, bestScore = lag, score
-		}
-	}
-	if best < 0 || r[best]/r0 < 0.1 {
-		return 0, false
-	}
-	a, b, c := r[best-1], r[best], r[best+1]
-	off := 0.0
-	if den := a - 2*b + c; den != 0 {
-		off = math.Max(-0.5, math.Min(0.5, 0.5*(a-c)/den))
-	}
-	return float32(per * 60 / (float64(best) + off)), true
 }
 
 // anTightH is how tall the composition is without the line being sung
@@ -672,7 +686,13 @@ func (a *app) analysisPane(c *ui.Context, tr *netease.Track, art *artwork, accen
 				p.AnimationFrameRate(60)
 			}
 		})
-		card.Children(func() { anHints(c, s, W) })
+		card.Children(func() {
+			raw, _ := pl.AnalysisBPMRaw()
+			anHints(c, s, W)
+			a.anBpmBox(c, s, W, raw, pl)
+			a.anTapButton(c, s, W)
+			a.anSpeedBar(c, s, W, accent)
+		})
 		// The line being sung, where there is room for it.
 		if tall < anH {
 			return
@@ -835,6 +855,24 @@ func anMiniSpectrum(p *ui.Painter, r ui.Rect, v *anView, s float32) {
 	}
 }
 
+// level is what the listener multiplied the tempo by: 1 until they do.
+func (v *anView) level() float64 {
+	if v.scale == 0 {
+		return 1
+	}
+	return v.scale
+}
+
+// tempoShown is the tempo the number shows: the tap's, or what the
+// analysis hears, at the listener's own level for it.
+func (v *anView) tempoShown() float32 {
+	t := v.bpm
+	if v.tap.hasBPM {
+		t = float32(v.tap.bpm)
+	}
+	return t * float32(v.level())
+}
+
 // anDraw paints the analysis card's insides in r, the card, at scale s.
 func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, now time.Time) {
 	v := &a.an
@@ -912,15 +950,27 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 		tiny(gr.X+gr.W-S(7), y-small(10)*0.65, f.name, 1)
 	}
 
-	// The loudness of the last 30 s, short-term, in LUFS, and the song's
-	// as a whole, dashed; faint lines every 10 LU.
+	// The loudness of what shows, momentary, in LUFS, and the song's
+	// average, dashed; faint lines every 10 LU.
 	label(anLX, 300, "响度")
-	loudNote := "短期 LUFS · 近 30 秒"
+	loudNote := "瞬时 LUFS (400ms)"
 	if v.songOK {
-		loudNote += fmt.Sprintf(" · 整首 %.1f", v.songLUFS)
+		loudNote += fmt.Sprintf(" · 整首平均 %.1f", v.songLUFS)
 	}
 	note(lr, 302, loudNote)
-	lg := ui.Rect{X: r.X + S(anLX), Y: r.Y + S(324), W: S(anLW), H: S(68)}
+	// The momentary loudness as a meter up the graph's left, as tall as it:
+	// the bar follows what plays and a line holds where it peaked.
+	const meterW = 8
+	mg := ui.Rect{X: r.X + S(anLX), Y: r.Y + S(anLoudY), W: S(meterW), H: S(anLoudH)}
+	p.Fill(mg, white.Alpha(0.07), S(4))
+	if up := mg.H * v.loudShown; up > 0 {
+		p.Fill(ui.Rect{X: mg.X, Y: mg.Y + mg.H - up, W: mg.W, H: up}, accent.Alpha(0.9), S(3))
+	}
+	if v.loudPeak > 0 {
+		py := mg.Y + mg.H*(1-v.loudPeak)
+		p.Fill(ui.Rect{X: mg.X - S(2), Y: py, W: mg.W + S(4), H: max(1, S(2))}, accent, 0)
+	}
+	lg := ui.Rect{X: r.X + S(anLX+meterW+8), Y: r.Y + S(anLoudY), W: S(anLW - meterW - 8), H: S(anLoudH)}
 	p.Fill(lg, white.Alpha(0.04), S(8))
 	pad := lg.H * 0.08
 	yOf := func(lv float32) float32 { return lg.Y + pad + (1-lv)*(lg.H-2*pad) }
@@ -930,34 +980,44 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 		tiny(lg.X+S(6), y-small(10)*0.65, fmt.Sprint(l), 0)
 	}
 	if v.loudN >= 2 {
-		n := len(v.loud)
-		step := lg.W / float32(n-1)
+		// How much of the minute shows: 30 s at a second a second, less
+		// as the graph runs faster.
+		span := int(math.Round(anLoudSpan / math.Exp2(v.speed)))
+		span = max(2, min(span, anLoudN-1))
+		step := lg.W / float32(span-1)
+		// Between the sample just gone and the one coming, the graph
+		// moves on each frame, not ten times a second.
+		phase := clamp01(float32(now.Sub(v.loudAt)) / float32(100*time.Millisecond))
+		n := min(v.loudN, span+1)
 		var line, area ui.Path
-		x0 := lg.X + float32(n-v.loudN)*step
-		var sum float32
-		for i := range v.loudN {
-			lv := v.loud[(v.loudI-v.loudN+i+2*n)%n]
-			sum += lv
-			x, y := x0+float32(i)*step, yOf(lv)
+		var last float32
+		for i := range n {
+			lv := v.loud[(v.loudI-n+i+2*anLoudN)%anLoudN]
+			x, y := lg.X+lg.W-(float32(n-1-i)+phase)*step, yOf(lv)
 			if i == 0 {
 				line.MoveTo(x, y)
 				area.MoveTo(x, lg.Y+lg.H)
 			}
 			line.LineTo(x, y)
 			area.LineTo(x, y)
+			last = y
 		}
+		// The one coming is not there yet: hold this one to the edge, or
+		// the fill ends on a slant to the corner that reads as a wedge as
+		// it slides, wider the faster the graph runs.
+		line.LineTo(lg.X+lg.W, last)
+		area.LineTo(lg.X+lg.W, last)
 		area.LineTo(lg.X+lg.W, lg.Y+lg.H).Close()
 		p.Clip(lg, S(8), func() {
 			p.FillPath(&area, white.Alpha(0.12))
 			p.StrokePath(&line, max(1, S(1.4)), white.Alpha(0.85))
 		})
-		mean := sum / float32(v.loudN)
+		// The song's average, dashed, once there is enough of it.
 		if v.songOK {
-			mean = lufsShown(v.songLUFS)
-		}
-		ay := yOf(mean)
-		for dx := float32(0); dx < lg.W; dx += S(8) {
-			p.Fill(ui.Rect{X: lg.X + dx, Y: ay, W: S(4), H: 1}, accent, 0)
+			ay := yOf(lufsShown(v.songLUFS))
+			for dx := float32(0); dx < lg.W; dx += S(8) {
+				p.Fill(ui.Rect{X: lg.X + dx, Y: ay, W: S(4), H: 1}, accent, 0)
+			}
 		}
 	}
 
@@ -966,13 +1026,52 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 	dot := S(8)
 	p.Fill(ui.Rect{X: r.X + S(anRC+44), Y: r.Y + S(36), W: dot, H: dot}, accent.Alpha(0.2+0.8*v.beat), dot/2)
 	measuring := ui.Span{Text: "测量中", Size: small(16), Weight: 500, Color: white.Alpha(0.5)}
-	if v.bpm > 0 {
-		bp := ui.Span{Text: fmt.Sprint(int(v.bpm + 0.5)), Size: S(40), Weight: 300, Color: white, Features: "tnum"}
+	tempo, bpmName := v.tempoShown(), "BPM"
+	if v.tap.hasBPM {
+		bpmName = "BPM · 打拍"
+	}
+	if l := v.level(); l != 1 {
+		// Said on the label, so that a tempo doubled or halved a while ago
+		// is not taken for the analysis's own.
+		bpmName += fmt.Sprintf(" ×%g", l)
+	}
+	if tempo > 0 {
+		bp := ui.Span{Text: fmt.Sprint(int(tempo + 0.5)), Size: S(40), Weight: 300, Color: white, Features: "tnum"}
 		bw, _ := p.MeasureText(S(300), bp)
 		p.RichText(r.X+S(anRC), r.Y+S(52), S(300), bp)
-		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(80), ui.Span{Text: "BPM", Size: small(11.5), Weight: 600, Color: white.Alpha(0.5), LetterSpacing: S(1)})
+		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(140), ui.Span{Text: bpmName, Size: small(11.5), Weight: 600, Color: white.Alpha(0.5), LetterSpacing: S(1)})
 	} else {
 		p.RichText(r.X+S(anRC), r.Y+S(66), S(300), measuring)
+	}
+	// How sure the analysis is of it, and whether it has long been the
+	// same: a tempo that holds is the song's, not a reading of a moment.
+	switch {
+	case v.tap.hasBPM:
+		// How many taps make it, and how even they came.
+		line := fmt.Sprintf("%d 下", len(v.tap.taps))
+		if v.tap.hasStab {
+			switch {
+			case v.tap.stable > 0.7:
+				line += " · 很稳"
+			case v.tap.stable > 0.35:
+				line += " · 还行"
+			default:
+				line += " · 不稳"
+			}
+		}
+		p.RichText(r.X+S(anRC), r.Y+S(96), S(200), ui.Span{Text: line, Size: small(10.5), Weight: 600, Color: white.Alpha(0.45)})
+	case v.bpm > 0:
+		sure := "把握低"
+		switch {
+		case v.bpmConf > 0.5:
+			sure = "把握高"
+		case v.bpmConf > 0.25:
+			sure = "把握中"
+		}
+		if now.Sub(v.bpmAt) > 15*time.Second {
+			sure += " · 稳定"
+		}
+		p.RichText(r.X+S(anRC), r.Y+S(96), S(200), ui.Span{Text: sure, Size: small(10.5), Weight: 600, Color: white.Alpha(0.45)})
 	}
 	kx := anRC + 165
 	label(kx, 32, "调性")
@@ -1027,19 +1126,38 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 	// bands and how bright; the dynamics, how alike the channels are, the
 	// loudest band and the time left.
 	vals := a.anReadings()
+	// The four the meters show as bars, low to bright: a bar under each, in
+	// the columns the other readings keep, so the row is their size.
+	bands := [4]float32{v.low, v.mid, v.high, v.bright}
 	for i, rd := range anReads {
 		col, row := i%4, i/4
 		x := anRC + anReadX[col]
 		y := float32(anReadY + anReadGap*row)
 		val := vals[i]
-		p.RichText(r.X+S(x), r.Y+S(y), S(120), ui.Span{Text: val, Size: S(22), Weight: 500, Color: white, Features: "tnum"})
+		numAt := y
+		if i >= anBandsFirst && i < anBandsFirst+4 {
+			// The row of bars sits a little high, so that its name has room
+			// under the bar and still clears the row below.
+			numAt = y - 3
+		}
+		p.RichText(r.X+S(x), r.Y+S(numAt), S(120), ui.Span{Text: val, Size: S(22), Weight: 500, Color: white, Features: "tnum"})
 		if i == anReadPeak && v.peak >= anFull && now.Sub(v.clipAt) < 2*time.Second {
 			// It reached full scale just now: a red light by it.
 			vw, _ := p.MeasureText(S(120), ui.Span{Text: val, Size: S(22), Weight: 500, Features: "tnum"})
 			d := S(7)
 			p.Fill(ui.Rect{X: r.X + S(x) + vw + S(4), Y: r.Y + S(y+4), W: d, H: d}, ui.Hex("#ff453a"), d/2)
 		}
-		p.RichText(r.X+S(x), r.Y+S(y+28), S(120), ui.Span{Text: rd.name, Size: small(11.5), Weight: 600, Color: white.Alpha(0.55)})
+		nameSize, nameAt := small(11.5), float32(28)
+		if i >= anBandsFirst && i < anBandsFirst+4 {
+			nameAt = 35
+		}
+		p.RichText(r.X+S(x), r.Y+S(y+nameAt), S(120), ui.Span{Text: rd.name, Size: nameSize, Weight: 600, Color: white.Alpha(0.55)})
+		if i >= anBandsFirst && i < anBandsFirst+4 {
+			// The bar is what shows; its name sits against it, just under.
+			band := ui.Rect{X: r.X + S(x), Y: r.Y + S(y+27), W: S(anBandW), H: max(2, S(5))}
+			p.Fill(band, white.Alpha(0.14), band.H/2)
+			p.Fill(ui.Rect{X: band.X, Y: band.Y, W: band.W * clamp01(bands[i-anBandsFirst]), H: band.H}, white.Alpha(0.85), band.H/2)
+		}
 	}
 
 	// Paused, it all holds, greyed, and says so.
@@ -1093,6 +1211,12 @@ const (
 )
 
 var anReadX = [4]float32{0, 82, 165, 247}
+
+// anBandsFirst is where the readings the meters show as bars begin (低频).
+const (
+	anBandsFirst = 4
+	anBandW      = 52
+)
 
 var anReads = []anHint{
 	{"短期响度", "最近 3 秒的响度，按 EBU R128 标准测量；流媒体上的歌大多在 -14 左右"},
@@ -1157,8 +1281,7 @@ func anHints(c *ui.Context, s, W float32) {
 	}
 	box("an-h-spec", anLX, 26, lw, 168, "立体声频谱：每根柱子是一段频率，向上是左声道、向下是右声道，横线是刚才的峰值，左边低音、右边高音")
 	box("an-h-gram", anLX, 204, lw, 84, "频谱瀑布：最近 6 秒的频谱从右往左流过，越亮越响，下面低音、上面高音")
-	box("an-h-loud", anLX, 294, lw, 100, "响度：最近 30 秒的短期响度（LUFS），虚线是整首歌的响度")
-	box("an-h-bpm", rc, 26, 150, 80, "速度：每分钟多少拍，从低音的节奏里估出来，圆点随拍子闪")
+	box("an-h-loud", anLX, 294, lw, 100, "响度：瞬时响度（LUFS），按 400 毫秒窗口计算，跟着每一拍起伏，虚线是整首歌的平均响度。")
 	box("an-h-key", rc+165, 26, 150, 80, "调性：从各个音出现得多少推测的调；转调、无调性或鼓为主的音乐会不准")
 	for i, m := range anMeters {
 		box("an-h-m"+m.name, rc, float32(anMeterY+anMeterGap*i)-14, W-41-rc, 24, m.hint)
@@ -1166,6 +1289,103 @@ func anHints(c *ui.Context, s, W float32) {
 	for i, rd := range anReads {
 		box("an-h-r"+rd.name, rc+anReadX[i%4], float32(anReadY+anReadGap*(i/4)), 78, 46, rd.hint)
 	}
+}
+
+// anBpmBox is the tempo's own box: the hint over it, which says what the
+// follower reads before it is held, and the right button measuring again
+// from where the song is now.
+func (a *app) anBpmBox(c *ui.Context, s, W float32, raw float64, pl *player.Player) {
+	_, rc, _ := anCols(W)
+	S := func(x float32) float32 { return x * s }
+	hint := "速度：每分钟多少拍，全频带的起音估出来的（全局拍点跟踪）；把握是估计的确定程度；圆点随拍子闪"
+	if raw > 0 {
+		hint = fmt.Sprintf("速度：每分钟多少拍，全频带的起音估出来的（全局拍点跟踪）；把握是估计的确定程度；此刻的原始读数 %.0f；圆点随拍子闪", raw)
+	}
+	if v := a.an.tap; v.hasBPM {
+		hint += fmt.Sprintf("；打拍 %d 下", len(v.taps))
+	}
+	b := ui.ButtonBase(c.Key("an-bpm")).Absolute().Left(S(rc)).Top(S(26)).Size(S(150), S(80)).
+		FocusRing(false).Label("速度").Tooltip(hint + "；右键：重测、×2、÷2")
+	// The analysis cannot know which level of the beat it heard: at 180 the
+	// onsets fit 120 as well, and the follower leans to 130 (measured: 180
+	// with sixteenths comes out 120, with triplets 135). So the listener can
+	// say: twice, or half, or to hear it again from here.
+	a.contextMenu(b, false, func() [][]menuAction {
+		groups := [][]menuAction{{
+			{label: "从这里重新测速度", do: func() {
+				pl.ResetBPM()
+				a.an.tap.reset()
+				a.an.bpm, a.an.bpmConf, a.an.bpmAt, a.an.beats = 0, 0, time.Time{}, 0
+				a.redraw()
+			}},
+			{label: "×2（翻倍）", do: func() { a.scaleTempo(2) }},
+			{label: "÷2（减半）", do: func() { a.scaleTempo(0.5) }},
+		}}
+		if a.an.level() != 1 {
+			groups[0] = append(groups[0], menuAction{label: "回到 ×1", do: func() { a.an.scale = 1; a.redraw() }})
+		}
+		return groups
+	}, nil)
+}
+
+// scaleTempo multiplies the tempo shown, keeping it within a range a song
+// could be in.
+func (a *app) scaleTempo(f float64) {
+	if s := a.an.level() * f; s >= 0.25 && s <= 4 {
+		a.an.scale = s
+	}
+	a.redraw()
+}
+
+// anTapButton makes the dot by the tempo a button: tapped along with the
+// music, twice or more, it says the tempo itself.
+func (a *app) anTapButton(c *ui.Context, s, W float32) {
+	_, rc, _ := anCols(W)
+	S := func(x float32) float32 { return x * s }
+	b := ui.ButtonBase(c.Key("an-tap")).Absolute().Left(S(rc+35)).Top(S(27)).Size(S(26), S(26)).
+		FocusRing(false).Label("打拍").Cursor(ui.CursorPointer).
+		Tooltip("跟着拍子点几下，测出这首歌的速度（BPM）；右键回到自动识别")
+	// The right button puts the estimate back: tapped, the tempo stays
+	// tapped until another song plays, which leaves no way back to what
+	// the analysis hears.
+	if b.RightClicked() {
+		a.an.tap.reset()
+		a.redraw()
+	}
+	if b.Clicked() {
+		a.an.tap.tapAt(c.Now())
+		a.redraw()
+	}
+}
+
+// anSpeedBar is the slider up the loudness graph's right edge, as tall as
+// it: how fast the graph runs, a second a second at its bottom, as the
+// pane had it, to four times at its top. It is drawn as the meters' bars
+// are, a thin track with a dot where the value is.
+func (a *app) anSpeedBar(c *ui.Context, s, W float32, accent ui.Color) {
+	v := &a.an
+	_, rc, _ := anCols(W)
+	S := func(x float32) float32 { return x * s }
+	const track, knob, reach = 4, 10, 18
+	box := ui.Box(c.Key("an-speed")).Absolute().Left(S(rc - 45)).Top(S(anLoudY)).Width(S(reach)).Height(S(anLoudH))
+	box.Tooltip("响度图的速度：往上越快，往下越慢")
+	box.Children(func() {
+		sl := ui.SliderBase(c.Key("an-speed-slider"), &v.speed, anSpeedLo, anSpeedHi).Vertical().
+			Width(S(reach)).Height(S(anLoudH)).Absolute().Left(0).Top(0).PaddingY(S(knob) / 2).
+			FocusRing(false).Label("响度图速度").Cursor(ui.CursorPointer)
+		if sl.Changed() {
+			a.redraw()
+		}
+		at := float32((v.speed - anSpeedLo) / (anSpeedHi - anSpeedLo))
+		sl.Draw(func(p *ui.Painter, r ui.Rect) {
+			tw := max(2, S(track))
+			x := r.X + r.W/2 - tw/2
+			top, h := r.Y+S(knob)/2, r.H-S(knob)
+			p.Fill(ui.Rect{X: x, Y: top, W: tw, H: h}, white.Alpha(0.14), tw/2)
+			d := S(knob)
+			p.Fill(ui.Rect{X: r.X + r.W/2 - d/2, Y: top + h*(1-at) - d/2, W: d, H: d}, accent, d/2)
+		})
+	})
 }
 
 // anGram moves the spectrogram on a column when the music has moved on,

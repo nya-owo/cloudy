@@ -653,16 +653,17 @@ func Run() error {
 			shotHook(a)
 		}
 		// Closing the window hides it: music plays on, and the Dock icon
-		// or the tray's brings it back. A Linux desktop without a tray
-		// has neither, so there closing it quits, as it does wherever the
-		// listener asked for that (settings.CloseQuits).
+		// or the tray's brings it back. A Linux desktop without a tray has
+		// neither, and neither has a Windows whose notification area
+		// refused the icon (trayShown), so there closing it quits, as it
+		// does wherever the listener asked for that (settings.CloseQuits).
 		a.win.OnClose(func(e *mygo.CloseEvent) {
 			if a.quitting {
 				return
 			}
 			e.PreventDefault()
 			a.closePrivateMessages()
-			if !a.settings.CloseQuits && (runtime.GOOS == "darwin" || a.tray != nil) {
+			if !a.settings.CloseQuits && (runtime.GOOS == "darwin" || a.trayShown()) {
 				a.hideMain()
 			} else {
 				mygo.App.Quit()
