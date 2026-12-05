@@ -136,6 +136,8 @@ type Player struct {
 	endFade    int           // the load whose end fades, once
 	again      int           // one past the load to play once more as it ends (SetAgain), 0 for none
 	fadeInNext time.Duration // how long the next track loaded fades in
+	crossNext  bool          // the next track fades in under the one before, in power
+	crossing   bool          // the track loading fades in under the one before, in power
 	tail       *tail         // the track before, fading out under this one
 
 	lyrics       []lyrics.Line
@@ -1012,14 +1014,15 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 	}
 	level := p.level()
 	pre := p.takePreload(at, level, from, retries)
-	crossIn := p.fadeInNext
-	p.fadeInNext = 0
+	crossIn, overlaps := p.fadeInNext, p.crossNext
+	p.fadeInNext, p.crossNext = 0, false
 	if pre != nil && from == 0 {
 		from = p.startAt
 	}
 	p.startAt = 0
 	p.stop()
 	p.retries = retries
+	p.crossing = overlaps
 	gen := p.gen
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	if pre != nil {
@@ -1191,7 +1194,7 @@ func (p *Player) opened(gen int, t netease.Track, info *netease.Stream, s stream
 	}
 	if p.playing {
 		p.out.Play()
-		if crossed && p.smart() {
+		if crossed && p.crossing {
 			p.fade.cross(1, crossIn, nil)
 		} else {
 			p.fade.fade(1, crossIn, nil)

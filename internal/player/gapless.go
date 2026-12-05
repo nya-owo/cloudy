@@ -384,10 +384,13 @@ func (p *Player) nearEnd(left time.Duration) {
 			d = 0
 		}
 	}
-	// Episodes play on as they are, and a track shorter than the fades
-	// does not fade.
-	if d <= 0 || p.track.ProgramID != 0 || next.ProgramID != 0 ||
-		p.Duration() < 3*d || next.Length() < 3*d {
+	// Episodes play on as they are. A fade takes at most a quarter of
+	// either song, so a short interlude is not half fading; one cut that
+	// short is no fade at all, and the songs change as they would.
+	if p.track.ProgramID != 0 || next.ProgramID != 0 {
+		return
+	}
+	if d = fadeRoom(d, p.Duration(), next.Length()); d <= 0 {
 		return
 	}
 	if left > d || p.endFade == p.gen {
@@ -402,6 +405,7 @@ func (p *Player) nearEnd(left time.Duration) {
 	// as it starts.
 	p.fade.fade(0, left, nil)
 	p.fadeInNext = d
+	p.crossNext = false
 }
 
 // A tail is a track faded out on its own, under the next fading in.
@@ -432,16 +436,13 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 	level, gain := p.fade.detach()
 	p.out, p.stream = nil, nil
 	p.fadeInNext = in
+	p.crossNext = true
 	p.loadAttempt(at, 0, true, 0, 1, 0)
 	t := &tail{out: out, s: s}
 	t.fade.gain = gain
 	t.fade.attach(out, level)
 	p.tail = t
-	ramp := t.fade.fade
-	if p.smart() {
-		ramp = t.fade.cross
-	}
-	ramp(0, d, func() {
+	t.fade.cross(0, d, func() {
 		p.post(func() {
 			if p.tail == t {
 				p.tail = nil
@@ -459,4 +460,23 @@ func (p *Player) cutTail() {
 	}
 	p.tail = nil
 	t.fade.fade(0, fadeOut, func() { p.post(t.close) })
+}
+
+// leastFade is the shortest fade worth one: under it two songs just change.
+const leastFade = 800 * time.Millisecond
+
+// fadeRoom is how long songs of lengths out and in fade into each other,
+// asked to for d: no more than a quarter of either, so a short song is not
+// half fading, and 0 where that leaves less than leastFade.
+func fadeRoom(d, out, in time.Duration) time.Duration {
+	if out > 0 {
+		d = min(d, out/4)
+	}
+	if in > 0 {
+		d = min(d, in/4)
+	}
+	if d < leastFade {
+		return 0
+	}
+	return d
 }
