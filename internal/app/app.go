@@ -662,7 +662,7 @@ func Run() error {
 			}
 			e.PreventDefault()
 			a.closePrivateMessages()
-			if !a.settings.CloseQuits && (runtime.GOOS == "darwin" || a.tray != nil) {
+			if !a.settings.CloseQuits && a.trayShown() {
 				a.hideMain()
 			} else {
 				mygo.App.Quit()
