@@ -118,13 +118,19 @@ const (
 	npDrumMost  = 1.45 // the furthest round a line is drawn, in radians
 )
 
-// npDrumRadius is the drum's radius for lines size high and the tilt the
-// listener set (0 to 2): at the usual tilt each line goes about a tenth
-// of a right angle further round than the one before it, at the most
-// about a fifth; at none, the drum is flat.
-func npDrumRadius(size, tilt float32) float32 {
+// npDrumRadius is the drum's radius for lines size high, the tilt the
+// listener set (0 to 2) and room, how far the pane runs over the line
+// sung: at the usual tilt each line goes about a tenth of a right angle
+// further round than the one before it, at the most about a fifth; at
+// none, the drum is flat. A window taller than the drum at the usual tilt
+// reaches makes it larger, as much at every tilt, for its lines to fill
+// the pane rather than leave it bare over and under them.
+func npDrumRadius(size, tilt, room float32) float32 {
 	pitch := size*1.25 + 26 // a line and the room about it
-	return pitch / max(0.01, 0.16*tilt)
+	usual := pitch / 0.16
+	// Lines are gone a little short of the drum's top (npDrumAt's light).
+	grow := max(1, room/(usual*0.95))
+	return grow * pitch / max(0.01, 0.16*tilt)
 }
 
 // npDrumPose is where a line goes on the drum: shift is how far to move

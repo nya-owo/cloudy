@@ -965,7 +965,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *netease.Track, h float32) lyricToolS
 		// scroll's own box runs past it.
 		st.focusY = max(1, min(box.H, h-npPortraitFoot-box.Y)*npDrumFocus)
 		st.arcY = box.Y + st.focusY + lag + a.lyricScroll.Y - beforeY
-		st.drumR = npDrumRadius(st.size, st.tilt)
+		st.drumR = npDrumRadius(st.size, st.tilt, st.focusY)
 		st.center = true
 		scroll.Padding(st.focusY, 8, max(h*0.5, box.H-st.focusY), 0)
 	} else if box := scroll.LayoutBounds(); st.tilt > 0 && box.H > 0 {

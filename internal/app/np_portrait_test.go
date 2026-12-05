@@ -100,7 +100,19 @@ func TestNowPlayingTallHolds(t *testing.T) {
 // the pane's image, those above crowded onto the line sung while those
 // below spread out.
 func TestNowPlayingDrumIsEven(t *testing.T) {
-	r := npDrumRadius(30, 1)
+	r := npDrumRadius(30, 1, 300)
+	// A tall window makes the drum larger, as much at any tilt, and one no
+	// taller than it reaches leaves it as it was.
+	if npDrumRadius(30, 1, 100) != r {
+		t.Fatalf("a short pane changed the drum: %v, want %v", npDrumRadius(30, 1, 100), r)
+	}
+	tall := npDrumRadius(30, 1, 1200)
+	if tall*0.95 < 1199 {
+		t.Fatalf("the drum %v does not reach 1200 over the line sung", tall)
+	}
+	if k1, k2 := tall/r, npDrumRadius(30, 2, 1200)/npDrumRadius(30, 2, 100); abs32(k1-k2) > 0.001 {
+		t.Fatalf("tilts grew apart: %v, %v", k1, k2)
+	}
 	if d := npDrumAt(0, r); d.shift != 0 || d.scale != 1 || d.squash != 1 || d.light != 1 {
 		t.Fatalf("the line sung moves: %+v", d)
 	}
