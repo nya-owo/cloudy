@@ -22,19 +22,51 @@ const (
 
 // deskScrollLine is the line m sliding past the room as it is sung at pos.
 func (a *app) deskScrollLine(c *ui.Context, m deskMain, pos time.Duration, look deskLook) ui.Element {
+	l := a.deskScrollLay(m, look, pos)
+	off, moving := a.deskSlide(c, m.text, l.sung-deskRoom*deskScrollLead, l.run, deskRoom)
+	box := a.deskScrollDraw(c, m, l, off, look)
+	if moving {
+		c.AnimationFrame()
+	}
+	a.deskSlider.room, a.deskSlider.run = box.LayoutBounds(), l.run
+	return box
+}
+
+// deskScrollStill is the line m, too long for the room, lit whole and held
+// slid off along, as it was when the next line came: going, it leaves from
+// where it was rather than jumping back to its start, cut short (#357).
+func (a *app) deskScrollStill(c *ui.Context, m deskMain, off float32, look deskLook) ui.Element {
+	l := a.deskScrollLay(m, look, m.end+time.Minute)
+	return a.deskScrollDraw(c, m, l, min(max(off, 0), l.run), look)
+}
+
+// A deskGlyph is a character of a line sliding, where it lies along it.
+type deskGlyph struct {
+	text     string
+	x0, x1   float32
+	from, to int // its runes
+}
+
+// deskScrollLaid is a line sliding laid out: its characters and their
+// colors, its size, how far it slides at most, and how far along it the
+// singing is.
+type deskScrollLaid struct {
+	glyphs    []deskGlyph
+	colors    []ui.Color
+	w, h      float32
+	run, sung float32
+}
+
+// deskScrollLay lays out the line m, sung at pos, for sliding.
+func (a *app) deskScrollLay(m deskMain, look deskLook, pos time.Duration) deskScrollLaid {
 	ink := a.deskShape(m, look, 0, false)
 	w, h := ink.Size()
-	run := max(0, w-deskRoom)
-	chars, colors := a.deskChars(m, look, pos)
+	l := deskScrollLaid{w: w, h: h, run: max(0, w-deskRoom)}
+	var chars []rune
+	chars, l.colors = a.deskChars(m, look, pos)
 
 	// Where each character lies along the line, from its left.
 	units := utf16.Encode(chars)
-	type glyph struct {
-		text     string
-		x0, x1   float32
-		from, to int // its runes
-	}
-	var glyphs []glyph
 	r := 0
 	for at := 0; at < len(units); {
 		next := ink.NextBoundary(at)
@@ -47,75 +79,96 @@ func (a *app) deskScrollLine(c *ui.Context, m deskMain, pos time.Duration, look 
 			x1 = x0
 		}
 		n := len([]rune(text))
-		glyphs = append(glyphs, glyph{text: text, x0: x0, x1: x1, from: r, to: r + n})
+		l.glyphs = append(l.glyphs, deskGlyph{text: text, x0: x0, x1: x1, from: r, to: r + n})
 		r += n
 		at = next
 	}
 
 	// How far along the line the singing is: through the word sung, as it
 	// lights, or through the line's time with no words.
-	sung := float32(0)
 	if len(m.words) > 0 {
 		rune0 := 0
 		for _, wd := range m.words {
 			n := len([]rune(wd.Text))
-			x0, x1 := deskRunesX(glyphs, rune0, rune0+n, func(g glyph) (int, int, float32, float32) { return g.from, g.to, g.x0, g.x1 })
+			x0, x1 := deskRunesX(l.glyphs, rune0, rune0+n, func(g deskGlyph) (int, int, float32, float32) { return g.from, g.to, g.x0, g.x1 })
 			switch {
 			case pos >= wd.End:
-				sung = x1
+				l.sung = x1
 			case pos >= wd.Start:
-				sung = x0 + (x1-x0)*wordLit(wd, pos)
+				l.sung = x0 + (x1-x0)*wordLit(wd, pos)
 			}
 			rune0 += n
 		}
 	} else if m.end > m.at {
-		sung = w * clamp01(float32(pos-m.at)/float32(m.end-m.at))
+		l.sung = w * clamp01(float32(pos-m.at)/float32(m.end-m.at))
 	}
-	off, moving := a.deskSlide(c, m.text, sung-deskRoom*deskScrollLead, run, deskRoom)
+	return l
+}
 
-	fade := func(x float32) float32 {
-		v := x - off
-		k := float32(1)
-		if off > 0.5 {
-			k = min(k, clamp01(v/deskScrollFade))
-		}
-		if off < run-0.5 {
-			k = min(k, clamp01((deskRoom-v)/deskScrollFade))
-		}
-		return k
+// deskScrollDraw draws the line laid out as l, slid off along the room.
+func (a *app) deskScrollDraw(c *ui.Context, m deskMain, l deskScrollLaid, off float32, look deskLook) ui.Element {
+	fade := func(g deskGlyph) float32 {
+		return deskScrollShows((g.x0+g.x1)/2-off, deskRoom, off, l.run)
 	}
-	lay := func(key any, color func(g glyph) ui.Color) ui.Element {
+	lay := func(key any, color func(g deskGlyph) ui.Color) ui.Element {
 		return ui.RichText(c.Key(key)).FontSize(m.size).FontWeight(800).SingleLine().Children(func() {
-			for i, g := range glyphs {
+			for i, g := range l.glyphs {
 				ui.Text(c.Key(i), g.text).TextColor(color(g))
 			}
 		})
 	}
-	box := ui.Box(c.Key("main")).Width(deskRoom).Height(h).Shrink(0).ClipX().PassThrough()
+	box := ui.Box(c.Key("main")).Width(deskRoom).Height(l.h).Shrink(0).ClipX().PassThrough()
 	box.Children(func() {
-		ui.Box(c.Key("slide")).Absolute().Left(-off).Top(0).Width(w).Height(h).PassThrough().Children(func() {
+		ui.Box(c.Key("slide")).Absolute().Left(-off).Top(0).Width(l.w).Height(l.h).PassThrough().Children(func() {
 			if look.edge.A > 0 {
 				width := max(1.1, m.size*0.055)
 				for i := range 8 {
 					turn := float64(i) * math.Pi / 4
-					lay(i, func(g glyph) ui.Color { return look.edge.Alpha(float32(look.edge.A) / 255 * fade((g.x0+g.x1)/2)) }).
+					lay(i, func(g deskGlyph) ui.Color { return deskFaded(look.edge, fade(g)) }).
 						Absolute().Left(width * float32(math.Cos(turn))).Top(width * float32(math.Sin(turn)))
 				}
 			}
-			lay("ink", func(g glyph) ui.Color {
+			lay("ink", func(g deskGlyph) ui.Color {
 				col := look.sung
-				if g.from < len(colors) {
-					col = colors[g.from]
+				if g.from < len(l.colors) {
+					col = l.colors[g.from]
 				}
-				return col.Alpha(float32(col.A) / 255 * fade((g.x0+g.x1)/2))
+				return deskFaded(col, fade(g))
 			}).Absolute().Left(0).Top(0)
 		})
 	})
-	if moving {
-		c.AnimationFrame()
-	}
-	a.deskSlider.room, a.deskSlider.run = box.LayoutBounds(), run
 	return box
+}
+
+// deskScrollShows is how far a character v along a room of length long
+// shows, the line slid off of run: faded toward an end the line has more
+// of past it, over deskScrollFade.
+func deskScrollShows(v, long, off, run float32) float32 {
+	k := float32(1)
+	if off > 0.5 {
+		k = min(k, clamp01(v/deskScrollFade))
+	}
+	if off < run-0.5 {
+		k = min(k, clamp01((long-v)/deskScrollFade))
+	}
+	return k
+}
+
+// deskFaded is c shown k of the way, k from 0 to 1: never wholly clear,
+// for text in rich text whose color is clear takes the text's own color,
+// opaque (mygo's over), and characters fading out at the room's edges were
+// drawn solid white there, cut by its edge (#357). Its own alpha is kept:
+// it was multiplied in twice, and the line sliding was dimmer than the
+// same line still.
+func deskFaded(c ui.Color, k float32) ui.Color {
+	if c.A == 0 {
+		return c
+	}
+	f := c.Alpha(k)
+	if f.A == 0 {
+		f.A = 1
+	}
+	return f
 }
 
 // deskRunesX returns where the runes from to to of glyphs lie, across.
@@ -199,15 +252,7 @@ func (a *app) deskScrollColumn(c *ui.Context, m deskMain, chars []rune, colors [
 			if p.at != at {
 				continue
 			}
-			v := tops[i] + p.h/2 - off
-			k := float32(1)
-			if off > 0.5 {
-				k = min(k, clamp01(v/deskScrollFade))
-			}
-			if off < run-0.5 {
-				k = min(k, clamp01((room-v)/deskScrollFade))
-			}
-			return k
+			return deskScrollShows(tops[i]+p.h/2-off, room, off, run)
 		}
 		return 1
 	}
@@ -216,7 +261,7 @@ func (a *app) deskScrollColumn(c *ui.Context, m deskMain, chars []rune, colors [
 		if i < len(colors) {
 			col = colors[i]
 		}
-		return col.Alpha(float32(col.A) / 255 * fade(i))
+		return deskFaded(col, fade(i))
 	}
 	wide := m.size * deskStep
 	// Slid by whole pixels: each character stands on its own, and slid by
@@ -252,14 +297,7 @@ func (s *deskSlideState) shows(v, long float32) float32 {
 	if v < 0 || v > long {
 		return 0
 	}
-	k := float32(1)
-	if s.off > 0.5 {
-		k = min(k, clamp01(v/deskScrollFade))
-	}
-	if s.off < s.run-0.5 {
-		k = min(k, clamp01((long-v)/deskScrollFade))
-	}
-	return k
+	return deskScrollShows(v, long, s.off, s.run)
 }
 
 // deskSlideEase is how long the line takes to catch up with the singing:
