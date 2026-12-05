@@ -109,3 +109,41 @@ func TestAddressRefusedSongIsSkipped(t *testing.T) {
 		})
 	}
 }
+
+// A song that cannot stream in an effect mix still plays its regular audio instead of being skipped.
+func TestUnavailableEffectMixPlaysSameSong(t *testing.T) {
+	for _, level := range []string{"jyeffect", "sky"} {
+		t.Run(level, func(t *testing.T) {
+			quietNavigation(t)
+			st := retryAudio(t)
+			var asked []string
+			songURL = func(_ context.Context, id int64, requested string) (*netease.Stream, error) {
+				if id != 2 {
+					return nil, netease.ErrUnavailable
+				}
+				asked = append(asked, requested)
+				switch requested {
+				case level:
+					return nil, netease.ErrUnavailable
+				case "lossless":
+					// NetEase can return a lower stereo quality; it still names the actual audio.
+					return st, nil
+				default:
+					t.Errorf("unexpected playback quality %q", requested)
+					return nil, netease.ErrUnavailable
+				}
+			}
+
+			p, ch := navigationPlayer(t, []netease.Track{{ID: 1}, {ID: 2, Duration: 5000}, {ID: 3}})
+			p.Quality = func() string { return level }
+			p.Next()
+			finishNavigation(t, p, ch)
+			if p.Current().ID != 2 || !p.Ready() || !p.Playing() || p.Stream().Level != st.Level {
+				t.Fatalf("effect fallback did not keep the same song and actual stream: id=%d stream=%v ready=%v error=%q", p.Current().ID, p.Stream(), p.Ready(), p.Err())
+			}
+			if len(asked) != 2 || asked[0] != level || asked[1] != "lossless" {
+				t.Fatalf("asked for %v, want %s then lossless", asked, level)
+			}
+		})
+	}
+}

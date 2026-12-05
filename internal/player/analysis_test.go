@@ -5,6 +5,10 @@ import (
 	"io"
 	"math"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/audio"
+	"github.com/mewkiz/flac/meta"
 )
 
 // A tone in the left channel alone shows in the left's spectrum at its
@@ -51,6 +55,25 @@ func TestAnalysisChannelsAndCorrelation(t *testing.T) {
 	s.feed(fftSize*12, tone(1, -1))
 	if an, _ := s.analyzer().at(13); an.Corr > -0.99 {
 		t.Errorf("opposed: correlation %.2f", an.Corr)
+	}
+}
+
+// At 192 kHz, decoder read-ahead used to overwrite the audible three-second loudness window.
+func TestAnalysisLoudnessWithHiResReadAhead(t *testing.T) {
+	const rate = 192000
+	SetAnalyzing(true)
+	defer SetAnalyzing(false)
+	s := newSpectrum(rate, 0)
+	chunk := make([]float32, 2*fftSize)
+	for off := 0; off < rate*21/4; off += fftSize {
+		s.feed(int64(off), chunk)
+	}
+	p := Player{
+		stream: &flacStream{spec: s, info: &meta.StreamInfo{SampleRate: rate}},
+		out:    &audio.Player{}, playing: true, seeking: true, seekTo: 4 * time.Second,
+	}
+	if _, _, ok := p.AnalysisLoudness(); !ok {
+		t.Fatal("not enough audible chunks to measure short-term loudness")
 	}
 }
 

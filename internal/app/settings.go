@@ -34,7 +34,7 @@ type settings struct {
 	DeckOrder []string `json:"deckOrder,omitempty"`
 	DeckOff   []string `json:"deckOff,omitempty"`
 	// Quality is the level of the streams: standard, higher, exhigh,
-	// lossless or hires.
+	// lossless, hires, jyeffect, sky or jymaster.
 	Quality string `json:"quality"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
@@ -677,6 +677,8 @@ var qualityLevels = []struct{ level, label string }{
 	{"exhigh", "极高（320k）"},
 	{"lossless", "无损（FLAC）"},
 	{"hires", "Hi-Res"},
+	{"jyeffect", "高清臻音"},
+	{"sky", "沉浸环绕声"},
 	{"jymaster", "超清母带"},
 }
 

@@ -1,6 +1,7 @@
 package player
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,66 @@ import (
 
 	"netease-music-mygo/internal/netease"
 )
+
+// Stereo cache reuse must never substitute a spatial mix, and each effect
+// must match itself rather than a different effect or the stereo master.
+func TestCacheIsolatesEffectLevels(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cached []string
+		want   map[string]string
+	}{
+		{"effects only", []string{"jyeffect", "sky"}, map[string]string{
+			"standard": "", "higher": "", "exhigh": "", "lossless": "", "hires": "", "jymaster": "",
+			"jyeffect": "jyeffect", "sky": "sky",
+		}},
+		{"effects and master", []string{"jyeffect", "sky", "jymaster"}, map[string]string{
+			"standard": "jymaster", "lossless": "jymaster", "hires": "jymaster", "jymaster": "jymaster",
+			"jyeffect": "jyeffect", "sky": "sky",
+		}},
+		{"master only", []string{"jymaster"}, map[string]string{
+			"jyeffect": "", "sky": "", "lossless": "jymaster",
+		}},
+		{"spatial only", []string{"jyeffect"}, map[string]string{"sky": "", "jyeffect": "jyeffect"}},
+		{"surround only", []string{"sky"}, map[string]string{"jyeffect": "", "sky": "sky"}},
+		{"stereo first", []string{"hires", "jyeffect", "sky", "jymaster"}, map[string]string{"lossless": "hires", "hires": "hires"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, level := range tc.cached {
+				if !keepable(level, "flac") {
+					t.Fatalf("cannot keep %s FLAC", level)
+				}
+				st := netease.Stream{Level: level, Type: "flac", Size: 3}
+				meta, err := json.Marshal(st)
+				if err != nil {
+					t.Fatal(err)
+				}
+				key := filepath.Join(dir, cacheKey(42, level))
+				if err := os.WriteFile(key+".json", meta, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(key+".flac", []byte{1, 2, 3}, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cache := NewCache(dir, 1<<20)
+			for request, want := range tc.want {
+				dl, st, ok := cache.lookup(42, request)
+				if ok {
+					dl.Close()
+				}
+				if want == "" {
+					if ok {
+						t.Errorf("%s reused %s", request, st.Level)
+					}
+				} else if !ok || st.Level != want {
+					t.Errorf("%s: hit=%v, stream=%+v, want %s", request, ok, st, want)
+				}
+			}
+		})
+	}
+}
 
 func TestFrameSize(t *testing.T) {
 	// MPEG-1 layer III, 320 kbps, 44.1 kHz, no padding.

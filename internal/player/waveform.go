@@ -40,7 +40,11 @@ func (p *Player) Wave() (v [WaveBuckets]float32, filled int) {
 	if t == nil || p.stream == nil {
 		return v, 0
 	}
-	key := loudKey(*t, p.infoPath())
+	var path, level string
+	if p.info != nil {
+		path, level = p.info.Path, p.info.Level
+	}
+	key := loudKey(*t, path, level)
 	if key == "" {
 		return v, 0
 	}
@@ -54,13 +58,6 @@ func (p *Player) Wave() (v [WaveBuckets]float32, filled int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.v, w.filled
-}
-
-func (p *Player) infoPath() string {
-	if p.info != nil {
-		return p.info.Path
-	}
-	return ""
 }
 
 // startWave starts measuring the waveform of the track playing, kept under

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mewkiz/flac/meta"
+
 	"netease-music-mygo/internal/netease"
 )
 
@@ -116,8 +118,8 @@ func TestLoudnessKept(t *testing.T) {
 }
 
 // A song NetEase did not measure starts at the gain of most songs, and is
-// measured; one measured before starts at its own gain, by its id or its
-// file; one NetEase measured is kept by its id, for its download.
+// measured; one measured before starts at its own gain, and online
+// measurements are kept by song and mix.
 func TestStartGain(t *testing.T) {
 	p := New(func(func()) {})
 	p.Loud = OpenLoudness("")
@@ -136,6 +138,62 @@ func TestStartGain(t *testing.T) {
 	}
 	if v, ok := p.Loud.get("n8"); !ok || v.Gain != -10 {
 		t.Errorf("NetEase's not kept: %+v %v", v, ok)
+	}
+}
+
+// The stream's actual mix owns the measurement, and local files do not
+// share measurements with any network mix of that song.
+func TestStartGainSeparatesMixes(t *testing.T) {
+	p := New(func(func()) {})
+	p.Loud = OpenLoudness("")
+	p.Normalize = func() bool { return false }
+	song := netease.Track{ID: 7}
+	type mixGain struct {
+		level string
+		gain  float64
+	}
+	measurements := []mixGain{{"hires", -2}, {"sky", -8}, {"jyeffect", -5}}
+	for _, mix := range measurements {
+		p.startGain(p.gen, song, &netease.Stream{Level: mix.level, Gain: mix.gain, Peak: .5}, nil)
+	}
+	for _, mix := range append(measurements, mixGain{"exhigh", -2}) {
+		p.startGain(p.gen, song, &netease.Stream{Level: mix.level}, nil)
+		if !p.loudKnown || p.loud.Gain != mix.gain {
+			t.Errorf("%s: loudness = %+v, known = %t", mix.level, p.loud, p.loudKnown)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "different-mix.flac")
+	if err := os.WriteFile(path, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := &netease.Stream{Level: "lossless", Path: path}
+	p.startGain(p.gen, song, info, nil)
+	if p.loudKnown {
+		t.Fatalf("local file reused network loudness: %+v", p.loud)
+	}
+	p.Loud.put(loudKey(song, path, info.Level), loudness{Gain: -11, Peak: .5})
+	p.startGain(p.gen, song, info, nil)
+	if !p.loudKnown || p.loud.Gain != -11 {
+		t.Fatalf("local file did not use its own loudness: %+v", p.loud)
+	}
+}
+
+// Source metadata cannot describe the PCM after multi-channel downmixing.
+func TestStartGainUsesMeasuredDownmix(t *testing.T) {
+	p := New(func(func()) {})
+	p.Loud = OpenLoudness("")
+	p.Normalize = func() bool { return false }
+	song := netease.Track{ID: 7}
+	info := &netease.Stream{Level: "sky", Gain: -5, Peak: .4}
+	s := &flacStream{info: &meta.StreamInfo{NChannels: 6}}
+	p.Loud.put("n7|sky", loudness{Gain: -6, Peak: .5})
+	if g := p.startGain(p.gen, song, info, s); p.loudKnown || g > 1 {
+		t.Fatalf("unknown downmix used source loudness: %+v, gain %g", p.loud, g)
+	}
+	measured := loudness{Gain: -9, Peak: .9}
+	p.Loud.put("n7|sky|downmix", measured)
+	if g := p.startGain(p.gen, song, info, s); !p.loudKnown || p.loud != measured || g != loudGain(measured) {
+		t.Fatalf("downmix did not use its measured loudness: %+v, gain %g", p.loud, g)
 	}
 }
 

@@ -130,9 +130,8 @@ func clicks(rate int, bpm float64, seconds int, ticks int) []float32 {
 
 // hears runs a click track through the decoder's path and returns the tempo
 // shown at the end.
-func hears(t *testing.T, bpm float64, seconds, ticks int) float64 {
+func hears(t *testing.T, rate int, bpm float64, seconds, ticks int) float64 {
 	t.Helper()
-	const rate = 44100
 	stereo := clicks(rate, bpm, seconds, ticks)
 	SetAnalyzing(true)
 	defer SetAnalyzing(false)
@@ -151,7 +150,14 @@ func hears(t *testing.T, bpm float64, seconds, ticks int) float64 {
 
 // A steady 120 is shown as 120.
 func TestTempoOfClicks(t *testing.T) {
-	if shown := hears(t, 120, 20, 4); math.Abs(shown-120) > 2 {
+	if shown := hears(t, 44100, 120, 20, 4); math.Abs(shown-120) > 2 {
+		t.Errorf("shown %.1f, want about 120", shown)
+	}
+}
+
+// A steady beat in 96 kHz audio registers instead of staying unmeasured.
+func TestTempoOfHiResClicks(t *testing.T) {
+	if shown := hears(t, 96000, 120, 15, 4); math.Abs(shown-120) > 2 {
 		t.Errorf("shown %.1f, want about 120", shown)
 	}
 }
@@ -159,7 +165,7 @@ func TestTempoOfClicks(t *testing.T) {
 // Drum and bass at 178 is an answer of its own, not half of something: the
 // range goes to 250 for it, and eight seconds of sound at a time are heard.
 func TestTempoOfFast(t *testing.T) {
-	if shown := hears(t, 178, 20, 1); math.Abs(shown-178) > 3 {
+	if shown := hears(t, 44100, 178, 20, 1); math.Abs(shown-178) > 3 {
 		t.Errorf("shown %.1f, want about 178", shown)
 	}
 }
@@ -171,7 +177,7 @@ func TestTempoOfFast(t *testing.T) {
 // song it happens to — and the test says which of the two it is, so that a
 // change in the follower shows up here.
 func TestTempoOfVeryFast(t *testing.T) {
-	shown := hears(t, 180, 20, 4)
+	shown := hears(t, 44100, 180, 20, 4)
 	if math.Abs(shown-180) > 3 && math.Abs(shown-120) > 3 {
 		t.Errorf("shown %.1f, want about 180, or its known fold, 120", shown)
 	}

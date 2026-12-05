@@ -861,7 +861,7 @@ func (a *app) scrobbleRow(k *settingsKit) {
 func (a *app) settingsPlaybackPage(k *settingsKit) {
 	c, s := k.c, &a.settings
 	k.group("音质与声音", func() {
-		k.rowOf(settingRow{label: "播放音质", desc: "无损与 Hi-Res 需要黑胶 VIP，超清母带需要黑胶 SVIP，切换后立即生效",
+		k.rowOf(settingRow{label: "播放音质", desc: "切换立即生效。高清臻音与沉浸环绕声建议关闭 8D、360° 音效。",
 			tip: "会员不够时，播放所能播放的最高音质"}, func() {
 			labels := make([]string, len(qualityLevels))
 			chosen := qualityLevels[2].label
@@ -1079,7 +1079,7 @@ func (a *app) accentSwatch(c *ui.Context, ink paneInk, label string, on bool, fi
 func (a *app) settingsStoragePage(k *settingsKit) {
 	s := &a.settings
 	k.group("下载", func() {
-		k.row("下载音质", "可以和播放音质不同；无损、Hi-Res 与超清母带占用的空间大得多", func() {
+		k.row("下载音质", "可以和播放音质不同；无损、Hi-Res 与高清臻音需要黑胶 VIP，沉浸环绕声与超清母带需要黑胶 SVIP，这些档位占用的空间更大", func() {
 			labels := make([]string, len(downloadLevels))
 			chosen := downloadLevels[0].label
 			for i, d := range downloadLevels {

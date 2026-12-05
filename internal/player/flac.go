@@ -191,10 +191,54 @@ func (s *flacStream) decode(f *frame.Frame) {
 		s.buf = make([]float32, 0, n*2)
 	}
 	out := s.buf[:0]
-	for i := from; i < n; i++ {
-		out = append(out, float32(left[i])*scale, float32(right[i])*scale)
+	if len(f.Subframes) <= 2 {
+		for i := from; i < n; i++ {
+			out = append(out, float32(left[i])*scale, float32(right[i])*scale)
+		}
+	} else {
+		out = downmixFLAC(out, f, from, float64(scale))
 	}
 	s.buf, s.pend = out, out
+}
+
+// flacStereoMix follows FLAC's default layouts (RFC 9639),
+// from three to eight channels. Center and paired surrounds contribute at
+// -3 dB; LFE and the single back center at -6 dB to both sides. Seven
+// channels are 6.1 (back center and side surrounds), not truncated 7.1.
+var flacStereoMix = [...][8][2]float64{
+	// FL, FR, C.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, math.Sqrt2 / 2}},
+	// FL, FR, BL, BR.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}},
+	// FL, FR, C, BL, BR.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, math.Sqrt2 / 2}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}},
+	// FL, FR, C, LFE, BL, BR.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, math.Sqrt2 / 2}, {.5, .5}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}},
+	// FL, FR, C, LFE, BC, SL, SR.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, math.Sqrt2 / 2}, {.5, .5}, {.5, .5}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}},
+	// FL, FR, C, LFE, BL, BR, SL, SR.
+	{{1, 0}, {0, 1}, {math.Sqrt2 / 2, math.Sqrt2 / 2}, {.5, .5}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}, {math.Sqrt2 / 2, 0}, {0, math.Sqrt2 / 2}},
+}
+
+// downmixFLAC keeps each speaker's gain until the sum would clip. Then it
+// limits that sample pair together to preserve the stereo balance.
+func downmixFLAC(out []float32, f *frame.Frame, from int64, scale float64) []float32 {
+	mix := flacStereoMix[len(f.Subframes)-3]
+	fullScale := 1 / scale
+	for i := from; i < int64(f.BlockSize); i++ {
+		var left, right float64
+		for ch, sf := range f.Subframes {
+			sample := float64(sf.Samples[i])
+			left += sample * mix[ch][0]
+			right += sample * mix[ch][1]
+		}
+		gain := scale
+		if peak := max(math.Abs(left), math.Abs(right)); peak > fullScale {
+			gain = 1 / peak
+		}
+		out = append(out, float32(left*gain), float32(right*gain))
+	}
+	return out
 }
 
 // SetPosition goes to frame: to the frame of FLAC holding it, then drops

@@ -576,12 +576,19 @@ type Stream struct {
 	Peak float64 `json:"peak"`
 }
 
-// Levels are the stream levels, from the lowest.
-var Levels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jymaster"}
+// Levels are the stream levels, from the lowest; effect mixes are separate
+// masters, not higher-fidelity copies of the stereo levels.
+var Levels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jyeffect", "sky", "jymaster"}
 
 // Lossless reports whether level streams FLAC.
 func Lossless(level string) bool {
-	return level == "lossless" || level == "hires" || level == "jymaster"
+	return level == "lossless" || level == "hires" || IsEffect(level) || level == "jymaster"
+}
+
+// IsEffect reports whether level serves a spatial or surround mix rather
+// than a higher-fidelity copy of the standard stereo master.
+func IsEffect(level string) bool {
+	return level == "jyeffect" || level == "sky"
 }
 
 // SongURL returns where to stream a track, MP3 or FLAC, at level (one of
@@ -672,6 +679,9 @@ func eapiSongURL(ctx context.Context, id int64, level string) (*Stream, error) {
 		encode = "flac"
 	}
 	data := map[string]any{"ids": fmt.Sprintf("[%d]", id), "level": level, "encodeType": encode}
+	if level == "sky" {
+		data["immerseType"] = "c51"
+	}
 	if err := eapiPostContext(ctx, "/api/song/enhance/player/url/v1", data, &res); err != nil {
 		return nil, &StreamError{Cause: err}
 	}
@@ -695,6 +705,9 @@ func webSongURL(ctx context.Context, id int64, level string) (*Stream, error) {
 		"ids":        {fmt.Sprintf("[%d]", id)},
 		"level":      {level},
 		"encodeType": {encode},
+	}
+	if level == "sky" {
+		q.Set("immerseType", "c51")
 	}
 	var res struct {
 		Code int           `json:"code"`
@@ -724,6 +737,10 @@ func streamFromSongURLData(code int, d songURLData, level string) (*Stream, erro
 		// retrying it waits on the song for good.
 		switch d.Code {
 		case 404:
+			// An absent effect mix says nothing about the regular stream.
+			if IsEffect(level) {
+				return nil, ErrUnavailable
+			}
 			return nil, ErrNoCopyright
 		case 0, 200:
 			// No reason given: maybe a hiccup, so worth a few retries.
@@ -744,10 +761,17 @@ func streamFromSongURLData(code int, d songURLData, level string) (*Stream, erro
 	if d.Peak != nil {
 		s.Peak = *d.Peak
 	}
-	// The level names the song's file in the cache: one not of Levels is
-	// taken for the one asked for.
+	// The level names the song's file in the cache. Missing levels may
+	// inherit the request for ordinary quality, but can't identify a mix.
 	if !slices.Contains(Levels, s.Level) {
+		if IsEffect(level) {
+			return nil, ErrUnavailable
+		}
 		s.Level = level
+	}
+	// A different effect is not a lower quality of the requested mix.
+	if IsEffect(s.Level) && s.Level != level {
+		return nil, ErrUnavailable
 	}
 	s.URL = upgradeStreamURL(d.URL)
 	return &s, nil

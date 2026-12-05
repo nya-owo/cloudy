@@ -171,9 +171,9 @@ func (l *Loudness) save() {
 }
 
 // loudKey names a track among those whose loudness is kept: a NetEase
-// song or episode by its id, a file of the listener's by its path, size
-// and time, so that a file changed is measured again. "" for none.
-func loudKey(t netease.Track, path string) string {
+// song by id and effect mix, an episode by id, and a file by path, size
+// and time. Ordinary stereo levels keep sharing their existing key.
+func loudKey(t netease.Track, path, level string) string {
 	if path != "" {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -185,7 +185,11 @@ func loudKey(t netease.Track, path string) string {
 		return "p" + strconv.FormatInt(t.ProgramID, 10)
 	}
 	if t.ID > 0 {
-		return "n" + strconv.FormatInt(t.ID, 10)
+		key := "n" + strconv.FormatInt(t.ID, 10)
+		if netease.IsEffect(level) {
+			key += "|" + level
+		}
+		return key
 	}
 	return ""
 }

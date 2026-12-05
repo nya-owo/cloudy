@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"netease-music-mygo/internal/download"
 	"netease-music-mygo/internal/netease"
 )
@@ -24,6 +26,12 @@ func TestQualityTier(t *testing.T) {
 		{"hires", 0, 0, "Hi-Res"},
 		{"hires", 44100, 16, "Hi-Res"},
 		{"jymaster", 44100, 16, "超清母带"},
+		{"jyeffect", 0, 0, "高清臻音"},
+		{"jyeffect", 44100, 16, "高清臻音"},
+		{"jyeffect", 96000, 24, "高清臻音"},
+		{"sky", 0, 0, "沉浸环绕声"},
+		{"sky", 44100, 16, "沉浸环绕声"},
+		{"sky", 96000, 24, "沉浸环绕声"},
 		{"hires", 2822400, 1, "Hi-Res"}, // DSD
 	} {
 		got, ink := qualityTier(&netease.Stream{Level: tc.level}, tc.rate, tc.bits)
@@ -37,11 +45,13 @@ func TestQualityTier(t *testing.T) {
 	if got, _ := qualityTier(nil, 44100, 16); got != "" {
 		t.Errorf("no stream: %q", got)
 	}
-	_, li := qualityTier(&netease.Stream{Level: "lossless"}, 44100, 16)
-	_, hi := qualityTier(&netease.Stream{Level: "hires"}, 0, 0)
-	_, mi := qualityTier(&netease.Stream{Level: "jymaster"}, 0, 0)
-	if li == hi || hi == mi || li == mi {
-		t.Error("无损, Hi-Res and 超清母带 share a color")
+	colors := map[ui.Color]string{}
+	for _, level := range []string{"lossless", "hires", "jyeffect", "sky", "jymaster"} {
+		_, ink := qualityTier(&netease.Stream{Level: level}, 44100, 16)
+		if other, found := colors[ink]; found {
+			t.Errorf("%s and %s share a badge color", level, other)
+		}
+		colors[ink] = level
 	}
 }
 
