@@ -765,7 +765,7 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 				turn := float64(i) * math.Pi / 4
 				col(i, func(at int) ui.Color {
 					if fade != nil {
-						return deskFaded(look.edge, fade(at))
+						return deskEdgeFaded(look.edge, fade(at))
 					}
 					return look.edge
 				}).Absolute().

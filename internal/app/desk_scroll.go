@@ -2,11 +2,13 @@ package app
 
 import (
 	"math"
+	"sync"
 	"time"
 	"unicode/utf16"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 // A line too long for the desktop lyrics' room, even smaller, slides along
@@ -107,9 +109,6 @@ func (a *app) deskScrollLay(m deskMain, look deskLook, pos time.Duration) deskSc
 
 // deskScrollDraw draws the line laid out as l, slid off along the room.
 func (a *app) deskScrollDraw(c *ui.Context, m deskMain, l deskScrollLaid, off float32, look deskLook) ui.Element {
-	fade := func(g deskGlyph) float32 {
-		return deskScrollShows((g.x0+g.x1)/2-off, deskRoom, off, l.run)
-	}
 	lay := func(key any, color func(g deskGlyph) ui.Color) ui.Element {
 		return ui.RichText(c.Key(key)).FontSize(m.size).FontWeight(800).SingleLine().Children(func() {
 			for i, g := range l.glyphs {
@@ -117,41 +116,80 @@ func (a *app) deskScrollDraw(c *ui.Context, m deskMain, l deskScrollLaid, off fl
 			}
 		})
 	}
-	box := ui.Box(c.Key("main")).Width(deskRoom).Height(l.h).Shrink(0).ClipX().PassThrough()
+	// On the GPU the line fades as one (deskScrollEffect); else each
+	// character fades on its own.
+	asOne := a.deskFadeAsOne(c)
+	fade := func(g deskGlyph) float32 {
+		if asOne {
+			return 1
+		}
+		return deskScrollShows((g.x0+g.x1)/2-off, deskRoom, off, l.run)
+	}
+	width := max(1.1, m.size*0.055)
+	box := ui.Box(c.Key("main")).Width(deskRoom).Height(l.h).Shrink(0).PassThrough()
+	a.deskNoteGPU(box)
 	box.Children(func() {
-		ui.Box(c.Key("slide")).Absolute().Left(-off).Top(0).Width(l.w).Height(l.h).PassThrough().Children(func() {
-			if look.edge.A > 0 {
-				width := max(1.1, m.size*0.055)
-				for i := range 8 {
-					turn := float64(i) * math.Pi / 4
-					lay(i, func(g deskGlyph) ui.Color { return deskFaded(look.edge, fade(g)) }).
-						Absolute().Left(width * float32(math.Cos(turn))).Top(width * float32(math.Sin(turn)))
+		room := ui.Box(c.Key("room")).Absolute().Left(0).Top(0).Width(deskRoom).Height(l.h).ClipX().PassThrough()
+		if asOne {
+			room.Effect(deskScrollEffect(off, l.run, false, ui.Point{Y: width + 2}))
+		}
+		room.Children(func() {
+			ui.Box(c.Key("slide")).Absolute().Left(-off).Top(0).Width(l.w).Height(l.h).PassThrough().Children(func() {
+				if look.edge.A > 0 {
+					for i := range 8 {
+						turn := float64(i) * math.Pi / 4
+						lay(i, func(g deskGlyph) ui.Color { return deskEdgeFaded(look.edge, fade(g)) }).
+							Absolute().Left(width * float32(math.Cos(turn))).Top(width * float32(math.Sin(turn)))
+					}
 				}
-			}
-			lay("ink", func(g deskGlyph) ui.Color {
-				col := look.sung
-				if g.from < len(l.colors) {
-					col = l.colors[g.from]
-				}
-				return deskFaded(col, fade(g))
-			}).Absolute().Left(0).Top(0)
+				lay("ink", func(g deskGlyph) ui.Color {
+					col := look.sung
+					if g.from < len(l.colors) {
+						col = l.colors[g.from]
+					}
+					return deskFaded(col, fade(g))
+				}).Absolute().Left(0).Top(0)
+			})
 		})
 	})
 	return box
 }
 
-// deskScrollShows is how far a character v along a room of length long
-// shows, the line slid off of run: faded toward an end the line has more
-// of past it, over deskScrollFade.
-func deskScrollShows(v, long, off, run float32) float32 {
-	k := float32(1)
-	if off > 0.5 {
-		k = min(k, clamp01(v/deskScrollFade))
+// deskFadeAsOne reports whether a line sliding fades as one, through
+// deskScrollEffect: where the lyrics paint on the GPU. Elsewhere a shader
+// runs pixel by pixel on the CPU, far too slow for every frame, and each
+// character fades on its own.
+func (a *app) deskFadeAsOne(c *ui.Context) bool {
+	if deskEffectAlways {
+		return true
 	}
-	if off < run-0.5 {
-		k = min(k, clamp01((long-v)/deskScrollFade))
+	if !a.desk.gpuKnown {
+		c.AnimationFrame() // to be drawn again once it is known
 	}
-	return k
+	return a.desk.gpu
+}
+
+// deskEffectAlways fades a line sliding as one on the CPU too, for the
+// tests that draw it.
+var deskEffectAlways bool
+
+// deskNoteGPU has e note, as it paints, whether the lyrics paint on the GPU.
+func (a *app) deskNoteGPU(e ui.Element) {
+	e.Draw(func(p *ui.Painter, _ ui.Rect) {
+		a.desk.gpu, a.desk.gpuKnown = p.Accelerated(), true
+	})
+}
+
+// deskEdgeFaded is the color of one of the eight copies of a character's
+// edge, the character shown k of the way: they lie over one another, and
+// faded as the character is they showed much darker than it, the
+// characters fading going grey (#357); faded so, together they show about
+// k of the way.
+func deskEdgeFaded(c ui.Color, k float32) ui.Color {
+	if k >= 1 {
+		return c
+	}
+	return deskFaded(c, 1-float32(math.Pow(float64(1-clamp01(k)), 1.0/8)))
 }
 
 // deskFaded is c shown k of the way, k from 0 to 1: never wholly clear,
@@ -161,7 +199,7 @@ func deskScrollShows(v, long, off, run float32) float32 {
 // it was multiplied in twice, and the line sliding was dimmer than the
 // same line still.
 func deskFaded(c ui.Color, k float32) ui.Color {
-	if c.A == 0 {
+	if c.A == 0 || k >= 1 {
 		return c
 	}
 	f := c.Alpha(k)
@@ -170,6 +208,69 @@ func deskFaded(c ui.Color, k float32) ui.Color {
 	}
 	return f
 }
+
+// deskScrollShows is how far a character v along a room of length long
+// shows, the line slid off of run: faded toward an end the line has more
+// of past it, over deskScrollFade.
+func deskScrollShows(v, long, off, run float32) float32 {
+	// The fade at an end narrows to how much of the line is left past it,
+	// and with none, is gone: turned off at once as the line came to rest,
+	// the characters there went from faded to whole in a frame (#357).
+	k := float32(1)
+	if head := min(deskScrollFade, off); head > 0.01 {
+		k = min(k, clamp01(v/head))
+	}
+	if tail := min(deskScrollFade, run-off); tail > 0.01 {
+		k = min(k, clamp01((long-v)/tail))
+	}
+	return k
+}
+
+// deskScrollEffect fades a line sliding, slid off of run, toward the ends
+// of its room as deskScrollShows has it, pixel by pixel, down the room if
+// standing, else across, the line drawn margin beyond the room's box.
+// The line fades as one: faded character by character, the eight copies of
+// a character's edge lay over one another, much darker than it, and the
+// characters fading went grey (#357); and a character's color faded to
+// nothing has no alpha, which rich text takes for its own color, opaque,
+// and those at the edges flashed white.
+func deskScrollEffect(off, run float32, standing bool, margin ui.Point) ui.Effect {
+	return deskScrollShader().Effect(shader.Options{
+		Uniforms: map[string]any{
+			"Off":      off,
+			"Run":      run,
+			"Fade":     float32(deskScrollFade),
+			"Standing": b2f(standing),
+		},
+		MaxSampleOffset: margin,
+	})
+}
+
+var deskScrollShader = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+
+var Off float
+var Run float
+var Fade float
+var Standing float
+
+func LayerEffect(pos vec2) vec4 {
+	size := rectSize()
+	v := mix(pos.x, pos.y, Standing)
+	long := mix(size.x, size.y, Standing)
+	k := 1.0
+	head := min(Fade, Off)
+	if head > 0.01 {
+		k = min(k, clamp(v/head, 0.0, 1.0))
+	}
+	tail := min(Fade, Run-Off)
+	if tail > 0.01 {
+		k = min(k, clamp((long-v)/tail, 0.0, 1.0))
+	}
+	return layerSample(pos) * k
+}
+`)
+})
 
 // deskRunesX returns where the runes from to to of glyphs lie, across.
 func deskRunesX[G any](glyphs []G, from, to int, of func(G) (int, int, float32, float32)) (x0, x1 float32) {
@@ -247,21 +348,29 @@ func (a *app) deskScrollColumn(c *ui.Context, m deskMain, chars []rune, colors [
 	if moving {
 		c.AnimationFrame()
 	}
-	fade := func(at int) float32 {
-		for i, p := range pieces {
-			if p.at != at {
-				continue
+	// On the GPU the line fades as one (deskScrollEffect); else each
+	// character fades on its own.
+	asOne := a.deskFadeAsOne(c)
+	var fade func(at int) float32
+	if !asOne {
+		fade = func(at int) float32 {
+			for i, p := range pieces {
+				if p.at == at {
+					return deskScrollShows(tops[i]+p.h/2-off, room, off, run)
+				}
 			}
-			return deskScrollShows(tops[i]+p.h/2-off, room, off, run)
+			return 1
 		}
-		return 1
 	}
 	color := func(i int) ui.Color {
 		col := look.sung
 		if i < len(colors) {
 			col = colors[i]
 		}
-		return deskFaded(col, fade(i))
+		if fade != nil {
+			col = deskFaded(col, fade(i))
+		}
+		return col
 	}
 	wide := m.size * deskStep
 	// Slid by whole pixels: each character stands on its own, and slid by
@@ -269,10 +378,17 @@ func (a *app) deskScrollColumn(c *ui.Context, m deskMain, chars []rune, colors [
 	// characters jittering against one another as the line slid slowly.
 	shift := deskSnap(off, a.deskPixel(c))
 	box := ui.Box(c.Key("main")).Width(wide).Height(room).Shrink(0).ClipY().PassThrough()
+	a.deskNoteGPU(box)
 	box.Children(func() {
-		ui.Box(c.Key("slide")).Absolute().Left(0).Top(-shift).Width(wide).Height(tall).PassThrough().Children(func() {
-			// Where each piece stands, slid, for those flying (deskStood).
-			a.deskColumn(c, 0, pieces, color, m.size, 800, look, true, fade)
+		col := ui.Box(c.Key("room")).Absolute().Left(0).Top(0).Width(wide).Height(room).PassThrough()
+		if asOne {
+			col.Effect(deskScrollEffect(off, run, true, ui.Point{X: max(1.1, m.size*0.055) + 2}))
+		}
+		col.Children(func() {
+			ui.Box(c.Key("slide")).Absolute().Left(0).Top(-shift).Width(wide).Height(tall).PassThrough().Children(func() {
+				// Where each piece stands, slid, for those flying (deskStood).
+				a.deskColumn(c, 0, pieces, color, m.size, 800, look, true, fade)
+			})
 		})
 	})
 	a.deskSlider.room, a.deskSlider.run = box.LayoutBounds(), run
