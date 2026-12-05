@@ -208,7 +208,6 @@ func (a *app) nowPlayingView(c *ui.Context) {
 }
 
 func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, accent ui.Color, w, h float32, pointerIn bool, calm float32) {
-	pl := a.pl
 	a.commentsFor(tr)
 	a.npSpot = flightSpot{radius: 14, track: white.Alpha(0.18), fill: white.Alpha(0.9), smoke: accent.Mix(white, 0.35)}
 	// An episode has what it is about and its captions in place of lyrics;
@@ -277,6 +276,13 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 		if a.npPane == paneWall {
 			// The wall takes the whole view too, under the song playing.
 			a.wallPane(c, tr, art, accent, w, h, pointerIn)
+			return
+		}
+		if a.npPortraitView(w, h) {
+			// Tall, the cover and the controls go over the lyrics (#74).
+			tabs := npTabsRow(c, w)
+			npFade(reveal(tabs, pointerIn), npCalmFade(calm)).Children(func() { a.paneTabs(c, tabs) })
+			a.npPortrait(c, tr, art, accent, w, h, calm)
 			return
 		}
 
@@ -367,39 +373,8 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 					titleSize = lerp(19, 22, k)
 				}
 				var infoEl ui.Element
-				info := func() {
-					if r := pl.Radio(); r != "" {
-						a.radioChip(c, r)
-					}
-					_, title := a.marqueeLine(c, "np-title", tr.Name, titleSize, 700, -0.3)
-					a.npSpot.title = title.LayoutBounds()
-					// Match fly-title's grayscale glyph coverage so landing on Windows
-					// does not snap from grayscale AA to ClearType RGB subpixel fringes
-					// after the opening motion finishes.
-					title.Translate(-1e-4, 0)
-					if a.npTitleFlying() {
-						title.Opacity(0)
-					}
-					if !tr.Explicit() {
-						a.artistLinks(c, tr, white.Alpha(0.6), white, true).FontSize(15).SingleLine()
-						return
-					}
-					// Its E before the singers (#87), not by the title, which flies.
-					ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						explicitBadge(c, white.Alpha(0.6), ui.RGB(28, 28, 32), 14)
-						a.artistLinks(c, tr, white.Alpha(0.6), white, true).FontSize(15).SingleLine().Shrink(1).MinWidth(0)
-					})
-				}
-				actions := func(size float32) {
-					a.likeCountButton(c.Key("like"), tr, size, white.Alpha(0.7))
-					a.commentCountButton(c.Key("comment-count"), tr, size, white.Alpha(0.7))
-					if a.inTogether() {
-						// In a room, the two: what opens it (the song menu's row
-						// does too).
-						a.togetherAvatars(c.Key("together"), size, white, ui.RGB(40, 36, 46))
-					}
-					a.dislikeButton(c, tr, size, white.Alpha(0.7))
-				}
+				info := func() { a.npInfo(c, tr, titleSize) }
+				actions := func(size float32) { a.npActions(c, tr, size) }
 				switch {
 				case cardA:
 					// The card, and on the way to a cover over the title: the
@@ -458,44 +433,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 						})
 					})
 				}
-				scrub := a.scrubber(c.Key("np-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, accent.Mix(white, 0.35))
-				a.npSpot.scrub = scrub.LayoutBounds()
-				a.flown(scrub)
-				// As tall with the quality's badge as without it: the badge goes
-				// while the next song loads, and the column would move with it.
-				a.npFold(c, "np-times", calm, func() {
-					ui.Row(c).Height(16).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, clock(pl.Position())).FontSize(11).FontFeatures("tnum").TextColor(white.Alpha(0.5))
-						ui.Spacer(c)
-						if tr.ProgramID != 0 {
-							// An episode's speed, where a song shows its quality.
-							a.speedButton(c)
-						} else {
-							a.qualityBadge(c)
-						}
-						ui.Spacer(c)
-						status := "-" + clock(pl.Duration()-pl.Position())
-						if pl.Loading() {
-							status = "正在缓冲…"
-						}
-						ui.Text(c, status).FontSize(11).FontFeatures("tnum").TextColor(white.Alpha(0.5))
-					})
-				})
-				// Calm, the controls fold up, play too: what plays is all
-				// there is to see.
-				a.npFold(c, "np-transport", calm, func() {
-					ui.Box(c).Padding(14, 0, 18, 0).Children(func() {
-						a.playFlies = a.flown
-						a.transport(c, white, white.Alpha(0.45), accent, 28)
-						a.playFlies = nil
-						a.npSpot.play = a.playSpot
-					})
-				})
-				a.npFold(c, "np-volume", calm, func() {
-					volume = ui.Row(c.Key("np-volume-row")).Justify(ui.Center).Children(func() {
-						a.npVolume(c, 28, white.Alpha(0.7), white.Alpha(0.18), white.Alpha(0.5))
-					})
-				})
+				volume = a.npControls(c, tr, accent, calm)
 				// How tall what is under the cover came out, for the cover's
 				// size in the next frame.
 				// How tall what plays and what goes under it came out awake,
@@ -531,20 +469,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *netease.Track, art *artwork, acc
 				// Eased: going over to the card or back moves the cover's top,
 				// which the lyrics would follow in one jump.
 				ui.Box(c).Height(pane.AnimateTo("pane-top", a.npPaneTop, ui.Animation{Duration: 300 * time.Millisecond, Ease: motionEase}))
-				switch a.npPane {
-				case paneLyrics:
-					tools = a.lyricsPane(c, tr, h)
-				case paneComments:
-					a.commentsPane(c, a.commentsFor(tr))
-				case paneWiki:
-					a.wikiPane(c, tr)
-				case paneProgram:
-					a.programPane(c, tr)
-				case paneCaptions:
-					a.captionsPane(c, tr, h)
-				default:
-					a.queuePane(c)
-				}
+				tools = a.npPaneBody(c, tr, h)
 			})
 			// The lyrics' tools go under the volume, in the room the column
 			// leaves at its foot: out of its flow, which moves nothing in it.
@@ -619,6 +544,112 @@ const (
 	npCardSlack = 16 // how much larger it must be to leave the card
 	npTitleGap  = 28 // between the cover and the title under it
 )
+
+// npPaneBody fills Now Playing's pane with the one chosen, and says which of
+// the lyrics' tools it has use for.
+func (a *app) npPaneBody(c *ui.Context, tr *netease.Track, h float32) lyricToolSet {
+	switch a.npPane {
+	case paneLyrics:
+		return a.lyricsPane(c, tr, h)
+	case paneComments:
+		a.commentsPane(c, a.commentsFor(tr))
+	case paneWiki:
+		a.wikiPane(c, tr)
+	case paneProgram:
+		a.programPane(c, tr)
+	case paneCaptions:
+		a.captionsPane(c, tr, h)
+	default:
+		a.queuePane(c)
+	}
+	return lyricToolsNone
+}
+
+// npInfo is what plays, under or beside the cover: the title, and the
+// singers under it.
+func (a *app) npInfo(c *ui.Context, tr *netease.Track, titleSize float32) {
+	if r := a.pl.Radio(); r != "" {
+		a.radioChip(c, r)
+	}
+	_, title := a.marqueeLine(c, "np-title", tr.Name, titleSize, 700, -0.3)
+	a.npSpot.title = title.LayoutBounds()
+	// Match fly-title's grayscale glyph coverage so landing on Windows
+	// does not snap from grayscale AA to ClearType RGB subpixel fringes
+	// after the opening motion finishes.
+	title.Translate(-1e-4, 0)
+	if a.npTitleFlying() {
+		title.Opacity(0)
+	}
+	if !tr.Explicit() {
+		a.artistLinks(c, tr, white.Alpha(0.6), white, true).FontSize(15).SingleLine()
+		return
+	}
+	// Its E before the singers (#87), not by the title, which flies.
+	ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		explicitBadge(c, white.Alpha(0.6), ui.RGB(28, 28, 32), 14)
+		a.artistLinks(c, tr, white.Alpha(0.6), white, true).FontSize(15).SingleLine().Shrink(1).MinWidth(0)
+	})
+}
+
+// npActions are the heart, the comments and, in a room, the two listening,
+// by what plays.
+func (a *app) npActions(c *ui.Context, tr *netease.Track, size float32) {
+	a.likeCountButton(c.Key("like"), tr, size, white.Alpha(0.7))
+	a.commentCountButton(c.Key("comment-count"), tr, size, white.Alpha(0.7))
+	if a.inTogether() {
+		// In a room, the two: what opens it (the song menu's row
+		// does too).
+		a.togetherAvatars(c.Key("together"), size, white, ui.RGB(40, 36, 46))
+	}
+	a.dislikeButton(c, tr, size, white.Alpha(0.7))
+}
+
+// npControls are the progress, the times by it, play and the volume, under
+// what plays; calm, all but the progress fold up. It returns the volume's
+// row, which the lyrics' tools go under.
+func (a *app) npControls(c *ui.Context, tr *netease.Track, accent ui.Color, calm float32) ui.Element {
+	pl := a.pl
+	var volume ui.Element
+	scrub := a.scrubber(c.Key("np-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, accent.Mix(white, 0.35))
+	a.npSpot.scrub = scrub.LayoutBounds()
+	a.flown(scrub)
+	// As tall with the quality's badge as without it: the badge goes
+	// while the next song loads, and the column would move with it.
+	a.npFold(c, "np-times", calm, func() {
+		ui.Row(c).Height(16).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, clock(pl.Position())).FontSize(11).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+			ui.Spacer(c)
+			if tr.ProgramID != 0 {
+				// An episode's speed, where a song shows its quality.
+				a.speedButton(c)
+			} else {
+				a.qualityBadge(c)
+			}
+			ui.Spacer(c)
+			status := "-" + clock(pl.Duration()-pl.Position())
+			if pl.Loading() {
+				status = "正在缓冲…"
+			}
+			ui.Text(c, status).FontSize(11).FontFeatures("tnum").TextColor(white.Alpha(0.5))
+		})
+	})
+	// Calm, the controls fold up, play too: what plays is all
+	// there is to see.
+	a.npFold(c, "np-transport", calm, func() {
+		ui.Box(c).Padding(14, 0, 18, 0).Children(func() {
+			a.playFlies = a.flown
+			a.transport(c, white, white.Alpha(0.45), accent, 28)
+			a.playFlies = nil
+			a.npSpot.play = a.playSpot
+		})
+	})
+	a.npFold(c, "np-volume", calm, func() {
+		volume = ui.Row(c.Key("np-volume-row")).Justify(ui.Center).Children(func() {
+			a.npVolume(c, 28, white.Alpha(0.7), white.Alpha(0.18), white.Alpha(0.5))
+		})
+	})
+	return volume
+}
 
 // npTabsRow is the row of Now Playing's tabs, in the same place for every
 // pane, so that they stay put going from one to another: at the top, level
