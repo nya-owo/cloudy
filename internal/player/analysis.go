@@ -50,6 +50,10 @@ type Analysis struct {
 // ~2.7 Hz a bin, covering bass roots from 65 Hz (C2) upward.
 const anKeySize = 4096
 
+// keyHalfLife is the exponential decay half-life (in seconds) of the chroma
+// accumulator, so key detection adapts cleanly to mid-song modulations.
+const keyHalfLife = 10.0
+
 type keyBiquad struct {
 	b0, b1, b2, a1, a2 float64
 	z1, z2             float64
@@ -102,20 +106,23 @@ type analyzer struct {
 	// measure, its window and transform, anti-aliasing low-pass filter, song
 	// tuning circular mean, and the weighted energy of each class over keyN
 	// measures.
-	keyAcc   []float32
-	keyWin   []float32
-	keyFFT   []complex128
-	keyMag   []float64
-	keyDecim int
-	keyPhase int
-	keyLP    [2]keyBiquad
-	chroma   [12]float64
-	keyW     float64
-	keyN     int
-	tuneRe   float64
-	tuneIm   float64
-	tuneSum  float64
-	rate     int
+	keyAcc     []float32
+	keyWin     []float32
+	keyFFT     []complex128
+	keyMag     []float64
+	keyEx      []float64
+	keyDecim   int
+	keyPhase   int
+	keyLP      [2]keyBiquad
+	chroma     [12]float64
+	bassChroma [12]float64
+	keyW       float64
+	bassW      float64
+	keyN       int
+	tuneRe     float64
+	tuneIm     float64
+	tuneSum    float64
+	rate       int
 }
 
 func newAnalyzer(rate int) *analyzer {
@@ -137,6 +144,7 @@ func newAnalyzer(rate int) *analyzer {
 	an.keyWin = make([]float32, anKeySize)
 	an.keyFFT = make([]complex128, anKeySize)
 	an.keyMag = make([]float64, anKeySize/2)
+	an.keyEx = make([]float64, anKeySize/2)
 	for i := range an.keyWin {
 		an.keyWin[i] = float32(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(anKeySize-1)))
 	}
@@ -236,7 +244,18 @@ func (an *analyzer) pitch(l, r []float32) {
 }
 
 type chromaPeak struct {
+	k                  int
 	freq, midi, excess float64
+}
+
+func maxRange(s []float64, lo, hi int) float64 {
+	var best float64
+	for i := lo; i <= hi; i++ {
+		if s[i] > best {
+			best = s[i]
+		}
+	}
+	return best
 }
 
 func (an *analyzer) measureChroma() {
@@ -269,6 +288,7 @@ func (an *analyzer) measureChroma() {
 		return // silence says nothing of the key
 	}
 	meanMag := sumMag / float64(kHi-kLo+1)
+	clear(an.keyEx[kLo : kHi+1])
 	var peaks []chromaPeak
 	for k := kLo; k <= kHi; k++ {
 		m := an.keyMag[k]
@@ -301,13 +321,14 @@ func (an *analyzer) measureChroma() {
 		if freq < fLo || freq > fHi {
 			continue
 		}
+		an.keyEx[k] = excess
 		midi := 69 + 12*math.Log2(freq/440)
 		frac := midi - math.Round(midi)
 		ang := 2 * math.Pi * frac
 		an.tuneRe += excess * math.Cos(ang)
 		an.tuneIm += excess * math.Sin(ang)
 		an.tuneSum += excess
-		peaks = append(peaks, chromaPeak{freq: freq, midi: midi, excess: excess})
+		peaks = append(peaks, chromaPeak{k: k, freq: freq, midi: midi, excess: excess})
 	}
 	if len(peaks) == 0 {
 		return
@@ -316,15 +337,28 @@ func (an *analyzer) measureChroma() {
 	if an.tuneSum > 0 && math.Hypot(an.tuneRe, an.tuneIm)/an.tuneSum > 0.25 {
 		tuneOffset = math.Atan2(an.tuneIm, an.tuneRe) / (2 * math.Pi)
 	}
-	var cls [12]float64
+	var cls, bcls [12]float64
 	for _, p := range peaks {
+		harmAtten := 1.0
+		for _, h := range [2]int{3, 5} {
+			if kf := int(math.Round(float64(p.k) / float64(h))); kf >= kLo {
+				if maxRange(an.keyEx, max(kLo, kf-1), min(kHi, kf+1)) > 0.2*p.excess {
+					harmAtten *= 0.3
+				}
+			}
+		}
+		if k2 := int(math.Round(float64(p.k) * 2.0 / 3.0)); k2 >= kLo {
+			if maxRange(an.keyEx, max(kLo, k2-1), min(kHi, k2+1)) > 0.5*p.excess {
+				harmAtten *= 0.5
+			}
+		}
 		bw := 1.0
 		if p.freq < 260 {
-			bw = 1.25
-		} else if p.freq > 1000 {
-			bw = 1.0 / (1 + (p.freq-1000)/1000)
+			bw = 1.5
+		} else if p.freq > 800 {
+			bw = 1.0 / (1 + (p.freq-800)/800)
 		}
-		power := (p.excess * bw) * (p.excess * bw)
+		val := math.Log1p(10.0*p.excess/peakMag) * bw * harmAtten
 		adj := p.midi - tuneOffset
 		fl := math.Floor(adj)
 		d := adj - fl
@@ -333,8 +367,13 @@ func (an *analyzer) measureChroma() {
 		w1 := 1 - w0
 		c0 := (int(fl)%12 + 12) % 12
 		c1 := (c0 + 1) % 12
-		cls[c0] += power * w0
-		cls[c1] += power * w1
+		cls[c0] += val * w0
+		cls[c1] += val * w1
+		if p.freq < 260 {
+			bval := math.Log1p(10.0 * p.excess / peakMag)
+			bcls[c0] += bval * w0
+			bcls[(c0+1)%12] += bval * w1
+		}
 	}
 	var top, sum float64
 	for _, v := range cls {
@@ -353,11 +392,28 @@ func (an *analyzer) measureChroma() {
 	if frameWeight < 0.05 {
 		return
 	}
+	dt := float64(anKeySize*an.keyDecim) / float64(an.rate)
+	decay := math.Pow(0.5, dt/keyHalfLife)
+	var bTop float64
+	for _, v := range bcls {
+		bTop = max(bTop, v)
+	}
 	an.mu.Lock()
 	for c, v := range cls {
-		an.chroma[c] += frameWeight * math.Sqrt(v/top)
+		an.chroma[c] = an.chroma[c]*decay + frameWeight*(v/top)
 	}
-	an.keyW += frameWeight
+	an.keyW = an.keyW*decay + frameWeight
+	if bTop > 1e-12 {
+		for c, v := range bcls {
+			an.bassChroma[c] = an.bassChroma[c]*decay + frameWeight*(v/bTop)
+		}
+		an.bassW = an.bassW*decay + frameWeight
+	} else {
+		for c := range an.bassChroma {
+			an.bassChroma[c] *= decay
+		}
+		an.bassW *= decay
+	}
 	an.keyN++
 	an.mu.Unlock()
 }
@@ -498,8 +554,21 @@ func (p *Player) AnalysisChroma() ([12]float32, float64) {
 	if an.keyN == 0 || an.keyW <= 0 {
 		return out, 0
 	}
-	for c, v := range an.chroma {
-		out[c] = float32(v / an.keyW)
+	var cMax, bMax float64
+	for c := range 12 {
+		cMax = max(cMax, an.chroma[c])
+		bMax = max(bMax, an.bassChroma[c])
+	}
+	if cMax <= 0 {
+		return out, 0
+	}
+	useBass := an.bassW > 0.1*an.keyW && bMax > 0
+	for c := range 12 {
+		v := an.chroma[c] / cMax
+		if useBass {
+			v = 0.65*v + 0.35*(an.bassChroma[c]/bMax)
+		}
+		out[c] = float32(v)
 	}
 	return out, float64(an.keyN) * float64(anKeySize*an.keyDecim) / float64(an.rate)
 }

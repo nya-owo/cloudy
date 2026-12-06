@@ -404,19 +404,22 @@ const anFull = 0.999
 // its foot, -4 at its top, where music is.
 func lufsShown(lufs float64) float32 { return clamp01(float32((lufs + 30) / 26)) }
 
-// The key profiles of Sha'ath (2011, "Estimation of Key in Digital Music
-// Recordings"): how much each pitch class, from the tonic up, is heard in a
-// major key and in a minor one, tuned for modern pop, rock, and electronic
-// recordings (notably stronger natural minor ♭7).
+// The key profiles based on Temperley (2007), with pop-tuned natural minor
+// ♭7 weight: stronger major ♭7 penalty avoids dominant/fifth confusion, while
+// raised minor ♭7 preserves natural minor accuracy.
 var (
-	keyMajor = [12]float64{6.6, 2.0, 3.5, 2.3, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4}
-	keyMinor = [12]float64{6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.2, 4.0, 2.7, 4.3, 3.2}
+	keyMajor = [12]float64{5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0}
+	keyMinor = [12]float64{5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 3.5, 2.5}
 	// The tonics as a key's name spells them.
 	majorNames = [12]string{"C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"}
 	minorNames = [12]string{"C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"}
 )
 
-const keyHysteresis = 0.03
+const (
+	keyHysteresis   = 0.08
+	keySwitchMinR   = 0.55
+	keySwitchMinGap = 0.04
+)
 
 // keyOf names the key the pitch classes chroma, C first, are likeliest
 // in: the profile, of the 24 keys, they are likest. sure is by how much
@@ -475,7 +478,7 @@ func keyUpdate(cur string, chroma [12]float32) (name string, sure float32) {
 		}
 		return "", 0
 	}
-	if cur != "" && cur != name && best-curR < keyHysteresis {
+	if cur != "" && cur != name && (best < keySwitchMinR || best-curR < keyHysteresis || best-next < keySwitchMinGap) {
 		return cur, 0
 	}
 	return name, float32(best - next)

@@ -126,3 +126,54 @@ func TestAnalysisBassDetunedAndNoisePitch(t *testing.T) {
 		t.Errorf("white noise mean frameWeight %.3f too high (keyN=%d, keyW=%.3f)", avgW, an.keyN, an.keyW)
 	}
 }
+
+// A D2 fundamental with a strong 3rd harmonic at A3 keeps D above A, and a
+// mid-song modulation from D major to Ab major decays out the old D major chroma.
+func TestAnalysisHarmonicFifthSuppressionAndModulation(t *testing.T) {
+	const rate = 44100
+	SetAnalyzing(true)
+	defer SetAnalyzing(false)
+
+	// D2 (73.42 Hz) + strong 3rd harmonic A3 (220.25 Hz, 0.7x amplitude).
+	frames := fftSize * 64
+	harm := make([]float32, frames*2)
+	for i := range frames {
+		tt := float64(i) / rate
+		v := float32(0.4*math.Sin(2*math.Pi*73.42*tt) + 0.28*math.Sin(2*math.Pi*220.25*tt))
+		harm[2*i], harm[2*i+1] = v, v
+	}
+	s := newSpectrum(rate, 0)
+	s.feed(0, harm)
+	an := s.analyzer()
+	an.mu.RLock()
+	dVal, aVal := an.chroma[2], an.chroma[9]
+	an.mu.RUnlock()
+	if dVal <= aVal {
+		t.Errorf("harmonic fifth polluted chroma: D=%.3f <= A=%.3f", dVal, aVal)
+	}
+
+	// Modulation: 15 s of D major triad followed by 25 s of Ab major triad.
+	triad := func(f1, f2, f3 float64, seconds int) []float32 {
+		n := seconds * rate
+		out := make([]float32, n*2)
+		for i := range n {
+			tt := float64(i) / rate
+			v := float32(0.2 * (math.Sin(2*math.Pi*f1*tt) + math.Sin(2*math.Pi*f2*tt) + math.Sin(2*math.Pi*f3*tt)))
+			out[2*i], out[2*i+1] = v, v
+		}
+		return out
+	}
+	s = newSpectrum(rate, 0)
+	dSeg := triad(146.83, 185.00, 220.00, 15)  // D3, F#3, A3
+	abSeg := triad(207.65, 261.63, 311.13, 25) // Ab3, C4, Eb4
+	s.feed(0, dSeg)
+	s.feed(int64(len(dSeg)/2), abSeg)
+	an = s.analyzer()
+	an.mu.RLock()
+	abSum := an.chroma[8] + an.chroma[0] + an.chroma[3]
+	dSum := an.chroma[2] + an.chroma[6] + an.chroma[9]
+	an.mu.RUnlock()
+	if abSum <= 2*dSum {
+		t.Errorf("modulation did not decay old D major: Ab triad=%.3f, D triad=%.3f", abSum, dSum)
+	}
+}
