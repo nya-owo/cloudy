@@ -3,10 +3,48 @@ package netease
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
+
+// The mutual-follows request reads numeric and string IDs and prefers the listener's remark.
+func TestTogetherMutualFollows(t *testing.T) {
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	for _, tc := range []struct {
+		name, body string
+		want       []TogetherFriend
+	}{
+		{"friends", `{"code":200,"data":{"mutualFollowLists":[
+			{"userInfo":{"userId":12001,"nickname":"昵称","avatarUrl":"https://example.test/1"},
+			 "customNickname":"备注","online":true,"lastListen":true,"lastTime":1794801600000,"inRoom":true},
+			{"userInfo":{"userId":"12002","nickname":"原昵称","avatarUrl":"https://example.test/2"},
+			 "customNickname":"","online":false,"lastListen":false,"lastTime":0},
+			{"userInfo":{"userId":"bad"}}
+		]}}`, []TogetherFriend{
+			{UserID: 12001, Nickname: "备注", AvatarURL: "https://example.test/1", Online: true, LastListen: true, LastTime: 1794801600000},
+			{UserID: 12002, Nickname: "原昵称", AvatarURL: "https://example.test/2"},
+		}},
+		{"empty", `{"code":200,"data":{"mutualFollowLists":[]}}`, []TogetherFriend{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			http.DefaultTransport = songContextTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.Path != "/eapi/listen/together/mutual/follows/get/v2" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+			})
+			got, err := TogetherMutualFollows()
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %+v, %v, want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestParseTogetherLink(t *testing.T) {
 	room, inviter, err := ParseTogetherLink("快来和我一起听 https://st.music.163.com/listen-together/share/?songId=5&roomId=ab-12&inviterId=42 （来自网易云音乐）")

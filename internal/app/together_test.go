@@ -1,9 +1,13 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +17,146 @@ import (
 	"netease-music-mygo/internal/netease"
 	"netease-music-mygo/internal/together"
 )
+
+// Recent sessions are newest first, then online friends, then everyone else, preserving ties.
+func TestTogetherFriendOrder(t *testing.T) {
+	old := togetherMutualFollows
+	defer func() { togetherMutualFollows = old }()
+	togetherMutualFollows = func() ([]netease.TogetherFriend, error) {
+		return []netease.TogetherFriend{
+			{UserID: 1, LastTime: 999},
+			{UserID: 2, Online: true},
+			{UserID: 3, LastListen: true, LastTime: 100},
+			{UserID: 4, LastListen: true},
+			{UserID: 5, LastListen: true, LastTime: 200},
+			{UserID: 6, LastListen: true, LastTime: 100, Online: true},
+			{UserID: 7, Online: true},
+		}, nil
+	}
+	friends := fetchTogetherFriends(10, []netease.TogetherFriend{{UserID: 11}})
+	var order []int64
+	for _, f := range friends {
+		order = append(order, f.UserID)
+	}
+	if want := []int64{5, 3, 6, 2, 7, 1, 4}; !slices.Equal(order, want) {
+		t.Fatalf("friend order = %v, want %v", order, want)
+	}
+}
+
+type togetherContactsBackend struct {
+	privateMessageBackend
+	contacts []netease.PrivateConversation
+}
+
+func (b togetherContactsBackend) Conversations(context.Context, int) (netease.PrivateConversationPage, error) {
+	return netease.PrivateConversationPage{Items: b.contacts}, nil
+}
+
+// An empty or failed mutual-follows request falls back to recent contacts without official accounts.
+func TestTogetherFriendFallback(t *testing.T) {
+	oldFriends, oldMessages := togetherMutualFollows, newPrivateMessageBackend
+	defer func() { togetherMutualFollows, newPrivateMessageBackend = oldFriends, oldMessages }()
+	contacts := []netease.PrivateConversation{
+		{User: netease.MessageUser{UserID: 9003, Nickname: "通知"}},
+		{User: netease.MessageUser{UserID: 12001, Nickname: "阿梨", AvatarURL: "avatar"}},
+		{User: netease.MessageUser{UserID: 12002, Nickname: "鲸落不语"}},
+	}
+	want := []netease.TogetherFriend{{UserID: 12001, Nickname: "阿梨", AvatarURL: "avatar"}, {UserID: 12002, Nickname: "鲸落不语"}}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		cached []netease.TogetherFriend
+	}{
+		{"empty", nil, nil},
+		{"error", errors.New("request failed"), friendsOf(contacts)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			togetherMutualFollows = func() ([]netease.TogetherFriend, error) { return nil, tc.err }
+			newPrivateMessageBackend = func(id int64) privateMessageBackend {
+				if len(tc.cached) > 0 || id != 10 {
+					t.Fatalf("unexpected contact request for %d", id)
+				}
+				return togetherContactsBackend{contacts: contacts}
+			}
+			if got := fetchTogetherFriends(10, tc.cached); !slices.Equal(got, want) {
+				t.Fatalf("fallback = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// The last session is dated in local calendar days even around midnight and DST changes.
+func TestTogetherLastListenDate(t *testing.T) {
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.March, 9, 0, 10, 0, 0, loc)
+	for _, tc := range []struct {
+		last time.Time
+		want string
+	}{
+		{now.Add(-5 * time.Minute), "今天一起听"},
+		{now.Add(-15 * time.Minute), "昨天一起听"},
+		{time.Date(2026, time.March, 7, 23, 55, 0, 0, loc), "2 天前一起听"},
+	} {
+		if got := togetherLastListen(tc.last.UnixMilli(), now); got != tc.want {
+			t.Errorf("last listen %v = %q, want %q", tc.last, got, tc.want)
+		}
+	}
+}
+
+// A long list can be scrolled to the last friend while keeping the link action in the same place.
+func TestTogetherFriendListScrolls(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UIZoom = 1.25
+	a.together.open = true
+	a.together.song = &netease.Track{Name: "かたわれ時"}
+	a.together.clip = "https://st.music.163.com/listen-together/share/?roomId=a&inviterId=2"
+	for i := range 12 {
+		a.together.friends = append(a.together.friends, netease.TogetherFriend{UserID: int64(i + 12001), Nickname: fmt.Sprintf("好友 %d", i+1)})
+	}
+	tt := ui.NewTester(a.view, 880, 580)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settle(tt)
+	list, ok := tt.Find("邀请好友列表")
+	if !ok {
+		t.Fatal("friend list has no viewport")
+	}
+	link, ok := tt.Find("复制邀请链接")
+	if !ok || link.Y < list.Y+list.H || link.Y+link.H > 580 {
+		t.Fatalf("link action is outside the panel below the list: link %+v, list %+v", link, list)
+	}
+	if paste, ok := tt.Find("粘贴链接加入…"); !ok || paste.Y+paste.H > 580 {
+		t.Fatalf("paste link action is outside the window: %+v", paste)
+	}
+	tt.Scroll(list.X+list.W/2, list.Y+list.H/2, 0, 2000)
+	settle(tt)
+	if last, ok := tt.Find("好友 12"); !ok || last.Y < list.Y || last.Y+last.H > list.Y+list.H {
+		t.Fatalf("last friend is outside the list after scrolling: friend %+v, list %+v", last, list)
+	}
+	if after, ok := tt.Find("复制邀请链接"); !ok || after != link {
+		t.Fatalf("scroll moved the link action: %+v → %+v", link, after)
+	}
+	if err := tt.Click("粘贴链接加入…"); err != nil || !a.together.pasting {
+		t.Fatalf("could not open the paste field after scrolling: %v", err)
+	}
+
+	// At maximum zoom it is the panel itself that scrolls to the link actions.
+	a.together.pasting = false
+	a.settings.UIZoom = maxUIZoom
+	settle(tt)
+	panel, ok := tt.Find("一起听面板")
+	if !ok || panel.Y < 0 || panel.Y+panel.H > 580 {
+		t.Fatalf("panel is outside the window: %+v", panel)
+	}
+	tt.Scroll(panel.X+8, panel.Y+panel.H/2, 0, 1000)
+	settle(tt)
+	if err := tt.Click("粘贴链接加入…"); err != nil || !a.together.pasting {
+		t.Fatalf("could not scroll the zoomed panel to the paste action: %v", err)
+	}
+}
 
 // togetherTestApp is an app in a room of two, me with account 1 or 2 (the
 // creator is 1), playing song 1 of three at 10 s, the room told as much.
@@ -208,9 +352,16 @@ func TestTogetherFrames(t *testing.T) {
 			a.pl.Hold(41 * time.Second)
 			tg := &a.together
 			tg.s = together.New(nil, 1, time.Now)
-			tg.friends = []netease.MessageUser{{UserID: 11, Nickname: "阿梨"}, {UserID: 12, Nickname: "鲸落不语"}}
-			tg.asked, tg.invited = true, map[int64]bool{12: true}
-			tg.since, tg.songs = time.Now().Add(-18*time.Minute), 7
+			now := time.Now()
+			tg.friends = []netease.TogetherFriend{
+				{UserID: 11, Nickname: "阿梨", Online: true, LastListen: true, LastTime: now.UnixMilli()},
+				{UserID: 12, Nickname: "鲸落不语", LastListen: true, LastTime: now.AddDate(0, 0, -1).UnixMilli()},
+				{UserID: 13, Nickname: "路灯下的唱片", LastListen: true, LastTime: now.AddDate(0, 0, -4).UnixMilli()},
+				{UserID: 14, Nickname: "一个放不下的超长昵称，看看邀请按钮还有没有位置", Online: true},
+				{UserID: 15, Nickname: "山茶"},
+			}
+			tg.invited = map[int64]bool{12: true}
+			tg.since, tg.songs = now.Add(-18*time.Minute), 7
 			switch state {
 			case "start":
 				tg.in, tg.room = false, together.Room{}
