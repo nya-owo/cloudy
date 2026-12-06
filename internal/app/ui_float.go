@@ -782,13 +782,36 @@ func (a *app) deskColumn(c *ui.Context, key int, pieces []deskPiece, color func(
 					if part <= 0 || part >= 1 {
 						return
 					}
-					sung := look.sung
-					if fade != nil {
-						sung = deskFaded(sung, fade(p.at))
+					// Down the glyph, not its room: upright, where CJK glyphs
+					// are inked, from 0.78 of the size over the baseline to
+					// 0.12 under (measured), the line centered in its room.
+					top, tall := float32(0), p.h
+					if !p.sideways {
+						m := ui.Font{Family: a.deskFamily(), Size: size, Weight: weight}.Metrics()
+						base := (size*deskStep-m.Ascent-m.Descent)/2 + m.Ascent
+						top, tall = base-0.78*size, 0.9*size
 					}
-					ui.Box(c.Key("lit")).Absolute().Left(0).Top(0).Width(wide).Height(part * p.h).ClipY().PassThrough().Children(func() {
-						ui.Box(c.Key("whole")).Absolute().Left(0).Top(0).Size(wide, p.h).PassThrough().Children(func() { draw(sung) })
-					})
+					y := top + part*tall
+					feather := sweepEdge(size, min(y-top, top+tall-y))
+					cut := func(key any, y0, y1, lit float32) {
+						if y1 <= y0 {
+							return
+						}
+						col := look.unsung.Mix(look.sung, lit)
+						if fade != nil {
+							col = deskFaded(col, fade(p.at))
+						}
+						ui.Box(c.Key(key)).Absolute().Left(0).Top(y0).Width(wide).Height(y1 - y0).ClipY().PassThrough().Children(func() {
+							ui.Box(c.Key("whole")).Absolute().Left(0).Top(-y0).Size(wide, p.h).PassThrough().Children(func() { draw(col) })
+						})
+					}
+					from := max(y-feather/2, 0)
+					cut("lit", 0, from, 1)
+					step := (y + feather/2 - from) / deskSweepBands
+					for b := range deskSweepBands {
+						y0 := from + step*float32(b)
+						cut(deskBand(b), y0, y0+step, 1-(float32(b)+0.5)/deskSweepBands)
+					}
 				})
 			}
 		})
