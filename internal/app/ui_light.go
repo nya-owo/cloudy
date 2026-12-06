@@ -86,7 +86,7 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, st linesStyle) {
 		if i < 0 {
 			return
 		}
-		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(aura, 1)), swellRow: -1}
+		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(aura, 1)), swellRow: -1, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x))}
 		if l.Timed {
 			if v := wordSwell * gain * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
 				segs := lay.words[i]

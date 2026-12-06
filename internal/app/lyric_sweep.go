@@ -194,6 +194,29 @@ func (l *sweepLayout) sweepTo(i int, f float64) (row int, x float32) {
 	return -1, 0
 }
 
+// edgeRoom returns how much of the ink of word i lies on either side of x
+// on row, the less of the two: the soft edge keeps within the word sung,
+// narrowing to nothing at its ends, so that a word sung through is lit to
+// its last pixel and the next not at all, and it narrows and widens again
+// smoothly, never all at once.
+func (l *sweepLayout) edgeRoom(i, row int, x float32) float32 {
+	if i < 0 || i >= len(l.words) {
+		return 0
+	}
+	for _, s := range l.words[i] {
+		if s.row == row && x >= s.x0-0.01 && x <= s.x1+0.01 {
+			return max(0, min(x-s.x0, s.x1-x))
+		}
+	}
+	return 0
+}
+
+// sweepEdge is how wide the soft edge is, in DIPs, for a line of size
+// with room on either side of the singing (edgeRoom).
+func sweepEdge(size, room float32) float32 {
+	return max(min(size*sweepFeather, 2*room), 0.5)
+}
+
 // fills returns, for each row the shader takes, how far across it the line
 // is lit: all of the rows before row, to x on it, and none after. The
 // shader's rows are split halfway between the rows' boundaries, so that
@@ -283,7 +306,7 @@ func paintSweep(p *ui.Painter, l *sweepLayout, at ui.Point, row int, x float32, 
 		sweepShader().Fill(p, box, shader.Options{Uniforms: map[string]any{
 			"Bounds":   bounds[:],
 			"Fill":     fill[:],
-			"Feather":  max(l.key.size*sweepFeather, 1),
+			"Feather":  max(sp.feather, 0.5),
 			"Dim":      dim,
 			"Bright":   bright,
 			"SwellRow": float32(sp.swellRow),
@@ -400,6 +423,7 @@ func (a *app) lyricNowOn(k *lyricClock, now time.Time, pl *player.Player) time.D
 // sung (wordHeld). On the CPU there is no swell.
 type sweepPaint struct {
 	dim, bright      ui.Color
+	feather          float32 // the soft edge's width (sweepEdge)
 	swellRow         int
 	swellX0, swellX1 float32
 	swell            float32
@@ -431,11 +455,11 @@ func (a *app) sweepLaidIn(p *ui.Painter, r ui.Rect, l lyrics.Line, st linesStyle
 
 // paintLineSung paints the line sung, l, in r, lit as far as it is sung.
 func (a *app) paintLineSung(p *ui.Painter, r ui.Rect, l lyrics.Line, st linesStyle) {
-	lay, row, x, _, _ := a.sweepLaidIn(p, r, l, st)
+	lay, row, x, _, i := a.sweepLaidIn(p, r, l, st)
 	// Centered, the layout is half its extra width further right.
 	at := ui.Point{X: r.X, Y: r.Y}
 	if st.center {
 		at.X -= 0.25
 	}
-	paintSweep(p, lay, at, row, x, sweepPaint{dim: white.Alpha(0.38), bright: white})
+	paintSweep(p, lay, at, row, x, sweepPaint{dim: white.Alpha(0.38), bright: white, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x))})
 }
