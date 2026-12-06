@@ -262,6 +262,11 @@ var Bright vec4
 var SwellRow float
 var SwellX vec2
 var Swell float
+var Trail float
+var Rest float
+var Row float
+var RowFill float
+var PrevEnd float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	fill := Fill[7]
@@ -274,6 +279,18 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 	t := clamp((fill-pos.x)/Feather+0.5, 0.0, 1.0)
 	c := mix(Dim, Bright, t)
+	if Trail > 0.0 {
+		// Brightest where it is sung, fading to Rest behind: how far
+		// behind along the row sung, and on the row before it on from
+		// that row's end, for a line wrapping as it is sung.
+		d := 1000000.0
+		if abs(row-Row) < 0.5 {
+			d = max(fill-pos.x, 0.0)
+		} else if abs(row-(Row-1.0)) < 0.5 {
+			d = RowFill + max(PrevEnd-pos.x, 0.0)
+		}
+		c.a *= mix(1.0, mix(Rest, 1.0, exp(-d/Trail)), t)
+	}
 	if abs(row-SwellRow) < 0.5 && pos.x >= SwellX.x && pos.x <= SwellX.y {
 		c.a = min(c.a+Swell*t, 1.0)
 	}
@@ -312,6 +329,11 @@ func paintSweep(p *ui.Painter, l *sweepLayout, at ui.Point, row int, x float32, 
 			"SwellRow": float32(sp.swellRow),
 			"SwellX":   []float32{sp.swellX0 + pad, sp.swellX1 + pad},
 			"Swell":    sp.swell,
+			"Trail":    sp.trail,
+			"Rest":     sp.rest,
+			"Row":      float32(min(row, sweepRows-1)),
+			"RowFill":  x + pad,
+			"PrevEnd":  l.rowEnd(row-1) + pad,
 		}}, func() { p.TextLayout(l.layout, at.X, at.Y, white) })
 		return
 	}
@@ -427,6 +449,22 @@ type sweepPaint struct {
 	swellRow         int
 	swellX0, swellX1 float32
 	swell            float32
+	// trail, if above 0, fades what is lit behind the singing to rest of
+	// its light, by half about every 0.7 trail across.
+	trail, rest float32
+}
+
+// rowEnd is how far across row k the line's words reach: 0 for none.
+func (l *sweepLayout) rowEnd(k int) float32 {
+	end := float32(0)
+	for _, segs := range l.words {
+		for _, s := range segs {
+			if s.row == k {
+				end = max(end, s.x1)
+			}
+		}
+	}
+	return end
 }
 
 // npLyricSpacing is the letter spacing of Now Playing's lyrics.

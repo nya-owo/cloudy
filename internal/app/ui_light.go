@@ -80,15 +80,43 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, st linesStyle) {
 		}
 		return
 	}
+	// Two lights: a near one, close about the glyphs and brightest where
+	// they are sung, fading behind; and a far one, wide and faint, that
+	// lingers longer behind. Both fade once the line is sung.
+	a.glowLayer(c, "glow", l, st, glowLayer{blur: 0.08, alpha: aura * 0.85, trail: 1.6, rest: 0.22, swell: gain})
+	a.glowLayer(c, "glow-far", l, st, glowLayer{blur: 0.3, alpha: aura * 0.5, trail: 4, rest: 0.35, swell: gain * 0.6})
+}
+
+// A glowLayer is one light of a line's glow: blurred blur sizes, alpha at
+// the singing, fading behind it to rest of that over about trail sizes,
+// and a word held swelling it by swell.
+type glowLayer struct {
+	blur, alpha, trail, rest, swell float32
+}
+
+// lineAfter is how long a line's glow takes to fade once it is sung.
+const lineAfter = 900 * time.Millisecond
+
+func (a *app) glowLayer(c *ui.Context, key string, l lyrics.Line, st linesStyle, g glowLayer) {
 	glow := a.glowColor
-	ui.Box(c.Key("glow")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Blur(st.size * 0.22).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Blur(st.size * g.blur).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
 		lay, row, x, pos, i := a.sweepLaidIn(p, r, l, st)
 		if i < 0 {
 			return
 		}
-		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(aura, 1)), swellRow: -1, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x))}
+		alpha := g.alpha
 		if l.Timed {
-			if v := wordSwell * gain * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
+			if past := pos - max(l.End, l.Words[len(l.Words)-1].End); past > 0 {
+				alpha *= 1 - smoothstep(0, 1, float32(past)/float32(lineAfter))
+			}
+		}
+		if alpha <= 0.002 {
+			return
+		}
+		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(alpha, 1)), swellRow: -1, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x)),
+			trail: g.trail * st.size, rest: g.rest}
+		if l.Timed {
+			if v := wordSwell * g.swell * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
 				segs := lay.words[i]
 				sp.swellRow, sp.swellX0, sp.swellX1, sp.swell = segs[0].row, segs[0].x0, segs[0].x1, v
 				for _, s := range segs[1:] {
