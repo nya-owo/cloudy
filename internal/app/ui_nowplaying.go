@@ -1075,7 +1075,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 					line.Background(white.Alpha(0.06))
 				}
 				// The line sung stands up out of the rest (#354): they are
-				// drawn smaller, it at its size, about 1.15 times theirs,
+				// drawn smaller, it at its size, 1.25 times theirs,
 				// so that it wraps where it is laid out. On the drum the
 				// drum sizes them, and they keep near it.
 				scale := float32(npLineRest)
@@ -1373,7 +1373,7 @@ func (a *app) queuePane(c *ui.Context) {
 
 // npLineRest is how large Now Playing's lines are drawn beside the line
 // sung, which is at its size.
-const npLineRest = 0.87
+const npLineRest = 0.8
 
 // npLineMotion is how a line grows as it is sung and shrinks back after: a
 // spring with motion full, a short ease without one lite, at once off.

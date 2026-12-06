@@ -81,10 +81,12 @@ func (a *app) lineGlow(c *ui.Context, l lyrics.Line, st linesStyle) {
 		return
 	}
 	// Two lights: a near one, close about the glyphs and brightest where
-	// they are sung, fading behind; and a far one, wide and faint, that
-	// lingers longer behind. Both fade once the line is sung.
+	// they are sung, fading behind; and a softer one about the singing
+	// only, gone a word or so behind it. Both fade once the line is sung.
+	// A wide light lingering behind lit the words sung as a slab, a
+	// rectangle of light cut off where the singing was (test.42).
 	a.glowLayer(c, "glow", l, st, glowLayer{blur: 0.08, alpha: aura * 0.85, trail: 1.6, rest: 0.22, swell: gain})
-	a.glowLayer(c, "glow-far", l, st, glowLayer{blur: 0.3, alpha: aura * 0.5, trail: 4, rest: 0.35, swell: gain * 0.6})
+	a.glowLayer(c, "glow-far", l, st, glowLayer{blur: 0.18, alpha: aura * 0.35, trail: 0.9, rest: 0, swell: gain * 0.6})
 }
 
 // A glowLayer is one light of a line's glow: blurred blur sizes, alpha at
