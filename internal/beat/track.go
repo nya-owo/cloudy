@@ -25,7 +25,7 @@ const Tightness = 100.0
 // being read as one at 87.
 const (
 	Centre = 130.0
-	Spread = 0.9
+	Spread = 0.75
 )
 
 // level is the onset strength at each column: how far the rise there
@@ -66,7 +66,7 @@ func level(rise []float32, win int) []float32 {
 // every other spacing, from 0 for sound that repeats no more at one
 // spacing than another to near 1 for a plain steady beat. It reports
 // false for sound too short or too still to tell.
-func period(f []float32, fps, minBPM, maxBPM float64) (per, clarity float64, ok bool) {
+func period(f, bass []float32, fps, minBPM, maxBPM float64) (per, clarity float64, ok bool) {
 	lo := max(int(math.Floor(60*fps/maxBPM)), 2)
 	hi := int(math.Ceil(60 * fps / minBPM))
 	if hi <= lo || len(f) < 4*hi {
@@ -97,6 +97,31 @@ func period(f []float32, fps, minBPM, maxBPM float64) (per, clarity float64, ok 
 	}
 	if at == 0 {
 		return 0, 0, false
+	}
+	// When the candidate is fast (≥ 165 BPM) and twice its period sits within
+	// bounds with comparable onset alignment, check the bass onsets: dense
+	// hi-hats can double a 90–125 BPM groove, while kick/snare stay on 1×.
+	if len(bass) == len(f) && 2*at <= hi && 60*fps/float64(at) >= 165 {
+		lag2 := max(lo, 2*at-2)
+		for lag := lag2 + 1; lag <= min(hi, 2*at+2); lag++ {
+			if alike[lag] > alike[lag2] {
+				lag2 = lag
+			}
+		}
+		if alike[lag2] >= 0.75*alike[at] && score[lag2] >= 0.80*score[at] {
+			bassSoft := spread(bass)
+			bassCorr := func(lag int) float64 {
+				var sum float64
+				for i := 0; i+lag < len(bassSoft); i++ {
+					sum += float64(bassSoft[i]) * float64(bassSoft[i+lag])
+				}
+				return sum / float64(len(bassSoft)-lag)
+			}
+			b2, b1 := bassCorr(lag2), bassCorr(at)
+			if b2 > 0.25 && b2 > 1.8*max(b1, 0) {
+				at = lag2
+			}
+		}
 	}
 	var mean float64
 	for lag := lo; lag <= hi; lag++ {
