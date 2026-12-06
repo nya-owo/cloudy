@@ -1110,38 +1110,37 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 						text.Blur(text.AnimateTo("depth", blur, ui.Animation{Duration: 300 * time.Millisecond}))
 					}
 					text.Children(func() {
-						ui.Box(c.Key("sung")).Children(func() {
+						sung := ui.Box(c.Key("sung"))
+						sung.Children(func() {
 							if len(l.Words) > 0 {
-								// The line sung lights up word by word as it is sung.
 								// Every line of words is built the same, lit or not:
 								// the line coming in turned from one text into
 								// a run per word, laid out anew, and the
 								// lyrics hitched as they moved on (a viewer, 1.3.1).
-								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4)
+								// The line sung keeps it for its room, unseen,
+								// and is painted over it lit as far as it is
+								// sung, through and across its words (跟唱高亮).
+								words := ui.RichText(c.Key("words")).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing)
 								if st.center {
 									words.TextAlign(ui.Center)
 								}
 								words.Children(func() {
 									for wi, wd := range l.Words {
-										lit := float32(1)
-										if on {
-											lit = 0.38 + 0.62*wordLit(wd, pos)
-										}
-										ui.Text(c.Key(wi), wd.Text).TextColor(white.Alpha(lit))
+										ui.Text(c.Key(wi), wd.Text).TextColor(white)
 									}
 								})
-								if on && pl.Playing() {
-									// Words brighten smoothly enough at 25 frames a second.
-									c.After(40 * time.Millisecond)
+								if on {
+									words.Opacity(0)
+									sung.Draw(func(p *ui.Painter, r ui.Rect) { a.paintLineSung(p, r, l, st) })
 								}
 							} else {
-								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).TextColor(white)
+								t := ui.Text(c, l.Text).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing).TextColor(white)
 								if st.center {
 									t.TextAlign(ui.Center)
 								}
 							}
 							if glows {
-								a.lineGlow(c, l, pos, st)
+								a.lineGlow(c, l, st)
 							}
 						})
 						if l.Translation != "" && a.settings.LyricTrans {

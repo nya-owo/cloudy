@@ -125,11 +125,11 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 		{Text: "do the stars", Start: 6 * time.Second, End: 8 * time.Second},
 	}}
 	frame := func(line lyrics.Line) *image.RGBA {
-		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white}
+		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
 		tt := ui.NewTester(func(c *ui.Context) {
 			c.Root().Background(ui.RGB(0, 0, 0))
 			ui.Box(c).Absolute().Left(20).Top(20).Width(500).Height(100).Children(func() {
-				a.lineGlow(c, line, 3*time.Second, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
+				a.lineGlow(c, line, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
 			})
 		}, 600, 160)
 		return tt.Image()

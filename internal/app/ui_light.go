@@ -64,45 +64,46 @@ func wordHeld(wd lyrics.Word, last bool, pos time.Duration) float32 {
 }
 
 // lineGlow is the line sung again in light, blurred around it, as far as it
-// has been sung where it has words: those to come take their room in it,
-// unseen, for nothing to glow ahead of the singer. A word sung keeps a little
-// alpha: at none it would take the color of the text around it, as a span
-// does, which is none for the words to come.
-func (a *app) lineGlow(c *ui.Context, l lyrics.Line, pos time.Duration, st linesStyle) {
+// has been sung where it has words, lit as the line is (paintLineSung) and
+// none of it past the singing, for nothing to glow ahead of the singer; a
+// word held swells in it (wordHeld).
+func (a *app) lineGlow(c *ui.Context, l lyrics.Line, st linesStyle) {
 	gain := a.glowGain()
 	aura := lineAura * gain
-	var line ui.Element
-	if len(l.Words) > 0 {
-		if pos < l.Words[0].Start {
+	if len(l.Words) == 0 {
+		line := ui.Text(c.Key("glow"), l.Text).TextColor(a.glowColor.Alpha(max(min(aura, 1), 0.02)))
+		line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(npLyricSpacing).
+			Blur(st.size * 0.22).PassThrough()
+		if st.center {
+			// Over the line, wrapped and centered as it is.
+			line.TextAlign(ui.Center)
+		}
+		return
+	}
+	glow := a.glowColor
+	ui.Box(c.Key("glow")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Blur(st.size * 0.22).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+		lay, row, x, pos, i := a.sweepLaidIn(p, r, l, st)
+		if i < 0 {
 			return
 		}
-		line = ui.RichText(c.Key("glow")).TextColor(a.glowColor.Alpha(0)).Children(func() {
-			for wi, wd := range l.Words {
-				if pos < wd.Start {
-					// Laid out with the rest, unseen: the glow is the line again,
-					// word over word. Only the words sung, it was a shorter
-					// text, set on its own: centered, it grew from the middle
-					// out over a line laid out whole, and it could wrap
-					// elsewhere than the line.
-					ui.Text(c.Key(wi), wd.Text)
-					continue
+		sp := sweepPaint{dim: glow.Alpha(0), bright: glow.Alpha(min(aura, 1)), swellRow: -1}
+		if l.Timed {
+			if v := wordSwell * gain * wordHeld(l.Words[i], i == len(l.Words)-1, pos); v > 0 && len(lay.words[i]) > 0 {
+				segs := lay.words[i]
+				sp.swellRow, sp.swellX0, sp.swellX1, sp.swell = segs[0].row, segs[0].x0, segs[0].x1, v
+				for _, s := range segs[1:] {
+					if s.row == segs[0].row {
+						sp.swellX0, sp.swellX1 = min(sp.swellX0, s.x0), max(sp.swellX1, s.x1)
+					}
 				}
-				v := aura * wordLit(wd, pos)
-				if l.Timed {
-					v += wordSwell * gain * wordHeld(wd, wi == len(l.Words)-1, pos)
-				}
-				ui.Text(c.Key(wi), wd.Text).TextColor(a.glowColor.Alpha(max(min(v, 1), 0.02)))
 			}
-		})
-	} else {
-		line = ui.Text(c.Key("glow"), l.Text).TextColor(a.glowColor.Alpha(max(min(aura, 1), 0.02)))
-	}
-	line.Absolute().Top(0).Left(0).Right(0).FontSize(st.size).FontWeight(st.weight).LineHeight(st.lineHeight).LetterSpacing(-0.4).
-		Blur(st.size * 0.22).PassThrough()
-	if st.center {
-		// Over the line, wrapped and centered as it is.
-		line.TextAlign(ui.Center)
-	}
+		}
+		at := ui.Point{X: r.X, Y: r.Y}
+		if st.center {
+			at.X -= 0.25
+		}
+		paintSweep(p, lay, at, row, x, sp)
+	})
 }
 
 // drawBarGlow paints the haze of a bar around fill, to a head at cy. A shadow spreads
