@@ -602,7 +602,7 @@ func drawSceneDrops(p *ui.Painter, r ui.Rect, style string, tint ui.Color, drift
 		return
 	}
 	if sc.latent {
-		drawLatent(p, r, tint, latentPicture(drift, bass))
+		drawLatent(p, r, tint, latentPicture(drift, bass, defaultLatentTune()))
 		return
 	}
 	deep, a, b, c := sceneColors(sc, tint)

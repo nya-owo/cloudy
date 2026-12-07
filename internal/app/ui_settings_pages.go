@@ -239,6 +239,9 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 			})
 		})
 	})
+	if s.Fog && backdropSceneOf(s.FogStyle).latent {
+		a.latentSettings(k)
+	}
 	k.group("效果", func() {
 		k.row("微光", "当前歌词、进度条与音量带一层柔光", func() {
 			effect("np-light", "播放页微光", &s.NpLight)
@@ -750,6 +753,7 @@ type previewBackdrop struct {
 	style       string
 	tint        ui.Color
 	fog, moving bool
+	tune        latentTune // 隐现 as set out, which it shows as it changes
 }
 
 // previewDrops are drops as music lets them fall, one after another,
@@ -782,6 +786,9 @@ func (a *app) nowPlayingPreview(c *ui.Context) {
 	}
 	fog := s.Fog
 	backdrop := previewBackdrop{style: style, tint: tint, fog: fog, moving: fog && !still}
+	if scene.latent {
+		backdrop.tune = s.latentTune()
+	}
 	box := ui.Box(c.Key("np-preview")).Height(196).Radius(20).Margin(18, 0, 0, 0).Background(white.Alpha(0.06)).Label("播放页预览")
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		w, h := int(r.W), int(r.H)
@@ -806,6 +813,10 @@ func (a *app) nowPlayingPreview(c *ui.Context) {
 				b := ui.Rect{W: float32(w), H: float32(h)}
 				if !fog {
 					drawBackdrop(cp, b, nil, tint)
+					return
+				}
+				if scene.latent {
+					drawLatent(cp, b, tint, latentPicture(drift, 0.3, backdrop.tune))
 					return
 				}
 				var drops, leaves []float32
@@ -887,5 +898,55 @@ func (a *app) nowPlayingPreview(c *ui.Context) {
 				}
 			})
 		})
+	})
+}
+
+// latentSettings set 隐现 out, while it is the backdrop: each slider at
+// its middle is Folia's own.
+func (a *app) latentSettings(k *settingsKit) {
+	c, s := k.c, &a.settings
+	if s.Latent == nil {
+		d := defaultLatentTune()
+		s.Latent = &d
+	}
+	t := s.Latent
+	const mid = "。滑块在中间（50%）是默认值"
+	// A layer not shown keeps its rows, dimmed.
+	slider := func(key, label, desc string, v *float64, on bool) {
+		k.row(label, desc+mid, func() { a.settingSlider(c.Key("latent-"+key), label, v, on, k.ink) })
+	}
+	k.group("隐现", func() {
+		k.row("图层", "叠加是像素光带以柔光叠在流动的网格上；也可以只看其中一层", func() {
+			if k.pick("latent-layers", "图层", &t.Layers, "叠加", "只像素", "只网格") {
+				a.changed()
+			}
+		})
+		slider("over", "底色遮罩", "盖在最上面的一层底色，越大画面越暗、歌词越清楚", &t.Over, true)
+		k.row("恢复默认", "所有隐现参数回到默认值", func() {
+			if k.button("latent-reset", "恢复", nil, *t == defaultLatentTune(), false).Clicked() {
+				*t = defaultLatentTune()
+				a.changed()
+			}
+		})
+	})
+	grain, mesh := t.Layers != 2, t.Layers != 1
+	k.group("隐现 · 像素层", func() {
+		slider("px", "像素大小", "每个像素方格的大小", &t.Px, grain)
+		slider("opacity", "像素浓度", "像素光带有多浓", &t.Opacity, grain)
+		k.row("像素随低音变小", "Folia 的做法：低音越重像素越小，鼓点时整片像素会跟着跳动", func() {
+			k.toggle("latent-bass-px", "像素随低音变小", &t.BassPx, !grain, nil)
+		})
+		k.row("对齐整像素", "像素方格对齐屏幕的像素，缩放 125%、150% 时不出现一宽一窄的条纹", func() {
+			on := !t.Loose
+			k.toggle("latent-snap", "对齐整像素", &on, !grain, func() { t.Loose = !on })
+		})
+		slider("grain-speed", "光带流速", "安静时像素光带流动的速度", &t.GrainSpeed, grain)
+		slider("grain-beat", "光带随乐加速", "鼓点时像素光带最快流多快", &t.GrainBeat, grain)
+	})
+	k.group("隐现 · 网格层", func() {
+		slider("mesh-speed", "网格流速", "安静时网格颜色流动的速度", &t.MeshSpeed, mesh)
+		slider("mesh-beat", "网格随乐加速", "鼓点时网格颜色最快流多快", &t.MeshBeat, mesh)
+		slider("distortion", "扭曲", "网格颜色被拉扯、弯曲的程度", &t.Distortion, mesh)
+		slider("swirl", "旋涡", "网格绕中心旋转的程度", &t.Swirl, mesh)
 	})
 }

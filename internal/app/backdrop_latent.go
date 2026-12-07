@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"math"
 	"sync"
 
@@ -101,8 +102,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 // latentSource paints the scene: the mesh, read from image 0 where Split
 // says it was painted there, or painted here; over it, where Grain says,
-// the dithered band in soft light; and the veil of the ground. Positions
-// are in the display's pixels, Scale of them to a DIP.
+// the dithered band in soft light; and the veil of the ground. Mode 1
+// paints the band alone, over the ground and as it is, 2 the mesh alone.
+// Positions are in the display's pixels, Scale of them to a DIP; Snap
+// makes the grain's pixels a whole number of them.
 const latentSource = `package main
 ` + latentMeshUniforms + `
 var Time float
@@ -113,6 +116,8 @@ var Opacity float
 var Over float
 var Grain float
 var Split float
+var Mode float
+var Snap float
 var Back vec4
 var Front vec4
 var Bg vec4
@@ -154,18 +159,28 @@ func softLight(b vec3, s vec3) vec3 {
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
-	col := vec3(0)
-	if Split > 0.5 {
-		col = image0Sample(pos / size * image0Size()).rgb
-	} else {
-		col = meshAt(pos, size)
+	col := Bg.rgb
+	if Mode < 0.5 || Mode > 1.5 {
+		if Split > 0.5 {
+			col = image0Sample(pos / size * image0Size()).rgb
+		} else {
+			col = meshAt(pos, size)
+		}
 	}
-	if Grain > 0.5 {
-		px := max(1.0, floor(Px*Scale+0.5))
+	if Grain > 0.5 && Mode < 1.5 {
+		px := max(0.5, Px*Scale)
+		if Snap > 0.5 {
+			px = max(1.0, floor(px+0.5))
+		}
 		g := (pos - 0.5*size) / px
 		cell := (floor(g) + 0.5) * px / Scale
 		res := step(0.5, warpAt(vec2(cell.x, -cell.y))+bayer4(floor(g))-0.5)
-		col = mix(col, softLight(col, mix(Back.rgb, Front.rgb, res)), Opacity)
+		band := mix(Back.rgb, Front.rgb, res)
+		if Mode > 0.5 {
+			col = mix(col, band, Opacity)
+		} else {
+			col = mix(col, softLight(col, band), Opacity)
+		}
 	}
 	col = mix(col, Bg.rgb, Over)
 	return vec4(col, 1)
@@ -191,6 +206,66 @@ const (
 	latentDistortion = 0.8
 	latentSwirl      = 0.1
 )
+
+// latentTune is how the listener has set 隐现 out (settings.Latent). Each
+// of its sliders is from 0 to 1 and at the middle Folia's own, its least
+// at the left and its most at the right (tuneAt); Layers is 0 for both
+// layers, 1 the grain alone, 2 the mesh alone; BassPx makes the pixels
+// smaller with the bass, as Folia's are; Loose leaves them unaligned with
+// the display's.
+type latentTune struct {
+	Layers     int     `json:"layers"`
+	Px         float64 `json:"px"`
+	Opacity    float64 `json:"opacity"`
+	BassPx     bool    `json:"bassPx,omitempty"`
+	Loose      bool    `json:"loose,omitempty"`
+	GrainSpeed float64 `json:"grainSpeed"`
+	GrainBeat  float64 `json:"grainBeat"`
+	MeshSpeed  float64 `json:"meshSpeed"`
+	MeshBeat   float64 `json:"meshBeat"`
+	Distortion float64 `json:"distortion"`
+	Swirl      float64 `json:"swirl"`
+	Over       float64 `json:"over"`
+}
+
+// defaultLatentTune is 隐现 as Folia sets it out, with its pixels aligned.
+func defaultLatentTune() latentTune {
+	return latentTune{Px: 0.5, Opacity: 0.5, GrainSpeed: 0.5, GrainBeat: 0.5, MeshSpeed: 0.5, MeshBeat: 0.5, Distortion: 0.5, Swirl: 0.5, Over: 0.5}
+}
+
+// UnmarshalJSON reads a tune over the default, so that a slider added
+// later starts at its middle, not at its least.
+func (t *latentTune) UnmarshalJSON(b []byte) error {
+	type plain latentTune
+	p := plain(defaultLatentTune())
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*t = latentTune(p)
+	return nil
+}
+
+// tuneAt is the value a slider at v, from 0 to 1, stands for: lo at 0, mid
+// at the middle and hi at 1, along a straight line on each side.
+func tuneAt(v, lo, mid, hi float64) float64 {
+	v = min(max(v, 0), 1)
+	if v < 0.5 {
+		return lo + (mid-lo)*v/0.5
+	}
+	return mid + (hi-mid)*(v-0.5)/0.5
+}
+
+// The values the tune's sliders stand for. The veil goes no further than
+// leaves the colors under it; the beat's speeds as far as twice Folia's.
+func (t latentTune) px() float64         { return tuneAt(t.Px, 1, latentPx, 8) }
+func (t latentTune) opacity() float64    { return tuneAt(t.Opacity, 0, latentOpacity, 1) }
+func (t latentTune) grainSpeed() float64 { return tuneAt(t.GrainSpeed, 0, latentGrainSpeed, 0.6) }
+func (t latentTune) grainBeat() float64  { return tuneAt(t.GrainBeat, 0, latentGrainBeat, 2.4) }
+func (t latentTune) meshSpeed() float64  { return tuneAt(t.MeshSpeed, 0, latentMeshSpeed, 1.2) }
+func (t latentTune) meshBeat() float64   { return tuneAt(t.MeshBeat, 0, latentMeshBeat, 4) }
+func (t latentTune) distortion() float64 { return tuneAt(t.Distortion, 0, latentDistortion, 2) }
+func (t latentTune) swirl() float64      { return tuneAt(t.Swirl, 0, latentSwirl, 1) }
+func (t latentTune) over() float64       { return tuneAt(t.Over, 0, latentOver, 0.8) }
 
 // latentColors returns the scene's colors for a cover of tint whose
 // colors are pal (coverPalette's, or none): its ground; the mesh's six,
@@ -254,9 +329,9 @@ func latentEase(c, t, a, dt float32) float32 {
 
 // step moves the scene dt seconds on, the drift going at going (1
 // playing, 0 paused, between as it eases), with the levels lv of what
-// plays, if live; lite, the interface's motion pared down or off, flows at the still speeds
-// and does not take the music.
-func (ls *latentState) step(dt, going float64, lv [player.Bands]float32, live, lite bool) {
+// plays, if live; lite, the interface's motion pared down or off, flows at
+// the still speeds and does not take the music. The speeds are tune's.
+func (ls *latentState) step(dt, going float64, lv [player.Bands]float32, live, lite bool, tune latentTune) {
 	mean := func(from, to int) float32 {
 		if !live || lite {
 			return 0
@@ -283,10 +358,10 @@ func (ls *latentState) step(dt, going float64, lv [player.Bands]float32, live, l
 	ls.speed = latentEase(ls.speed, target, rate, fdt)
 	// Paused, it glides to a stop with the drift, as the other scenes do.
 	flow := func(still, beat float64) float64 {
-		return min(2, still+(beat-still)*float64(ls.speed)) * going
+		return min(max(2, beat), still+(beat-still)*float64(ls.speed)) * going
 	}
-	ls.grain += dt * flow(latentGrainSpeed, latentGrainBeat)
-	ls.mesh += dt * flow(latentMeshSpeed, latentMeshBeat)
+	ls.grain += dt * flow(tune.grainSpeed(), tune.grainBeat())
+	ls.mesh += dt * flow(tune.meshSpeed(), tune.meshBeat())
 }
 
 // latentInput is what the scene is given besides the scenes' own: the
@@ -300,6 +375,7 @@ type latentInput struct {
 	mesh    *ui.Canvas
 	grain   bool
 	scale   float32
+	tune    latentTune
 	// picture says it is a picture of the scene, smaller than a window,
 	// whose band is drawn as a window's would be, shrunk to its width: a
 	// card's would otherwise catch a sliver of it, not the band.
@@ -311,11 +387,19 @@ type latentInput struct {
 const latentWindow = 1100
 
 // latentPicture is the moment of the scene a picture of it shows, at
-// drift seconds with the low end at bass.
-func latentPicture(drift, bass float32) *latentInput {
+// drift seconds with the low end at bass, as tune sets it out: its layers
+// at the speeds it sets, each as far on as Folia's would be at twice as
+// many seconds as its own speed is of Folia's, so a picture of the
+// default shows what it did.
+func latentPicture(drift, bass float32, tune latentTune) *latentInput {
+	d := float64(drift)
 	return &latentInput{
-		state: latentState{grain: float64(drift) * 0.5, mesh: float64(drift) * 0.9, power: bass, bass: bass, mid: bass * 0.6},
-		grain: true, scale: 1, picture: true,
+		state: latentState{
+			grain: d * 0.5 * tune.grainSpeed() / latentGrainSpeed,
+			mesh:  d * 0.9 * tune.meshSpeed() / latentMeshSpeed,
+			power: bass, bass: bass, mid: bass * 0.6,
+		},
+		grain: true, scale: 1, picture: true, tune: tune,
 	}
 }
 
@@ -324,7 +408,7 @@ func latentMeshUniformsOf(in *latentInput, mesh [6]ui.Color) map[string]any {
 	ls := &in.state
 	return map[string]any{
 		"MeshTime": float32(ls.mesh), "MeshZoom": 1.025 + 0.018*ls.power,
-		"Distortion": latentDistortion + 0.62*ls.power, "Swirl": latentSwirl + 0.38*ls.mid,
+		"Distortion": float32(in.tune.distortion()) + 0.62*ls.power, "Swirl": float32(in.tune.swirl()) + 0.38*ls.mid,
 		"Sat": 1.04 + 0.34*ls.mid, "Bri": 0.94 + 0.16*ls.power,
 		"C0": mesh[0], "C1": mesh[1], "C2": mesh[2], "C3": mesh[3], "C4": mesh[4], "C5": mesh[5],
 	}
@@ -343,24 +427,48 @@ func drawLatent(p *ui.Painter, r ui.Rect, tint ui.Color, in *latentInput) {
 	u := latentMeshUniformsOf(in, mesh)
 	ls := &in.state
 	u["Time"] = float32(ls.grain)
-	u["Px"] = float32(latentPx)
+	t := in.tune
+	px := t.px()
+	if t.BassPx {
+		px = max(0.5, px-float64(ls.bass)*px*0.34)
+	}
+	u["Px"] = float32(px)
 	u["Scale"] = max(in.scale, 0.25)
 	zoom := 1.015 + 0.025*ls.bass
 	if in.picture {
 		zoom *= min(1, r.W/max(in.scale, 0.25)/latentWindow)
 	}
 	u["GrainZoom"] = zoom
-	u["Opacity"] = min(1, latentOpacity+0.25*ls.bass)
-	u["Over"] = float32(latentOver)
+	// The bass lays it on more, as Folia's does: a little over a quarter
+	// as much again at the most, none where there is none.
+	op := t.opacity()
+	u["Opacity"] = float32(min(1, op*(1+0.45*float64(ls.bass))))
+	u["Over"] = float32(t.over())
 	u["Back"], u["Front"], u["Bg"] = back, front, bg
 	o := shader.Options{Uniforms: u}
-	u["Grain"], u["Split"] = float32(0), float32(0)
+	u["Grain"], u["Split"], u["Snap"] = float32(0), float32(0), float32(1)
+	if t.Loose {
+		u["Snap"] = float32(0)
+	}
+	mode := t.Layers
 	if in.grain {
 		u["Grain"] = float32(1)
+	} else {
+		// The CPU has no grain to paint: the mesh, whatever the tune.
+		mode = 2
 	}
+	u["Mode"] = float32(mode)
 	if in.mesh != nil {
 		u["Split"] = float32(1)
 		o.Images[0] = in.mesh.Bitmap()
 	}
 	latentShader().Draw(p, r, o)
+}
+
+// latentTune is 隐现 as the listener has set it out.
+func (s settings) latentTune() latentTune {
+	if s.Latent == nil {
+		return defaultLatentTune()
+	}
+	return *s.Latent
 }

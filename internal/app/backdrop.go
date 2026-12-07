@@ -136,6 +136,7 @@ type backdropCache struct {
 	latent     latentState
 	latentAt   time.Time
 	latentMesh *ui.Canvas
+	latentTune latentTune // the tune it was last painted to
 }
 
 // backdrop paints the backdrop behind Now Playing, still or fog.
@@ -221,26 +222,30 @@ func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color, opacity float
 		}
 		var latent *latentInput
 		if fog && scene.latent {
+			tune := a.settings.latentTune()
 			if moving {
 				dt := now.Sub(bd.latentAt).Seconds()
 				if bd.latentAt.IsZero() || dt > 0.2 {
 					dt = 1.0 / 30
 				}
-				bd.latent.step(dt, bd.speed, lv, live, a.motion != motionFull)
+				bd.latent.step(dt, bd.speed, lv, live, a.motion != motionFull, tune)
 			}
 			bd.latentAt = now
-			latent = &latentInput{state: bd.latent, grain: gpu, scale: p.Scale()}
+			latent = &latentInput{state: bd.latent, grain: gpu, scale: p.Scale(), tune: tune}
 			if art != nil {
 				latent.palette = art.palette
 			}
 		}
 		due := now.Sub(bd.at) >= frame-2*time.Millisecond
-		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.style != style || moved && due {
+		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.style != style || latent != nil && latent.tune != bd.latentTune || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
 			bd.art, bd.tint, bd.fog, bd.style, bd.at = art, tint, fog, style, now
-			if latent != nil && gpu {
+			if latent != nil {
+				bd.latentTune = latent.tune
+			}
+			if latent != nil && gpu && latent.tune.Layers != 1 {
 				// The mesh first, at half the window's size, which the
 				// scene's own pass reads, laying the grain over it.
 				mw, mh := int(r.W/2)+1, int(r.H/2)+1

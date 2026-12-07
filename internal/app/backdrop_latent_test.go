@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -28,7 +30,7 @@ func latentRun(secs float64, fps int, bpm float64, going float64, lite bool) lat
 				lv[b] = 0.25 + 0.6*kick
 			}
 		}
-		ls.step(dt, going, lv, live, lite)
+		ls.step(dt, going, lv, live, lite, defaultLatentTune())
 	}
 	return ls
 }
@@ -103,7 +105,7 @@ func TestLatentColors(t *testing.T) {
 // narrow by turns.
 func TestLatentGrainWholePixels(t *testing.T) {
 	const w, h = 240, 120
-	in := latentPicture(6.4, 0)
+	in := latentPicture(6.4, 0, defaultLatentTune())
 	in.scale = 1.5
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
@@ -143,4 +145,95 @@ func absDiff(a, b uint32) uint32 {
 		return a - b
 	}
 	return b - a
+}
+
+// Each slider of the tune at its middle is Folia's own, at its ends its
+// least and most; a tune saved before a slider was added reads that
+// slider at its middle.
+func TestLatentTune(t *testing.T) {
+	d := defaultLatentTune()
+	want := map[string][2]float64{
+		"px": {d.px(), latentPx}, "opacity": {d.opacity(), latentOpacity}, "over": {d.over(), latentOver},
+		"grain speed": {d.grainSpeed(), latentGrainSpeed}, "grain beat": {d.grainBeat(), latentGrainBeat},
+		"mesh speed": {d.meshSpeed(), latentMeshSpeed}, "mesh beat": {d.meshBeat(), latentMeshBeat},
+		"distortion": {d.distortion(), latentDistortion}, "swirl": {d.swirl(), latentSwirl},
+	}
+	for name, v := range want {
+		if math.Abs(v[0]-v[1]) > 1e-9 {
+			t.Errorf("%s at the middle: %.3f, want Folia's %.3f", name, v[0], v[1])
+		}
+	}
+	if got := tuneAt(0, 1, 2.5, 8); got != 1 {
+		t.Errorf("least: %.2f", got)
+	}
+	if got := tuneAt(1, 1, 2.5, 8); got != 8 {
+		t.Errorf("most: %.2f", got)
+	}
+	var s settings
+	if err := json.Unmarshal([]byte(`{"latent":{"px":1,"bassPx":true}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	tune := s.latentTune()
+	if tune.Px != 1 || !tune.BassPx || tune.Swirl != 0.5 || tune.Over != 0.5 || tune.Loose {
+		t.Errorf("read over the default: %+v", tune)
+	}
+	if (settings{}).latentTune() != d {
+		t.Errorf("unset: %+v, want the default", (settings{}).latentTune())
+	}
+}
+
+// The speeds the listener sets are the ones it flows at: twice the still
+// speed flows twice as far in silence, none stands still.
+func TestLatentFlowsAtTheTunedSpeed(t *testing.T) {
+	run := func(tune latentTune) latentState {
+		var ls latentState
+		var lv [player.Bands]float32
+		for range 300 {
+			ls.step(1.0/30, 1, lv, false, false, tune)
+		}
+		return ls
+	}
+	base := run(defaultLatentTune())
+	fast := defaultLatentTune()
+	fast.GrainSpeed, fast.MeshSpeed = 1, 1
+	f := run(fast)
+	if f.grain < base.grain*2 || f.mesh < base.mesh*2 {
+		t.Errorf("faster: grain %.3f mesh %.3f, default %.3f %.3f", f.grain, f.mesh, base.grain, base.mesh)
+	}
+	still := defaultLatentTune()
+	still.GrainSpeed, still.MeshSpeed = 0, 0
+	if s := run(still); s.grain != 0 || s.mesh != 0 {
+		t.Errorf("stopped: grain %.3f mesh %.3f", s.grain, s.mesh)
+	}
+}
+
+// Each choice of the layers paints its own picture: the grain alone has
+// no mesh under it, the mesh alone no grain over it.
+func TestLatentLayers(t *testing.T) {
+	const w, h = 160, 90
+	paint := func(layers int) []byte {
+		tune := defaultLatentTune()
+		tune.Layers = layers
+		in := latentPicture(6.4, 0.3, tune)
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				drawLatent(p, r, ui.RGB(40, 160, 170), in)
+			})
+		}, w, h)
+		tt.Frame()
+		img := tt.Image()
+		var out []byte
+		b := img.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y += 3 {
+			for x := b.Min.X; x < b.Max.X; x += 3 {
+				r, g, bl, _ := img.At(x, y).RGBA()
+				out = append(out, byte(r>>8), byte(g>>8), byte(bl>>8))
+			}
+		}
+		return out
+	}
+	both, grain, mesh := paint(0), paint(1), paint(2)
+	if bytes.Equal(both, grain) || bytes.Equal(both, mesh) || bytes.Equal(grain, mesh) {
+		t.Errorf("the layers' pictures are not each their own")
+	}
 }
