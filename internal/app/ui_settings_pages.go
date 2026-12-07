@@ -221,7 +221,7 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 		a.nowPlayingPreview(c)
 	}
 	k.group("背景", func() {
-		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 封面色", func() { a.backdropCards(c) })
+		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() { a.backdropCards(c) })
 		// Of the scene chosen alone: each keeps its own answer.
 		scene := backdropSceneOf(s.FogStyle)
 		_, own := sceneTints[scene.id]
