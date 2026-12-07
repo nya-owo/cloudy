@@ -170,12 +170,16 @@ func TestLatentTune(t *testing.T) {
 		t.Errorf("most: %.2f", got)
 	}
 	var s settings
-	if err := json.Unmarshal([]byte(`{"latent":{"px":1,"bassPx":true}}`), &s); err != nil {
+	if err := json.Unmarshal([]byte(`{"latent":{"px":1,"bassPx":true},"latentTuned":true}`), &s); err != nil {
 		t.Fatal(err)
 	}
 	tune := s.latentTune()
 	if tune.Px != 1 || !tune.BassPx || tune.Swirl != 0.5 || tune.Over != 0.5 || tune.Loose {
 		t.Errorf("read over the default: %+v", tune)
+	}
+	s.LatentTuned = false
+	if s.latentTune() != d {
+		t.Errorf("turned off: %+v, want the default", s.latentTune())
 	}
 	if (settings{}).latentTune() != d {
 		t.Errorf("unset: %+v, want the default", (settings{}).latentTune())
@@ -235,5 +239,31 @@ func TestLatentLayers(t *testing.T) {
 	both, grain, mesh := paint(0), paint(1), paint(2)
 	if bytes.Equal(both, grain) || bytes.Equal(both, mesh) || bytes.Equal(grain, mesh) {
 		t.Errorf("the layers' pictures are not each their own")
+	}
+}
+
+// Now Playing in small stays at the top of 播放页 once it is scrolled past
+// where it stands, not before, nor on another page or a search's.
+func TestPreviewPinsScrolledPast(t *testing.T) {
+	a := newTestApp()
+	v := &a.settingsView
+	v.tab = settingsNowPlaying
+	a.placePreview(ui.Rect{Y: 120})
+	v.scroll[settingsNowPlaying].Y = 80
+	if a.previewPinned() {
+		t.Errorf("pinned before it is reached")
+	}
+	v.scroll[settingsNowPlaying].Y = 200
+	if !a.previewPinned() {
+		t.Errorf("not pinned scrolled past")
+	}
+	v.query = "微光"
+	if a.previewPinned() {
+		t.Errorf("pinned over a search")
+	}
+	v.query = ""
+	v.tab = settingsLyrics
+	if a.previewPinned() {
+		t.Errorf("pinned on another page")
 	}
 }

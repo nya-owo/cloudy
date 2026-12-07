@@ -465,9 +465,9 @@ func drawLatent(p *ui.Painter, r ui.Rect, tint ui.Color, in *latentInput) {
 	latentShader().Draw(p, r, o)
 }
 
-// latentTune is 隐现 as the listener has set it out.
+// latentTune is 隐现 as the listener has set it out, while they have.
 func (s settings) latentTune() latentTune {
-	if s.Latent == nil {
+	if s.Latent == nil || !s.LatentTuned {
 		return defaultLatentTune()
 	}
 	return *s.Latent

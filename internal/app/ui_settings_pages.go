@@ -218,7 +218,12 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 		k.sub(label, "", on, func() { a.settingSlider(c.Key(label), label, v, true, k.ink) })
 	}
 	if !k.probe && !k.searching {
-		a.nowPlayingPreview(c)
+		if a.previewPinned() {
+			// Its place, kept, while it stays at the top of the view.
+			ui.Box(c.Key("np-preview-slot")).Height(previewHeight).Margin(18, 0, 0, 0).Draw(func(p *ui.Painter, r ui.Rect) { a.placePreview(r) })
+		} else {
+			a.nowPlayingPreview(c, false)
+		}
 	}
 	k.group("背景", func() {
 		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() { a.backdropCards(c) })
@@ -238,10 +243,8 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 				}
 			})
 		})
+		a.latentSettings(k, s.Fog && scene.latent)
 	})
-	if s.Fog && backdropSceneOf(s.FogStyle).latent {
-		a.latentSettings(k)
-	}
 	k.group("效果", func() {
 		k.row("微光", "当前歌词、进度条与音量带一层柔光", func() {
 			effect("np-light", "播放页微光", &s.NpLight)
@@ -747,6 +750,12 @@ type npPreview struct {
 	at     time.Time
 	w, h   int
 	shown  previewBackdrop
+	// top is where the preview stands in the page, from the top of the
+	// page's view when it is scrolled to the start, once it has been laid
+	// out (placed): scrolled past it, the preview stays at the view's top
+	// (previewPinned).
+	top    float32
+	placed bool
 }
 
 type previewBackdrop struct {
@@ -773,7 +782,7 @@ func previewDrops(drift float32) []float32 {
 
 // nowPlayingPreview shows Now Playing in small: what the settings under
 // it change, as they change it.
-func (a *app) nowPlayingPreview(c *ui.Context) {
+func (a *app) nowPlayingPreview(c *ui.Context, pinned bool) {
 	s := &a.settings
 	pv := &a.settingsView.preview
 	still := c.Preferences().ReduceMotion
@@ -789,8 +798,14 @@ func (a *app) nowPlayingPreview(c *ui.Context) {
 	if scene.latent {
 		backdrop.tune = s.latentTune()
 	}
-	box := ui.Box(c.Key("np-preview")).Height(196).Radius(20).Margin(18, 0, 0, 0).Background(white.Alpha(0.06)).Label("播放页预览")
+	box := ui.Box(c.Key("np-preview")).Height(previewHeight).Radius(20).Background(white.Alpha(0.06)).Label("播放页预览")
+	if !pinned {
+		box.Margin(18, 0, 0, 0)
+	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !pinned {
+			a.placePreview(r)
+		}
 		w, h := int(r.W), int(r.H)
 		if w < 2 || h < 2 {
 			return
@@ -901,52 +916,72 @@ func (a *app) nowPlayingPreview(c *ui.Context) {
 	})
 }
 
-// latentSettings set 隐现 out, while it is the backdrop: each slider at
-// its middle is Folia's own.
-func (a *app) latentSettings(k *settingsKit) {
+// latentSettings set 隐现 out, under its card while it is the backdrop
+// (on): a switch to set it out by hand, and turned on, what it sets, each
+// slider at its middle Folia's own. Turned off, it is as Folia sets it,
+// and keeps what was set for when it is turned on again.
+func (a *app) latentSettings(k *settingsKit, on bool) {
 	c, s := k.c, &a.settings
 	if s.Latent == nil {
 		d := defaultLatentTune()
 		s.Latent = &d
 	}
 	t := s.Latent
+	k.sub("自定义隐现", "打开后可以调隐现的图层、像素、流速和网格；关闭时用默认的样子，调过的值会留着", on, func() {
+		k.toggle("latent-tuned", "自定义隐现", &s.LatentTuned, false, nil)
+	})
+	shown := on && s.LatentTuned
+	grain, mesh := t.Layers != 2, t.Layers != 1
 	const mid = "。滑块在中间（50%）是默认值"
 	// A layer not shown keeps its rows, dimmed.
-	slider := func(key, label, desc string, v *float64, on bool) {
-		k.row(label, desc+mid, func() { a.settingSlider(c.Key("latent-"+key), label, v, on, k.ink) })
+	slider := func(key, label, desc string, v *float64, lit bool) {
+		k.sub(label, desc+mid, shown, func() { a.settingSlider(c.Key("latent-"+key), label, v, lit, k.ink) })
 	}
-	k.group("隐现", func() {
-		k.row("图层", "叠加是像素光带以柔光叠在流动的网格上；也可以只看其中一层", func() {
-			if k.pick("latent-layers", "图层", &t.Layers, "叠加", "只像素", "只网格") {
-				a.changed()
-			}
-		})
-		slider("over", "底色遮罩", "盖在最上面的一层底色，越大画面越暗、歌词越清楚", &t.Over, true)
-		k.row("恢复默认", "所有隐现参数回到默认值", func() {
-			if k.button("latent-reset", "恢复", nil, *t == defaultLatentTune(), false).Clicked() {
-				*t = defaultLatentTune()
-				a.changed()
-			}
-		})
+	k.sub("图层", "叠加是像素光带以柔光叠在流动的网格上；也可以只看其中一层", shown, func() {
+		if k.pick("latent-layers", "图层", &t.Layers, "叠加", "只像素", "只网格") {
+			a.changed()
+		}
 	})
-	grain, mesh := t.Layers != 2, t.Layers != 1
-	k.group("隐现 · 像素层", func() {
-		slider("px", "像素大小", "每个像素方格的大小", &t.Px, grain)
-		slider("opacity", "像素浓度", "像素光带有多浓", &t.Opacity, grain)
-		k.row("像素随低音变小", "Folia 的做法：低音越重像素越小，鼓点时整片像素会跟着跳动", func() {
-			k.toggle("latent-bass-px", "像素随低音变小", &t.BassPx, !grain, nil)
-		})
-		k.row("对齐整像素", "像素方格对齐屏幕的像素，缩放 125%、150% 时不出现一宽一窄的条纹", func() {
-			on := !t.Loose
-			k.toggle("latent-snap", "对齐整像素", &on, !grain, func() { t.Loose = !on })
-		})
-		slider("grain-speed", "光带流速", "安静时像素光带流动的速度", &t.GrainSpeed, grain)
-		slider("grain-beat", "光带随乐加速", "鼓点时像素光带最快流多快", &t.GrainBeat, grain)
+	slider("over", "底色遮罩", "盖在最上面的一层底色，越大画面越暗、歌词越清楚", &t.Over, true)
+	slider("px", "像素大小", "每个像素方格的大小", &t.Px, grain)
+	slider("opacity", "像素浓度", "像素光带有多浓", &t.Opacity, grain)
+	k.sub("像素随低音变小", "Folia 的做法：低音越重像素越小，鼓点时整片像素会跟着跳动", shown, func() {
+		k.toggle("latent-bass-px", "像素随低音变小", &t.BassPx, !grain, nil)
 	})
-	k.group("隐现 · 网格层", func() {
-		slider("mesh-speed", "网格流速", "安静时网格颜色流动的速度", &t.MeshSpeed, mesh)
-		slider("mesh-beat", "网格随乐加速", "鼓点时网格颜色最快流多快", &t.MeshBeat, mesh)
-		slider("distortion", "扭曲", "网格颜色被拉扯、弯曲的程度", &t.Distortion, mesh)
-		slider("swirl", "旋涡", "网格绕中心旋转的程度", &t.Swirl, mesh)
+	k.sub("对齐整像素", "像素方格对齐屏幕的像素，缩放 125%、150% 时不出现一宽一窄的条纹", shown, func() {
+		snap := !t.Loose
+		k.toggle("latent-snap", "对齐整像素", &snap, !grain, func() { t.Loose = !snap })
 	})
+	slider("grain-speed", "光带流速", "安静时像素光带流动的速度", &t.GrainSpeed, grain)
+	slider("grain-beat", "光带随乐加速", "鼓点时像素光带最快流多快", &t.GrainBeat, grain)
+	slider("mesh-speed", "网格流速", "安静时网格颜色流动的速度", &t.MeshSpeed, mesh)
+	slider("mesh-beat", "网格随乐加速", "鼓点时网格颜色最快流多快", &t.MeshBeat, mesh)
+	slider("distortion", "扭曲", "网格颜色被拉扯、弯曲的程度", &t.Distortion, mesh)
+	slider("swirl", "旋涡", "网格绕中心旋转的程度", &t.Swirl, mesh)
+	k.sub("恢复默认", "隐现的参数都回到默认值", shown, func() {
+		if k.button("latent-reset", "恢复", nil, *t == defaultLatentTune(), false).Clicked() {
+			*t = defaultLatentTune()
+			a.changed()
+		}
+	})
+}
+
+// previewHeight is the height of Now Playing in small.
+const previewHeight = 196
+
+// placePreview notes where the preview, at r, stands in its page.
+func (a *app) placePreview(r ui.Rect) {
+	v := &a.settingsView
+	pv := &v.preview
+	pv.top = r.Y - v.viewTop + v.scroll[settingsNowPlaying].Y
+	pv.placed = true
+}
+
+// previewPinned reports whether 播放页's page is scrolled past the top of
+// its preview, which then stays at the top of the view, above the settings
+// that pass under it: what they change shows as they change it.
+func (a *app) previewPinned() bool {
+	v := &a.settingsView
+	return v.tab == settingsNowPlaying && !v.searching() && v.preview.placed &&
+		v.scroll[settingsNowPlaying].Y > v.preview.top
 }
