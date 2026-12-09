@@ -41,8 +41,8 @@ type edge struct {
 	meter     int
 	// A beat of the line through the steadiest run of them, on which the
 	// grids are laid; lined false without one.
-	line  time.Duration
-	lined bool
+	line, lineEnd time.Duration // its first beat and last
+	lined         bool
 }
 
 // A BeatFinder hears the beats and the bar lines of mono, at
@@ -70,7 +70,7 @@ const (
 // a moment the line has a beat on, where a beat is where the model heard
 // it give or take its frame. 0 without a run of leastRun beats at a tempo
 // believed.
-func beatPeriod(beats []float64) (period, on float64) {
+func beatPeriod(beats []float64) (period, on, last float64) {
 	best, bestN := 0.0, 0
 	for i := 0; i+leastRun <= len(beats); i++ {
 		// The run from beats[i], each counted by the periods from it.
@@ -91,11 +91,11 @@ func beatPeriod(beats []float64) (period, on float64) {
 		if n := len(xs); n > bestN && n >= leastRun {
 			// Not a run of hi-hats, nor of every other beat.
 			if q, a := linePeriod(xs, beats[i:j]); q > 60.0/mostModelBPM && q < 60.0/leastModelBPM {
-				best, on, bestN = q, a, n
+				best, on, last, bestN = q, a, beats[j-1], n
 			}
 		}
 	}
-	return best, on
+	return best, on, last
 }
 
 // leastRun is the fewest beats at one tempo the tempo is taken from: two
@@ -135,7 +135,7 @@ func (e *edge) fromModel(g automix.Grid, start time.Duration) bool {
 	for i, b := range g.Beats {
 		beats[i] = at(b)
 	}
-	p, on := beatPeriod(g.Beats)
+	p, on, last := beatPeriod(g.Beats)
 	if p <= 0 {
 		// No steady beat, or only hi-hats heard as one, or a pulse in a
 		// drone: not a tempo to bend a song to.
@@ -145,7 +145,7 @@ func (e *edge) fromModel(g automix.Grid, start time.Duration) bool {
 	// stay whole.
 	bpm := math.Round(60/p*1e4) / 1e4
 	e.beats, e.bpm, e.confidence, e.model = beats, bpm, 1, true
-	e.line, e.lined = at(on), true
+	e.line, e.lineEnd, e.lined = at(on), at(last), true
 	e.downbeats, e.bar, e.meter = nil, -1, 0
 	for _, d := range g.Downbeats {
 		e.downbeats = append(e.downbeats, at(d))
@@ -188,16 +188,24 @@ func (e edge) barGridNear(t time.Duration) (grid, bool) {
 	return grid{offset: e.onLine(best), period: time.Duration(float64(e.meter) * 60 / bpm * float64(time.Second))}, true
 }
 
+// lineReach is how many beats past its run the line still lays the beats:
+// four bars, an intro the model heard in double time, while a song that
+// changes its tempo is not taken on far past where it did.
+const lineReach = 16
+
 // onLine is the beat of the line through the model's beats nearest t, a
 // beat it heard: where it would be heard but for the model's frames and
 // wavering, by which a beat lands as much as 40 ms either way. t as it is
-// without the line.
+// without the line, or more than lineReach beats beyond the run it goes
+// through.
 func (e edge) onLine(t time.Duration) time.Duration {
 	bpm := e.tempo()
-	if !e.lined || bpm <= 0 {
+	p := 60 / bpm * float64(time.Second)
+	reach := time.Duration(lineReach * p)
+	if !e.lined || bpm <= 0 || t < e.line-reach || t > e.lineEnd+reach {
+		// Far off the run, where the tempo may be another.
 		return t
 	}
-	p := 60 / bpm * float64(time.Second)
 	n := math.Round(float64(t-e.line) / p)
 	return (e.line + time.Duration(n*p)).Round(time.Microsecond) // a frame is over 20 µs
 }

@@ -148,3 +148,30 @@ func TestEdgeTempoBetweenFrames(t *testing.T) {
 		t.Errorf("250 bpm taken: %+v", e)
 	}
 }
+
+// A grid a hair off the next song's bar line does not start it a bar on.
+func TestEntryHairOff(t *testing.T) {
+	in := grid{offset: 0, period: 2 * time.Second}
+	if got := alignEntry(0, in, true, in.period-612, true); got > time.Millisecond {
+		t.Fatalf("entry %v, a bar late", got)
+	}
+	// A phase longer than its bar still lands at the earliest or after.
+	if got := alignEntry(time.Second, grid{period: 640 * time.Millisecond}, true, 1620*time.Millisecond, true); got < time.Second {
+		t.Fatalf("entry %v, before the earliest", got)
+	}
+}
+
+// The line through the steady beats lays only the beats near them: beyond,
+// where another tempo may have begun, a beat stays where it was heard.
+func TestLineOnlyNearItsRun(t *testing.T) {
+	e := edge{bpm: 120, confidence: 1, model: true, line: 10 * time.Second, lineEnd: 20 * time.Second, lined: true}
+	if got := e.onLine(15*time.Second + 20*time.Millisecond); got != 15*time.Second {
+		t.Fatalf("beat in the run at %v, not on the line", got)
+	}
+	if got := e.onLine(27*time.Second + 20*time.Millisecond); got != 27*time.Second {
+		t.Fatalf("beat four bars past the run at %v, not on the line", got)
+	}
+	if got := e.onLine(40*time.Second + 20*time.Millisecond); got != 40*time.Second+20*time.Millisecond {
+		t.Fatalf("beat beyond the run moved to %v", got)
+	}
+}

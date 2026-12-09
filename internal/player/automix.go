@@ -360,11 +360,13 @@ func alignEntry(earliest time.Duration, in grid, inOK bool, phase time.Duration,
 		return earliest
 	}
 	n := max(0, int(math.Ceil(float64(earliest-in.offset)/float64(in.period))))
-	line := in.offset + time.Duration(n)*in.period
-	if entry := line - phase; entry >= earliest {
-		return entry
+	entry := in.offset + time.Duration(n)*in.period - phase
+	// A millisecond early is on time: the grids are laid each to its
+	// microsecond, and a hair before the earliest is not a bar later.
+	for entry < earliest-time.Millisecond {
+		entry += in.period
 	}
-	return line - phase + in.period
+	return max(entry, earliest)
 }
 
 // shape is how a planned join is shaped beyond its times.
