@@ -43,6 +43,7 @@ type pageImageState struct {
 	bmp     *ui.Bitmap
 	w, h    int
 	tone    ui.Color // its color on the whole, for the home page's calendar
+	show    float32  // how much of it shows, as it fades in and out
 }
 
 // pageImageShowOf is how much of the picture shows through its veil.
@@ -204,6 +205,7 @@ func (a *app) imagePageBackdrop(page ui.Element) {
 	}
 	// It comes in as it loads, and goes out as another comes.
 	show = page.AnimateTo("page-image", show, ui.Animation{Duration: backdropFade})
+	g.show = show
 	if g == &a.pageImgOut && (show < 0.005 || a.motion == motionOff) {
 		a.pageImgOut = pageImageState{}
 	}

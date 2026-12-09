@@ -162,7 +162,8 @@ func (a *app) deckNext(c *ui.Context, order []deckPage) {
 	if len(order) < 2 || d.flipping {
 		return
 	}
-	d.leaving, d.flipping = order[0], true
+	// Gone as far as it was pulled, till the page leaving says otherwise.
+	d.leaving, d.flipping, d.gone = order[0], true, d.lift
 	d.stripCool = true
 	d.front, d.lift, d.pulling = order[1], 0, false
 	a.deckLearned()

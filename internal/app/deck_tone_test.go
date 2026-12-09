@@ -1,10 +1,15 @@
 package app
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"netease-music-mygo/internal/netease"
 )
 
 // The calendar's ground takes the page's hue, not its cover's: a red cover
@@ -116,4 +121,94 @@ func contrast(a, b ui.Color) float64 {
 	}
 	la, lb := rel(a)+0.05, rel(b)+0.05
 	return math.Max(la, lb) / math.Min(la, lb)
+}
+
+// A page a shade lighter makes a ground a shade lighter, never a leap:
+// dragging the picture's share once crossed a step from #634345 to #22080c.
+func TestDeckColorsHaveNoSteps(t *testing.T) {
+	art := &artwork{tint: ui.Hex("#c8445a")}
+	page := ui.RGB(0, 0, 0)
+	prev, _, _ := deckColors(art, page)
+	for v := 1; v < 256; v++ {
+		next := ui.RGB(uint8(v), uint8(v), uint8(v))
+		deep, _, _ := deckColors(art, next)
+		// No more than a third of the page's own step.
+		if gap := oklabGap(prev, deep); gap > oklabGap(page, next)/3+0.005 {
+			t.Errorf("gray %d: ground leaps %.3f, %v to %v", v, gap, prev, deep)
+		}
+		prev, page = deep, next
+	}
+}
+
+// With no cover, or one that failed, the ground is the page's alone, and
+// nothing glows.
+func TestDeckColorsWithoutACover(t *testing.T) {
+	tone := ui.Hex("#1d5bc1")
+	deep, _, glow := deckColors(nil, tone)
+	failed, _, _ := deckColors(&artwork{tint: ui.Hex("#c8445a"), failed: true}, tone)
+	if deep != failed {
+		t.Errorf("failed cover %v, none %v", failed, deep)
+	}
+	if _, _, bh := oklchOf(tone); hueGap(func() float64 { _, _, h := oklchOf(deep); return h }(), bh) > 3 {
+		t.Errorf("ground %v strays from the page's hue", deep)
+	}
+	if _, c, _ := oklchOf(glow); c > 0.001 {
+		t.Errorf("glow %v has color", glow)
+	}
+}
+
+// A picture with clear parts is as clear on the whole as they are, its
+// color that of its painted parts.
+func TestMeanColorKeepsClearness(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 16 {
+			img.Set(x, y, color.RGBA{200, 40, 60, 255})
+		}
+	}
+	m := meanColor(img)
+	if a := float32(m.A) / 255; a < 0.45 || a > 0.55 {
+		t.Errorf("alpha %.2f, want half", a)
+	}
+	if m.R < 190 || m.G > 50 {
+		t.Errorf("color %v, want the painted red", m)
+	}
+	if meanColor(image.NewRGBA(image.Rect(0, 0, 8, 8))).A != 0 {
+		t.Error("a clear picture has a color")
+	}
+}
+
+// In lite motion the pages under the front one stay fanned, so the strip
+// that flips them shows what it says; in full motion they close at rest.
+func TestDeckLiteKeepsTheStrip(t *testing.T) {
+	stripAt := func(motion string) float32 {
+		a := newTestApp()
+		accentHome(a)
+		a.settings.Motion = motion
+		a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
+		a.settings.DeckOff = []string{"fm", "radar", "week"}
+		a.style.songs = netease.StyleSongs{Songs: []netease.Track{{ID: 5, Name: "x"}}, Picked: netease.StyleCategory{ID: 1000}}
+		a.style.loaded = true
+		tt := ui.NewTester(a.view, 1500, 760)
+		tt.Advance(time.Second)
+		tt.Move(5, 5)
+		tt.Advance(time.Second)
+		r, ok := tt.Find("风格推荐")
+		if !ok {
+			t.Fatalf("%s: no strip", motion)
+		}
+		return r.Y
+	}
+	full, lite := stripAt(""), stripAt("lite")
+	if gap := lite - full; gap < deckPeek-deckPeekRest-1 {
+		t.Errorf("strip at %.0f in lite, %.0f in full: pages not fanned", lite, full)
+	}
+}
+
+func oklabGap(a, b ui.Color) float64 {
+	al, ac, ah := oklchOf(a)
+	bl, bc, bh := oklchOf(b)
+	ax, ay := ac*math.Cos(ah*math.Pi/180), ac*math.Sin(ah*math.Pi/180)
+	bx, by := bc*math.Cos(bh*math.Pi/180), bc*math.Sin(bh*math.Pi/180)
+	return math.Sqrt((al-bl)*(al-bl) + (ax-bx)*(ax-bx) + (ay-by)*(ay-by))
 }

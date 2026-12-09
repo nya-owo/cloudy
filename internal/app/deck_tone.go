@@ -29,8 +29,9 @@ func (a *app) pageTone() ui.Color {
 		if a.settings.PageImage == "" {
 			g = &a.pageImgOut
 		}
-		return base.Mix(g.tone, a.settings.pageImageShowOf())
-	case a.settings.mainGlass() || a.settings.sidebarGlass():
+		// As much of it as shows this frame, its clear parts the window's.
+		return g.tone.Over(base).Mix(base, 1-g.show)
+	case a.settings.mainGlass():
 		// As glassPageBackdrop paints it, a little below the top.
 		g := &a.pageGlass
 		tint := base
@@ -66,15 +67,10 @@ func deckColors(art *artwork, tone ui.Color) (deep, rich, glow ui.Color) {
 		_, cc, ch = oklchOf(art.tint)
 	}
 	bl, bc, bh := oklchOf(tone)
-	var l, c, h float64
-	switch {
-	case bl > 0.6:
-		l = 0.38
-	case bl > 0.35:
-		l = bl - 0.17
-	default:
-		l = bl + 0.07
-	}
+	// Darker than all but the darkest pages, a step at a time as the page
+	// lightens, never a leap.
+	l := min(0.2+0.3*bl, 0.38)
+	var c, h float64
 	if bc < deckGray {
 		h, c = ch, 0.012
 		if cc > deckGray*3 {
@@ -103,17 +99,25 @@ func mixHue(a, b, t float64) float64 {
 	return math.Mod(a+d*t+360, 360)
 }
 
-// meanColor is img's color on the whole.
+// meanColor is img's color on the whole, as clear as it is on the whole:
+// the mean of a grid of its pixels, which are premultiplied.
 func meanColor(img image.Image) ui.Color {
-	small := shrink(img, 16)
-	var r, g, b, n int
-	for i := 0; i+3 < len(small.Pix); i += 4 {
-		r, g, b, n = r+int(small.Pix[i]), g+int(small.Pix[i+1]), b+int(small.Pix[i+2]), n+1
+	b := img.Bounds()
+	if b.Empty() {
+		return ui.Transparent
 	}
-	if n == 0 {
-		return ui.RGB(128, 128, 128)
+	var r, g, bl, al, n uint64
+	for y := range 32 {
+		for x := range 32 {
+			cr, cg, cb, ca := img.At(b.Min.X+(2*x+1)*b.Dx()/64, b.Min.Y+(2*y+1)*b.Dy()/64).RGBA()
+			r, g, bl, al, n = r+uint64(cr), g+uint64(cg), bl+uint64(cb), al+uint64(ca), n+1
+		}
 	}
-	return ui.RGB(uint8(r/n), uint8(g/n), uint8(b/n))
+	if al == 0 {
+		return ui.Transparent
+	}
+	un := func(v uint64) uint8 { return uint8(min(255, v*255/al)) }
+	return ui.RGBA(un(r), un(g), un(bl), float32(al)/float32(0xffff*n))
 }
 
 // The calendar at rest and spread (deckSpread 0 to 1): how far each page
@@ -123,8 +127,8 @@ const (
 	deckPeekRest     = 5
 	deckPaperRest    = 0.68
 	deckPaperFar     = 0.82
-	deckPaperOpen    = 0.42
-	deckPaperOpenFar = 0.6
+	deckPaperOpen    = 0.2
+	deckPaperOpenFar = 0.4
 	deckHoleRest     = 0.26
 	deckHoleOpen     = 0.5
 )
@@ -132,8 +136,8 @@ const (
 // deckSpread is how far the calendar has spread, 0 at rest to 1, as the
 // pointer is over it or its pages move, and fan, how far its pages have
 // fanned down for it: as far in full motion, springing open as a pane a
-// hover opens does; not at all in lite motion, where only its colors fade;
-// at once with motion off.
+// hover opens does; in lite motion they stay fanned, as far as the strip's
+// words need, and only the colors fade; at once with motion off.
 func (a *app) deckSpread(c *ui.Context, deck ui.Element) (spread, fan float32) {
 	d := &a.deck
 	open := deck.Hovered() || d.pulling || d.flipping || d.targeting || d.editing || d.nudging || d.stripHover
@@ -143,7 +147,7 @@ func (a *app) deckSpread(c *ui.Context, deck ui.Element) (spread, fan float32) {
 		spread = deck.Jump("spread", to)
 		fan = spread
 	case motionLite:
-		spread = deck.AnimateTo("spread", to, motionFade)
+		spread, fan = deck.AnimateTo("spread", to, motionFade), 1
 	default:
 		anim := growQuick
 		if !open {
@@ -172,7 +176,7 @@ func deckPaperAt(depth, spread float32) float32 {
 func (a *app) deckCardShadow(card ui.Element, lift float32) {
 	k := max(a.deck.spread, lift)
 	shade := a.pal.cardShade
-	card.Shadow(0, lerp(3, 14+8*lift, k), lerp(10, 34+12*lift, k), lerp(-4, -14, k), shade.Alpha(float32(shade.A)/255*lerp(0.45, 1, k)))
+	card.Shadow(0, lerp(3, 14+8*lift, k), lerp(10, 34+12*lift, k), lerp(-4, -14, k), shade.Alpha(lerp(0.45, 1, k)))
 }
 
 // deckPaper lays the page's color over a page under the front one, alpha
