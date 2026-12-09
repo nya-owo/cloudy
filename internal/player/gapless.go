@@ -311,6 +311,11 @@ func (p *Player) watchEnd(gen int, out *audio.Player, length time.Duration, done
 		if p.Stems != nil {
 			lead += stemLead
 		}
+		if p.Beats != nil {
+			// Its plan wanted before the song ending starts to slide to
+			// the next one's tempo, not as the join starts.
+			lead += glideLead
+		}
 	}
 	go func() {
 		tick := time.NewTicker(250 * time.Millisecond)

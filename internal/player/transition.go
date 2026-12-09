@@ -42,6 +42,12 @@ const (
 	// room for a slower or busy one. 45 s was found short: the second side
 	// was still being parted as the join began.
 	stemLead = 90 * time.Second
+	// glideLead is how much sooner again it is measured where the models
+	// hear it: the longest slide to the next one's tempo and arming, with
+	// room. Measured in Cloudy on a song of 3m17s, with the stems parted,
+	// the plan came 109 s after measuring began, 16 s past where its slide
+	// was to start, and the slide was lost.
+	glideLead = mostGlide + armLead + 10*time.Second
 	// smartLeast is how long a song must be to be measured.
 	smartLeast = 2 * endWindow
 	// envStep is how long each stretch of an envelope is.
@@ -522,6 +528,7 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 		// with a jump as the join starts: as long as there is still time to
 		// set it up for.
 		t.glide = min(glideFor(m.stretch), max(0, at-now-armLead))
+		t.shape.why += fmt.Sprintf("; slid to %.1f%% over %.1f s before", m.stretch*100, t.glide.Seconds())
 	}
 	if known {
 		// Past the next song's silence, then on to the beat of it that lands
