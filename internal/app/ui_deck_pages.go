@@ -401,7 +401,7 @@ func (a *app) deckTabs(c *ui.Context, pages []deckPage) {
 						// it: the line a font's metrics ask for is taller than a
 						// half of the shortest bookmark, and would run out of it.
 						for _, ch := range short {
-							ui.Box(c).Height((tall-2)/2).Center().Children(func() {
+							ui.Box(c).Height((tall - 2) / 2).Center().Children(func() {
 								ui.Text(c, string(ch)).FontSize(10.5).FontWeight(700).LineHeight(1)
 							})
 						}
