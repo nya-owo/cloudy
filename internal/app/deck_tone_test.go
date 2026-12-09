@@ -212,3 +212,40 @@ func oklabGap(a, b ui.Color) float64 {
 	bx, by := bc*math.Cos(bh*math.Pi/180), bc*math.Sin(bh*math.Pi/180)
 	return math.Sqrt((al-bl)*(al-bl) + (ax-bx)*(ax-bx) + (ay-by)*(ay-by))
 }
+
+// With every page on, the bookmarks, the one that edits too, stay beside
+// the front page: at rest the pages under it no longer reach down past
+// the last (it hung below the card's foot).
+func TestDeckTabsFitThePage(t *testing.T) {
+	a := newTestApp()
+	accentHome(a)
+	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
+	a.style.songs = netease.StyleSongs{Songs: []netease.Track{{ID: 5, Name: "x"}}, Picked: netease.StyleCategory{ID: 1000}}
+	a.style.loaded = true
+	withPlays(a, playAt(netease.Track{ID: 5, Name: "x", Duration: 200000}, time.Now().Add(-time.Minute), 200, ""))
+	tt := ui.NewTester(a.view, 1500, 760)
+	tt.Advance(time.Second)
+	tt.Move(5, 5)
+	tt.Advance(time.Second)
+	first, ok := tt.Find("翻到每日推荐")
+	if !ok {
+		t.Fatal("no bookmarks")
+	}
+	edit, ok := tt.Find("编辑台历")
+	if !ok {
+		t.Fatal("no bookmark that edits")
+	}
+	n := 0
+	for _, name := range []string{"每日推荐", "风格推荐", "私人 FM", "私人雷达", "听歌周报"} {
+		if _, ok := tt.Find("翻到" + name); ok {
+			n++
+		}
+	}
+	if n < 5 {
+		t.Fatalf("only %d pages on", n)
+	}
+	foot := first.Y - deckTabTop + dailyHeight
+	if bottom := edit.Y + edit.H; bottom > foot+0.5 {
+		t.Errorf("%d pages: the bookmark that edits ends at %.0f, the page at %.0f", n, bottom, foot)
+	}
+}

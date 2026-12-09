@@ -99,6 +99,7 @@ const (
 	deckTabTop     = 14 // how far down the first is
 	deckTabH       = 34 // how tall each is
 	deckTabGap     = 3  // and how far apart
+	deckEditH      = 26 // the one that edits the calendar
 )
 
 // deckSpring moves a page: it takes over from a pull at the pull's speed.

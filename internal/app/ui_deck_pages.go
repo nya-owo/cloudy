@@ -375,10 +375,13 @@ func (a *app) radarSheet(c *ui.Context, back bool) {
 // that opens what the calendar holds.
 func (a *app) deckTabs(c *ui.Context, pages []deckPage) {
 	d := &a.deck
+	// All of them, the one that edits too, beside the front page, which is
+	// all of the calendar at rest: shorter, as many as there are need.
+	tall := min(deckTabH, (dailyHeight-2*deckTabTop-deckEditH)/float32(max(len(pages), 1))-deckTabGap)
 	ui.Column(c.Key("tabs")).Absolute().Top(deckTabTop).Right(0).Width(deckTabW + dailyRadius).Gap(deckTabGap).Children(func() {
 		for _, pg := range pages {
 			front := pg == d.front && !d.flipping || d.targeting && pg == d.target
-			tab := ui.ButtonBase(c.Key(pg)).Height(deckTabH).Width(deckTabW + dailyRadius).FocusRing(false).Label("翻到" + deckName(pg))
+			tab := ui.ButtonBase(c.Key(pg)).Height(tall).Width(deckTabW + dailyRadius).FocusRing(false).Label("翻到" + deckName(pg))
 			hovered := tab.Hovered()
 			out := tab.AnimateTo("out", b2f(front)*4+b2f(hovered)*3, ui.Snappy)
 			lit := tab.AnimateTo("lit", 0.55+0.45*b2f(front || hovered), ui.Animation{Duration: 160 * time.Millisecond})
@@ -405,7 +408,7 @@ func (a *app) deckTabs(c *ui.Context, pages []deckPage) {
 				a.deckLearned()
 			}
 		}
-		edit := ui.ButtonBase(c.Key("deck-edit")).Height(26).Width(deckTabW + dailyRadius).FocusRing(false).Label("编辑台历")
+		edit := ui.ButtonBase(c.Key("deck-edit")).Height(deckEditH).Width(deckTabW + dailyRadius).FocusRing(false).Label("编辑台历")
 		hovered := edit.Hovered()
 		out := edit.AnimateTo("out", b2f(hovered || d.editing)*3, ui.Snappy)
 		edit.Children(func() {
