@@ -139,6 +139,7 @@ func (a *app) view(c *ui.Context) {
 		a.coverFlightView(c)
 		a.nowPlayingLayer(c, npOpen, npSettled)
 		a.splash(c)
+		a.syncAppIcon(c.Theme().Dark)
 	})
 	a.dialogsUp = 0 // counted as they are built, for the keys after (seekKeys)
 	// Under the dialogs its songs' menus open.
