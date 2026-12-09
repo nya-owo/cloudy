@@ -42,6 +42,7 @@ type pageImageState struct {
 	failed  bool
 	bmp     *ui.Bitmap
 	w, h    int
+	tone    ui.Color // its color on the whole, for the home page's calendar
 }
 
 // pageImageShowOf is how much of the picture shows through its veil.
@@ -87,6 +88,10 @@ func (a *app) loadPageImage() {
 	g.loading = time.Now()
 	go func() {
 		img, err := readPageImage(path, blur)
+		var tone ui.Color
+		if err == nil {
+			tone = meanColor(img)
+		}
 		a.post(func() {
 			g.loading = time.Time{}
 			g.path, g.blur, g.failed = path, blur, err != nil
@@ -96,7 +101,7 @@ func (a *app) loadPageImage() {
 				return
 			}
 			b := img.Bounds()
-			g.bmp, g.w, g.h = ui.NewBitmap(img), b.Dx(), b.Dy()
+			g.bmp, g.w, g.h, g.tone = ui.NewBitmap(img), b.Dx(), b.Dy(), tone
 		})
 	}()
 }
