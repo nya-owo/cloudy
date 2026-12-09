@@ -25,9 +25,13 @@ import (
 // The paths and WEAPI protocol are sourced in docs/private-messages.md.
 // Private responses never pass through general API error logging or disk caches.
 type MessageUser struct {
-	UserID    int64  `json:"userId"`
-	Nickname  string `json:"nickname"`
-	AvatarURL string `json:"avatarUrl"`
+	UserID     int64  `json:"userId"`
+	Nickname   string `json:"nickname"`
+	AvatarURL  string `json:"avatarUrl"`
+	UserType   int    `json:"userType,omitempty"`
+	AuthStatus int    `json:"authStatus,omitempty"`
+	Mutual     bool   `json:"mutual,omitempty"`
+	Followed   bool   `json:"followed,omitempty"`
 }
 
 type PrivateMessage struct {
@@ -97,11 +101,12 @@ func privateDisplayText(text string, limit int, singleLine bool) string {
 }
 
 type PrivateConversation struct {
-	User        MessageUser
-	Summary     string
-	Time        int64
-	Unread      int
-	UnreadKnown bool
+	User         MessageUser
+	Summary      string
+	Time         int64
+	Unread       int
+	UnreadKnown  bool
+	LastFromSelf bool `json:",omitempty"`
 }
 type PrivateConversationPage struct {
 	Items []PrivateConversation
@@ -171,11 +176,12 @@ func (c *PrivateMessageClient) Conversations(ctx context.Context, offset int) (P
 	p := PrivateConversationPage{More: res.More, Next: offset + len(res.Msgs)}
 	for _, m := range res.Msgs {
 		u := m.From
-		if u.UserID == c.self {
+		fromSelf := m.From.UserID == c.self
+		if fromSelf {
 			u = m.To
 		}
 		if u.UserID > 0 && u.UserID != c.self {
-			item := PrivateConversation{User: u, Summary: privateMessageText(m.Last), Time: m.Time}
+			item := PrivateConversation{User: u, Summary: privateMessageText(m.Last), Time: m.Time, LastFromSelf: fromSelf}
 			var count *int
 			if json.Unmarshal(m.Unread, &count) == nil && count != nil && *count >= 0 {
 				item.Unread, item.UnreadKnown = *count, true
