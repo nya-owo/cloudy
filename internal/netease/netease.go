@@ -174,6 +174,13 @@ type Playlist struct {
 		UserID   int64  `json:"userId"`
 		Nickname string `json:"nickname"`
 	} `json:"creator"`
+	// SharedUsers are the listeners invited to edit a collaborative playlist
+	// beside its creator. NetEase marks public collaborative playlists
+	// specialType 300 for everyone who saved them, so edit access depends on
+	// whether the signed-in listener is listed here.
+	SharedUsers []struct {
+		UserID int64 `json:"userId"`
+	} `json:"sharedUsers"`
 	Tracks   []Track `json:"tracks"`
 	TrackIDs []struct {
 		ID int64 `json:"id"`
@@ -207,6 +214,19 @@ func (p *Playlist) Cover() string {
 // URL is the playlist's page on the NetEase site.
 func (p *Playlist) URL() string {
 	return apiBase + "/playlist?id=" + strconv.FormatInt(p.ID, 10)
+}
+
+// SharedWith reports whether uid is listed as a collaborator on the playlist.
+func (p *Playlist) SharedWith(uid int64) bool {
+	if uid <= 0 {
+		return false
+	}
+	for _, u := range p.SharedUsers {
+		if u.UserID == uid {
+			return true
+		}
+	}
+	return false
 }
 
 type apiError struct {

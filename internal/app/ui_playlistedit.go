@@ -52,6 +52,36 @@ func (a *app) editable(id int64) *netease.Playlist {
 	return nil
 }
 
+// sharedEditable returns playlist id if it is a collaborative playlist the
+// signed-in listener may edit, or nil. NetEase lets collaborators add, remove
+// and rename, while refusing reordering (401) and keeping deletion for the
+// creator.
+func (a *app) sharedEditable(id int64) *netease.Playlist {
+	if a.profile == nil {
+		return nil
+	}
+	uid := a.profile.UserID
+	for i := range a.saved {
+		if a.saved[i].ID == id && a.saved[i].SharedWith(uid) {
+			return &a.saved[i]
+		}
+	}
+	if pl := a.playlists[id]; pl != nil && pl.Creator.UserID != uid && pl.SharedWith(uid) {
+		return pl
+	}
+	return nil
+}
+
+// trackEditable returns playlist id if the listener may add songs to it,
+// remove songs from it, or rename it: either their own (other than liked
+// songs) or a collaborative playlist shared with them.
+func (a *app) trackEditable(id int64) *netease.Playlist {
+	if pl := a.editable(id); pl != nil {
+		return pl
+	}
+	return a.sharedEditable(id)
+}
+
 // isSaved reports whether the listener saved playlist pl, as its page or
 // the sidebar says.
 func (a *app) isSaved(pl *netease.Playlist) bool {
@@ -193,7 +223,7 @@ func (a *app) submitName() {
 	if d.rename != 0 {
 		id := d.rename
 		d.open = false
-		pl := a.editable(id)
+		pl := a.trackEditable(id)
 		if pl == nil || pl.Name == name {
 			return
 		}
@@ -295,6 +325,14 @@ func (a *app) setPlaylistName(id int64, name string) {
 	if pl := a.editable(id); pl != nil {
 		pl.Name = name
 	}
+	if a.profile != nil {
+		uid := a.profile.UserID
+		for i := range a.saved {
+			if a.saved[i].ID == id && a.saved[i].SharedWith(uid) {
+				a.saved[i].Name = name
+			}
+		}
+	}
 	if pl := a.playlists[id]; pl != nil {
 		pl.Name = name
 	}
@@ -357,6 +395,36 @@ func (a *app) addAllTo(pid int64, tracks []netease.Track) {
 	}()
 }
 
+// playlistAddGroups builds the menu groups for adding songs to playlists:
+// newAct, then the listener's own playlists, then collaborative playlists
+// shared with them. excludeID, if non-zero, is left out.
+func (a *app) playlistAddGroups(excludeID int64, newAct menuAction, add func(id int64)) [][]menuAction {
+	var own, shared []menuAction
+	for i := range a.mine {
+		if pl := &a.mine[i]; pl.SpecialType != 5 && pl.ID != excludeID {
+			id := pl.ID
+			own = append(own, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(id), do: func() { add(id) }})
+		}
+	}
+	if a.profile != nil {
+		uid := a.profile.UserID
+		for i := range a.saved {
+			if pl := &a.saved[i]; pl.ID != excludeID && pl.SharedWith(uid) {
+				id := pl.ID
+				shared = append(shared, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(id), do: func() { add(id) }})
+			}
+		}
+	}
+	groups := [][]menuAction{{newAct}}
+	if len(own) > 0 {
+		groups = append(groups, own)
+	}
+	if len(shared) > 0 {
+		groups = append(groups, shared)
+	}
+	return groups
+}
+
 // addAllMenu opens, under b, the listener's playlists tracks can all be
 // added to, and 新建歌单; signed out, it asks the listener to sign in.
 func (a *app) addAllMenu(b ui.Element, onDark bool, tracks []netease.Track) {
@@ -366,17 +434,7 @@ func (a *app) addAllMenu(b ui.Element, onDark bool, tracks []netease.Track) {
 		return
 	}
 	tracks = slices.Clone(tracks)
-	var to []menuAction
-	for i := range a.mine {
-		if pl := &a.mine[i]; pl.SpecialType != 5 {
-			id := pl.ID
-			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(id), do: func() { a.addAllTo(id, tracks) }})
-		}
-	}
-	groups := [][]menuAction{{{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylistOf(tracks) }}}}
-	if len(to) > 0 {
-		groups = append(groups, to)
-	}
+	groups := a.playlistAddGroups(0, menuAction{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylistOf(tracks) }}, func(id int64) { a.addAllTo(id, tracks) })
 	a.menuBelow(b, onDark, groups, nil)
 }
 
@@ -411,24 +469,15 @@ func (a *app) removeFrom(pid int64, tr *netease.Track) {
 }
 
 // playlistActions are the actions of a song's menu that put it in the
-// listener's playlists, or take it out of pid, the one it is listed in, if
-// set.
+// listener's playlists (own or shared with them), or take it out of pid, the
+// one it is listed in, if set.
 func (a *app) playlistActions(tr *netease.Track, pid int64) []menuAction {
 	if a.profile == nil {
 		return nil
 	}
-	var to []menuAction
-	for i := range a.mine {
-		if pl := &a.mine[i]; pl.SpecialType != 5 && pl.ID != pid {
-			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: pl.Cover(), key: menuPlaylist(pl.ID), do: func() { a.addTo(pl.ID, tr) }})
-		}
-	}
-	sub := [][]menuAction{{{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylist(tr) }}}}
-	if len(to) > 0 {
-		sub = append(sub, to)
-	}
+	sub := a.playlistAddGroups(pid, menuAction{label: "新建歌单…", icon: iconPlus, do: func() { a.newPlaylist(tr) }}, func(id int64) { a.addTo(id, tr) })
 	acts := []menuAction{{label: "添加到歌单", icon: iconPlus, sub: sub}}
-	if a.editable(pid) != nil {
+	if a.trackEditable(pid) != nil {
 		acts = append(acts, menuAction{label: "从歌单中移除", icon: iconTrash, do: func() { a.removeFrom(pid, tr) }})
 	}
 	return acts
@@ -497,4 +546,18 @@ func (a *app) playlistMenu(pl *netease.Playlist) [][]menuAction {
 		{a.shareAction(pl)},
 		{{label: "删除歌单…", icon: iconTrash, danger: true, do: func() { a.confirmDelete(pl) }}},
 	}
+}
+
+// savedPlaylistMenu is what can be done with a saved playlist from the
+// sidebar or the listener's page; playlists shared with the listener may also
+// be renamed.
+func (a *app) savedPlaylistMenu(pl *netease.Playlist) [][]menuAction {
+	saved := []menuAction{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(*pl) }}, a.shareAction(pl)}
+	if a.profile != nil && pl.SharedWith(a.profile.UserID) {
+		return [][]menuAction{
+			{{label: "重命名…", icon: iconRename, do: func() { a.startRename(pl) }}},
+			saved,
+		}
+	}
+	return [][]menuAction{saved}
 }
