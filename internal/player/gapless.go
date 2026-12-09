@@ -458,14 +458,16 @@ func (p *Player) arm(at, d time.Duration, join *shape) {
 		return
 	}
 	m := deckMix{from: dk.frame(at), n: dk.frames(d), gain: powerOut, speed: 1}
+	if join != nil {
+		// Slid to its speed by the join's start, at heard.
+		m.speed, m.glide = join.stretch, dk.frames(join.slid())
+	}
 	if join != nil && join.stems {
 		// The stems hand over; the deck plays whole to the join's end.
 		m.gain = stemsOut
-		m.speed = join.stretch
 	} else if join != nil {
 		m.gain = joinOut(join.together)
 		m.tones, _ = joinTones(*join)
-		m.speed = join.stretch
 		if join.echo {
 			m.repeat = throwRepeat(bentBeat(join))
 		}

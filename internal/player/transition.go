@@ -438,7 +438,18 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 		// within the last cutLead; the next starts at its sound, on it.
 		room := min(cutLead, end/4, left)
 		cut := end - cutFade
-		if outOK {
+		onBar := false
+		if bars, ok := e.edge.barGridNear(cut); ok {
+			// On a bar line, where the model heard them, within the last
+			// bar if that is longer than cutLead: the next song's first bar
+			// lands on it, not on a beat in the middle of one.
+			n := math.Floor(float64(cut-bars.offset) / float64(bars.period))
+			reach := min(max(room, bars.period), end/4, left)
+			if b := bars.offset + time.Duration(n*float64(bars.period)); b >= end-reach && b > now+cutFade {
+				cut, onBar = b, true
+			}
+		}
+		if !onBar && outOK {
 			n := math.Floor(float64(cut-out.offset) / float64(out.period))
 			if b := out.offset + time.Duration(n*float64(out.period)); b >= end-room && b > now+cutFade {
 				cut = b
@@ -506,6 +517,12 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	// its sound.
 	heard := time.Duration(float64(d) / m.stretch)
 	t := transition{at: at, out: heard, in: heard, shape: m}
+	if m.stretch != 1 {
+		// It slides to the tempo it is bent to over the bars before, not
+		// with a jump as the join starts: as long as there is still time to
+		// set it up for.
+		t.glide = min(glideFor(m.stretch), max(0, at-now-armLead))
+	}
 	if known {
 		// Past the next song's silence, then on to the beat of it that lands
 		// on the next beat of the song ending, as fast as that plays.
@@ -530,6 +547,32 @@ func planTransition(e songEnd, s songStart, known bool, sung time.Duration, albu
 	}
 	return t, true
 }
+
+// How fast a song ending slides to the tempo it is bent to, as a share of
+// its speed a second, and for how long at most: 8% in 16 s, under what is
+// heard as a song speeding up rather than a song played.
+const (
+	glideRate = 0.005
+	mostGlide = 16 * time.Second
+)
+
+// glideFor is how long a song ending slides to speed over, in its own time.
+func glideFor(speed float64) time.Duration {
+	return min(mostGlide, time.Duration(math.Abs(speed-1)/glideRate*float64(time.Second)))
+}
+
+// slid is how long a glide of the song ending is heard to last, as it
+// speeds up or slows down evenly to its speed through it.
+func (m shape) slid() time.Duration {
+	if m.glide <= 0 || !(m.stretch > 0) || m.stretch == 1 {
+		return 0
+	}
+	return time.Duration(2 * float64(m.glide) / (1 + m.stretch))
+}
+
+// heardAt is when, as the song ending is heard, the join starts: at of it,
+// sooner or later by as much as its glide sped it up or slowed it down.
+func (t transition) heardAt() time.Duration { return t.at - t.glide + t.slid() }
 
 // plainEnd is the join of a song that leaves no room for the one chosen:
 // an even fade up to the end of its sound, as long as there is room for,
@@ -612,15 +655,17 @@ func (p *Player) smartEnd(at int) bool {
 	}
 	t, ok := planTransition(e.v, start, known, sung, nextOnAlbum(p.track, &next), p.Position())
 	// Not in yet, the next starts as soon as it is, over what is left of
-	// the end.
-	if !ok || !p.due(t.at-armLead) {
+	// the end. Set up before the song ending starts to slide to the next
+	// one's tempo, if it does.
+	armed := p.isArmed()
+	if !ok || !armed && !p.due(t.at-t.glide-armLead) {
 		return true
 	}
 	// Its end set to fade out well before the frames are decoded; the
 	// next comes in under it a moment before, lined up on the frame.
-	if !p.isArmed() {
+	if !armed {
 		in := p.stemsFor(&t, n)
-		p.arm(t.at, t.out, &t.shape)
+		p.arm(t.heardAt(), t.out, &t.shape)
 		if p.armed != nil {
 			p.armed.in = in
 			p.lastJoin = t.why
@@ -628,7 +673,10 @@ func (p *Player) smartEnd(at int) bool {
 			p.layer.use(nil)
 		}
 	}
-	if !p.due(t.at-crossLead) || !n.ready() || n.err != nil {
+	// When the join starts as the song ending is heard, slid or not: as
+	// armed, which a plan made again since, the song heard sooner or later
+	// than played, does not move.
+	if p.armed == nil || !p.due(p.armed.at-crossLead) || !n.ready() || n.err != nil {
 		return true
 	}
 	if n.info != nil && n.info.Path != "" {
