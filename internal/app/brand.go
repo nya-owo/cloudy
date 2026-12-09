@@ -22,9 +22,6 @@ const (
 	appOrigin = "https://github.com/egoist/mygo-cloudmusic"
 )
 
-//go:embed brand/mascot.png
-var mascotPNG []byte
-
 func embeddedBitmap(b []byte) func() *ui.Bitmap {
 	return sync.OnceValue(func() *ui.Bitmap {
 		img, _, err := image.Decode(bytes.NewReader(b))
@@ -36,13 +33,12 @@ func embeddedBitmap(b []byte) func() *ui.Bitmap {
 	})
 }
 
-// The cat that was the app's icon (1.3.12 to 2026-12), its face in a
-// circle: the mascot.
-var mascot = embeddedBitmap(mascotPNG)
-
-// mascotView is who shows where a page has nothing to show.
-func mascotView(c *ui.Context, size float32) ui.Element {
-	return ui.Image(c, mascot()).Size(size, size).Fit(ui.Cover)
+// markView is the icon's C alone, in one colour: what shows where a page
+// has nothing to show.
+func markView(c *ui.Context, size float32, color ui.Color) ui.Element {
+	return ui.Box(c).Size(size, size).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillPath(markPath(cloudmark.Mark(), r.X+r.W/2, r.Y+r.H/2, r.W*.42), color)
+	})
 }
 
 // aboutCard says what the app is, whose it is and where its source is.
@@ -242,7 +238,8 @@ func (a *app) drawSplash(p *ui.Painter, r ui.Rect, t float32, bg ui.Color, dark 
 			p.Shadow(disc, R, 0, R*(.06+.08*shade), R*(.25+.25*shade), 0, ui.RGBA(0, 0, 0, sh))
 		}
 		if land == 0 && record > 0 {
-			drawRecord(p, disc, mascot(), angle)
+			drawRecord(p, disc, nil, angle)
+			splashLabel(p, disc, look, angle)
 		}
 		if c := 1 - record; c > 0 {
 			p.Transform(ui.Rotation(angle), rx, ry, func() {
@@ -320,6 +317,19 @@ func splashGradient(stops []string, alpha float32) ui.LinearGradient {
 // splashTint is a look's colour at its start (0) or end (1).
 func splashTint(stops []string, at int) ui.Color {
 	return ui.Hex(stops[min(at, len(stops)-1)])
+}
+
+// splashLabel is the start's record label: the icon's C, turning, on
+// the colours of its mark.
+func splashLabel(p *ui.Painter, disc ui.Rect, look cloudmark.Look, angle float32) {
+	cx, cy := disc.X+disc.W/2, disc.Y+disc.H/2
+	lr := disc.W * .18
+	label := ui.Rect{X: cx - lr, Y: cy - lr, W: 2 * lr, H: 2 * lr}
+	p.FillGradient(label, splashGradient(look.Mark, 1), lr)
+	p.Transform(ui.Rotation(angle), cx, cy, func() {
+		p.FillPathGradient(markPath(cloudmark.Mark(), cx, cy, lr*.62), splashGradient(look.Tile, 1))
+	})
+	p.Stroke(label, ui.RGBA(0, 0, 0, 0.35), lr, 1.5)
 }
 
 // markPath is an outline of the icon's grid, its disc at (x, y) of r.

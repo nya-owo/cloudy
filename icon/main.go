@@ -1,7 +1,5 @@
 // Command icon draws Cloudy's icons from the shape and colours in
-// internal/cloudmark (the C with a cloud in it, 2026-12-09). The cat that
-// was the icon until then stays as the mascot (internal/app/brand/mascot.png,
-// cut from icon/cat.webp, its artwork):
+// internal/cloudmark (the C with a cloud in it, 2026-12-09):
 //
 //   - resources/icon.png, the icon of Windows, Linux and older macOS, on
 //     the 944 of 1024 macOS icons keep; resources/icon-dev.png, the warm
