@@ -328,7 +328,7 @@ func (e edge) gridNear(t time.Duration) (grid, bool) {
 			best = b
 		}
 	}
-	return grid{offset: best, period: time.Duration(60 / bpm * float64(time.Second))}, true
+	return grid{offset: e.onLine(best), period: time.Duration(60 / bpm * float64(time.Second))}, true
 }
 
 // snap moves t onto the grid's nearest line, where one is within tol.
