@@ -101,6 +101,7 @@ func (t tempoRel) String() string {
 
 // How far apart tempos are, as a share, for each relation.
 const (
+	sameDev    = 0.001 // a twentieth of a beat over a join of 30 s at 120
 	lockedDev  = 0.015
 	nearDev    = 0.0594 // a semitone, were the pitch to move
 	stretchDev = 0.12   // under the harmonic ratios a beat tracker mistakes
@@ -135,7 +136,13 @@ func matchTempo(from, to float64) tempoMatch {
 	m := tempoMatch{stretch: 1, ratio: r}
 	switch d := math.Abs(r - 1); {
 	case d < lockedDev:
+		// Near enough to be heard as one tempo, not to be played as one:
+		// 1% apart, a join of twenty seconds walks the beats a third of a
+		// beat apart. Bent all the same, unless the same to a thousandth.
 		m.rel = tempoLocked
+		if d >= sameDev {
+			m.stretch = r
+		}
 	case d <= nearDev:
 		m.rel, m.stretch = tempoNear, r
 	case d <= stretchDev:

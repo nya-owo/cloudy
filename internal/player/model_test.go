@@ -3,6 +3,7 @@ package player
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -118,5 +119,32 @@ func TestMeasureEndHearsWithModel(t *testing.T) {
 	d.pos = 0
 	if e, _, ok := measureEnd(ctx, d, fail, false); !ok || e.edge.model {
 		t.Errorf("failed model taken: %+v", e.edge)
+	}
+}
+
+// The model hears beats on frames a fiftieth of a second apart: a song at
+// 138 bpm has gaps of 0.42 and 0.44 s, never its own 0.4348. The tempo is
+// that of them all, not of the middle gap (136.4), and a beat it missed
+// does not move it.
+func TestEdgeTempoBetweenFrames(t *testing.T) {
+	var g automix.Grid
+	for i := range 60 {
+		if i == 30 {
+			continue // missed
+		}
+		b := 0.3 + float64(i)*60/138
+		g.Beats = append(g.Beats, math.Round(b*50)/50)
+	}
+	var e edge
+	if !e.fromModel(g, 0) {
+		t.Fatal("not taken")
+	}
+	if math.Abs(e.bpm-138)/138 > 0.001 {
+		t.Errorf("bpm %.3f, want 138 within 0.1%%", e.bpm)
+	}
+	// Beats at 250 bpm are hi-hats or nothing: the estimate stays.
+	e = edge{bpm: 125, confidence: 0.5}
+	if e.fromModel(modelGrid(0, 0.24, 40, 3, 0), 0) || e.model || e.bpm != 125 {
+		t.Errorf("250 bpm taken: %+v", e)
 	}
 }
