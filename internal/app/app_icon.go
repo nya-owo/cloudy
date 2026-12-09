@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"embed"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -169,6 +171,18 @@ func (a *app) syncAppIcon(dark bool) {
 	}
 }
 
+// customIconMin is the least side of a picture for an icon: smaller, it
+// blurs on the taskbar of a screen at 200%; customIconTip says what makes a
+// good one, as the settings show it.
+const customIconMin = 256
+
+var customIconTip = fmt.Sprintf("PNG、JPG 或 WebP\n"+
+	"至少 %d×%d 像素，512×512 以上最清晰\n"+
+	"不是正方形的从中间裁成正方形\n"+
+	"四角自动切成圆角，透明处保持透明", customIconMin, customIconMin)
+
+var errIconSmall = errors.New("picture too small for an icon")
+
 // pickCustomIcon asks for a picture and makes it the icon: cut to the
 // middle square of it, in the icon's rounded square.
 func (a *app) pickCustomIcon() {
@@ -187,6 +201,9 @@ func (a *app) pickCustomIcon() {
 			if err != nil {
 				log.Println("custom icon:", err)
 				a.toast = "这张图片用不了，换一张试试"
+				if errors.Is(err, errIconSmall) {
+					a.toast = fmt.Sprintf("图片太小了，至少要 %d×%d 像素", customIconMin, customIconMin)
+				}
 				a.redraw()
 				return
 			}
@@ -211,6 +228,9 @@ func customIconFrom(path string) ([]byte, error) {
 	}
 	b := src.Bounds()
 	side := min(b.Dx(), b.Dy())
+	if side < customIconMin {
+		return nil, errIconSmall
+	}
 	sq := image.Rect(b.Min.X+(b.Dx()-side)/2, b.Min.Y+(b.Dy()-side)/2, 0, 0)
 	sq.Max = sq.Min.Add(image.Pt(side, side))
 	const size, content = 512, 472

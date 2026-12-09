@@ -1110,6 +1110,7 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 					on := s.IconLook == l.id
 					var bmp *ui.Bitmap
 					label := "应用图标：" + l.label
+					tip := label
 					if l.id == "custom" {
 						_, bmp = readCustomIcon(a.customIconAt)
 						switch {
@@ -1118,10 +1119,11 @@ func (a *app) settingsThemeGroup(k *settingsKit) {
 						case on:
 							label = "换一张图片做应用图标"
 						}
+						tip = label + "\n" + customIconTip
 					} else {
 						bmp = brandBitmap(l.id, dark)
 					}
-					if a.iconSwatch(c.Key("icon-"+l.id), ink, label, on, bmp) {
+					if a.iconSwatch(c.Key("icon-"+l.id), ink, label, tip, on, bmp) {
 						if l.id == "custom" && (bmp == nil || on) {
 							a.pickCustomIcon()
 							continue
@@ -1163,9 +1165,9 @@ func (a *app) accentSwatch(c *ui.Context, ink paneInk, label string, on bool, fi
 // iconSwatch is a preview of an app icon: the icon at 26, ringed while it
 // is chosen and lifting a little under the pointer, or a plus where there
 // is no picture yet. It reports a click.
-func (a *app) iconSwatch(c *ui.Context, ink paneInk, label string, on bool, bmp *ui.Bitmap) bool {
+func (a *app) iconSwatch(c *ui.Context, ink paneInk, label, tip string, on bool, bmp *ui.Bitmap) bool {
 	const box, icon = 34, 26
-	b := ui.ButtonBase(c).Size(box, box).Radius(8).Center().FocusRing(false).Label(label).Tooltip(label)
+	b := ui.ButtonBase(c).Size(box, box).Radius(8).Center().FocusRing(false).Label(label).Tooltip(tip)
 	ring := b.AnimateTo("ring", b2f(on), motionHover)
 	pose := ui.Pose{}
 	if b.Hovered() && !on {
