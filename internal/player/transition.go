@@ -644,6 +644,11 @@ func (p *Player) smartEnd(at int) bool {
 		return true
 	}
 	n := p.pre
+	if p.isArmed() && p.armed.plan != nil && p.armed.pre != n {
+		// Armed for a song no longer next: its end plays on, for the one
+		// next now to be planned afresh.
+		p.disarm()
+	}
 	if n == nil {
 		return true
 	}
@@ -658,7 +663,7 @@ func (p *Player) smartEnd(at int) bool {
 	// the end. Set up before the song ending starts to slide to the next
 	// one's tempo, if it does.
 	armed := p.isArmed()
-	if !ok || !armed && !p.due(t.at-t.glide-armLead) {
+	if !armed && (!ok || !p.due(t.at-t.glide-armLead)) {
 		return true
 	}
 	// Its end set to fade out well before the frames are decoded; the
@@ -667,7 +672,8 @@ func (p *Player) smartEnd(at int) bool {
 		in := p.stemsFor(&t, n)
 		p.arm(t.heardAt(), t.out, &t.shape)
 		if p.armed != nil {
-			p.armed.in = in
+			plan := t
+			p.armed.in, p.armed.plan, p.armed.pre, p.armed.known = in, &plan, n, known
 			p.lastJoin = t.why
 		} else if p.layer != nil {
 			p.layer.use(nil)
@@ -678,6 +684,12 @@ func (p *Player) smartEnd(at int) bool {
 	// than played, does not move.
 	if p.armed == nil || !p.due(p.armed.at-crossLead) || !n.ready() || n.err != nil {
 		return true
+	}
+	if pl := p.armed.plan; pl != nil && (p.armed.known || !known || !ok) {
+		// As armed: the song ending already fades as that plan has it, and
+		// the next one's stems are laid out for where it starts. Only
+		// where the next starts, heard since, is taken from a plan anew.
+		t = *pl
 	}
 	if n.info != nil && n.info.Path != "" {
 		if _, mp3 := n.s.(*mp3Stream); mp3 {

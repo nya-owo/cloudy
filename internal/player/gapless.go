@@ -436,6 +436,11 @@ type armed struct {
 	at, d time.Duration
 	join  *shape
 	in    *stemPlan // how the next one's stems come in, nil for none
+	// A smart join's plan as armed, and the next song it is for: the
+	// crossing keeps to it, the next song changed it is let go.
+	plan  *transition
+	pre   *preload
+	known bool // the plan knew where the next song starts
 }
 
 // A crossing is a track coming in under another: from the moment that

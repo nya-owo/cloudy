@@ -97,6 +97,7 @@ func (s *stretch) SetPosition(frame int64) error {
 	clear(s.acc)
 	s.out = s.out[:0]
 	s.baseOut, s.baseIn, s.outPos, s.inPos = frame, at, frame, at
+	s.glideN = 0 // a slide under way was of where it was
 	return s.Decoder.SetPosition(at)
 }
 
