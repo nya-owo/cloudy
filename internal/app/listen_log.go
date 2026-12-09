@@ -276,6 +276,8 @@ var ledgerWrites struct {
 	sync.Mutex
 	gen  int64
 	last map[string]int64
+	// pending counts the writes not done yet, for tests to wait on.
+	pending sync.WaitGroup
 }
 
 // writeLedgerWeeks writes the weeks of plays named, off the main thread.
@@ -302,7 +304,9 @@ func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 		ledgerWrites.gen++
 		gen := ledgerWrites.gen
 		ledgerWrites.Unlock()
+		ledgerWrites.pending.Add(1)
 		go func() {
+			defer ledgerWrites.pending.Done()
 			w := &ledgerWrites
 			w.Lock()
 			defer w.Unlock()
