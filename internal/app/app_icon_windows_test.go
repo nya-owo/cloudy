@@ -115,6 +115,9 @@ func TestShortcutsTakeTheIcon(t *testing.T) {
 	theirs := filepath.Join(links, "Other.lnk")
 	makeShortcut(t, mine, exe, "")
 	makeShortcut(t, theirs, other, "")
+	// The app may be told its own path in short 8.3 names, as the temporary
+	// folder of a CI runner is (RUNNER~1), the shortcut keeping it long.
+	exe = dosPath(exe)
 
 	changed, err := pointShortcuts([]string{links}, exe, ico, ours)
 	if err != nil || len(changed) != 1 || changed[0] != mine {
@@ -146,4 +149,15 @@ func TestShortcutsTakeTheIcon(t *testing.T) {
 	if at := shortcutIconOf(t, mine); !samePath(at, own) {
 		t.Fatalf("Cloudy.lnk shows %q, want %q", at, own)
 	}
+}
+
+// dosPath returns path in short 8.3 names, where the disk has them.
+func dosPath(path string) string {
+	p, _ := windows.UTF16PtrFromString(path)
+	buf := make([]uint16, windows.MAX_PATH)
+	n, err := windows.GetShortPathName(p, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return path
+	}
+	return windows.UTF16ToString(buf[:n])
 }

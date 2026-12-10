@@ -357,5 +357,27 @@ func samePath(a, b string) bool {
 	if a == "" || b == "" {
 		return a == b
 	}
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	return strings.EqualFold(longPath(a), longPath(b))
+}
+
+// longPath returns path cleaned, its short 8.3 names, as RUNNER~1, made
+// long: a shortcut keeps its target long, whichever way it was given.
+func longPath(path string) string {
+	path = filepath.Clean(path)
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]uint16, windows.MAX_PATH)
+	for {
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		switch {
+		case err != nil || n == 0:
+			return path // gone, or not a path of the disk
+		case int(n) > len(buf):
+			buf = make([]uint16, n)
+		default:
+			return windows.UTF16ToString(buf[:n])
+		}
+	}
 }
