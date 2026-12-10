@@ -366,9 +366,6 @@ type settings struct {
 	LocalFolders []string `json:"localFolders,omitempty"`
 	// SearchHistory keeps submitted keywords, most recent first.
 	SearchHistory []string `json:"searchHistory,omitempty"`
-	// HideCovers leaves out of a search's songs those NetEase marks a
-	// cover of another's song, as the listener chose on its page (#484).
-	HideCovers bool `json:"hideCovers,omitempty"`
 	// RecognizeMic has songs recognized (听歌识曲) from the microphone rather
 	// than from what the computer plays.
 	RecognizeMic bool `json:"recognizeMic,omitempty"`

@@ -1,10 +1,6 @@
 package app
 
-import (
-	"github.com/egoist/mygo/ui"
-
-	"netease-music-mygo/internal/netease"
-)
+import "github.com/egoist/mygo/ui"
 
 // explicitBadge is the small E by a song or an album NetEase marks
 // explicit, as its own app marks them: the explicit version of an album
@@ -17,16 +13,12 @@ func explicitBadge(c *ui.Context, ink, under ui.Color, size float32) ui.Element 
 	})
 }
 
-// coverBadge marks a song NetEase says is a cover of another's, in the
-// words of its own app, naming the song it is of where NetEase knows it
-// (#484). Outlined, as VIP is, in the muted ink: a fact, not a warning.
-func coverBadge(c *ui.Context, tr *netease.Track, ink ui.Color) ui.Element {
-	tip := "翻唱"
-	if o := tr.OriginCredit(); o != "" {
-		tip = "翻唱，原唱：" + o
-	}
-	return ui.Box(c.Key("cover-song")).Shrink(0).Padding(0, 4).Radius(3).Border(1, ink.Alpha(0.5)).
-		Label(tip).Tooltip(tip).Children(func() {
-		ui.Text(c, "翻唱").FontSize(9).FontWeight(800).TextColor(ink).SingleLine()
+// originalBadge marks the song a search's covers are of, put first among
+// its songs (#484). Outlined, as VIP is, in the muted ink: a fact, not a
+// warning.
+func originalBadge(c *ui.Context, ink ui.Color) ui.Element {
+	return ui.Box(c.Key("original-song")).Shrink(0).Padding(0, 4).Radius(3).Border(1, ink.Alpha(0.5)).
+		Label("原唱").Tooltip("搜到的翻唱大多翻自这首").Children(func() {
+		ui.Text(c, "原唱").FontSize(9).FontWeight(800).TextColor(ink).SingleLine()
 	})
 }

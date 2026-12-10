@@ -749,40 +749,57 @@ func TestCatalogFrameBudget(t *testing.T) {
 	}
 }
 
-// Hiding covers leaves out of a search's songs those NetEase marks covers,
-// says how many, and stays for the searches after; shown, a cover is marked
-// as one (#484).
-func TestSearchHidesCovers(t *testing.T) {
+// A song search puts first the song most of its covers are of, marked
+// 原唱: moved up where the search found it, else added (#484).
+func TestSearchPutsOriginalFirst(t *testing.T) {
+	cover := func(id, of int64) netease.Track {
+		tr := netease.Track{ID: id, Name: fmt.Sprint("翻唱 ", id)}
+		tr.Origin = &struct {
+			ID int64 `json:"songId"`
+		}{of}
+		return tr
+	}
+	ids := func(songs []netease.Track) (out []int64) {
+		for _, tr := range songs {
+			out = append(out, tr.ID)
+		}
+		return out
+	}
+	old := trackDetails
+	t.Cleanup(func() { trackDetails = old })
+	trackDetails = func(ids []int64) ([]netease.Track, error) {
+		return []netease.Track{{ID: ids[0], Name: "晴天"}}, nil
+	}
+
+	// Found, moved up; the covers of another song are fewer.
+	songs, original := originalFirst([]netease.Track{cover(1, 9), cover(2, 8), {ID: 8}, cover(3, 8)})
+	if original != 8 || !slices.Equal(ids(songs), []int64{8, 1, 2, 3}) {
+		t.Errorf("found original %d, songs %v", original, ids(songs))
+	}
+	// Not found, added.
+	songs, original = originalFirst([]netease.Track{cover(1, 186016), {ID: 2}, cover(3, 186016)})
+	if original != 186016 || !slices.Equal(ids(songs), []int64{186016, 1, 2, 3}) {
+		t.Errorf("added original %d, songs %v", original, ids(songs))
+	}
+	// No cover says what it is of: as found.
+	songs, original = originalFirst([]netease.Track{{ID: 1}, {ID: 2}})
+	if original != 0 || !slices.Equal(ids(songs), []int64{1, 2}) {
+		t.Errorf("no original, yet %d, songs %v", original, ids(songs))
+	}
+
 	fakeSearch(t)
 	a := newTestApp()
 	a.settings = defaultSettings()
 	r := route{page: pageSearch, query: "晴天", kind: netease.SearchSongs}
-	a.searches[r] = &searchData{
-		res: netease.SearchResult{Songs: []netease.Track{
-			{ID: 1, Name: "晴天 (钢琴版)", OriginCoverType: 2, Origin: &netease.OriginSong{Name: "晴天", Artists: []struct {
-				Name string `json:"name"`
-			}{{Name: "周杰伦"}}}},
-			{ID: 2, Name: "可惜不是你", OriginCoverType: 1},
-		}, Total: 2},
-		page: paged{loaded: true},
-	}
+	a.searches[r] = &searchData{res: netease.SearchResult{Songs: []netease.Track{{ID: 186016, Name: "晴天"}, cover(1, 186016)}, Total: 2}, page: paged{loaded: true}, original: 186016}
 	a.open(r)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	if _, ok := tt.Find("翻唱，原唱：周杰伦《晴天》"); !ok || !tt.HasText("晴天 (钢琴版)") {
-		t.Fatal("the cover doesn't show as one")
+	at, ok := tt.Find("原唱")
+	if !ok {
+		t.Fatal("the original isn't marked")
 	}
-	if err := tt.Click("屏蔽翻唱"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !a.settings.HideCovers {
-		t.Fatal("hiding covers wasn't kept")
-	}
-	if tt.HasText("晴天 (钢琴版)") || !tt.HasText("可惜不是你") {
-		t.Error("the cover still shows, or the original went with it")
-	}
-	if !tt.HasText("搜索 · 找到 2 首单曲，已屏蔽 1 首翻唱") {
-		t.Error("the page doesn't say a cover was hidden")
+	if cv, _ := tt.Find("翻唱 1"); cv.Y < at.Y {
+		t.Error("the mark isn't on the first song")
 	}
 }

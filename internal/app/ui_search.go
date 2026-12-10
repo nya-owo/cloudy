@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -35,6 +36,13 @@ var searchKinds = []struct {
 type searchData struct {
 	res  netease.SearchResult
 	page paged
+	// extra is how many more results res holds than the search's pages
+	// brought, which the next page starts after: the original, added,
+	// is one more, and left out of a later page as already shown, one fewer.
+	extra int
+	// original is the song most of a song search's covers are of, put
+	// first and marked 原唱.
+	original int64
 }
 
 // search searches for q, of the kind last searched for.
@@ -80,20 +88,72 @@ func (a *app) moreResults(r route, d *searchData) {
 		return
 	}
 	d.page.loading, d.page.err = true, ""
-	offset := d.res.Len()
+	offset := d.res.Len() - d.extra
 	go func() {
 		res, err := searchResults(r.query, r.kind, searchLimit, offset)
+		n := res.Len()
+		var original int64
+		if err == nil && offset == 0 && r.kind == netease.SearchSongs {
+			res.Songs, original = originalFirst(res.Songs)
+		}
 		a.post(func() {
 			d.page.loading = false
 			if err != nil {
 				d.page.err = "搜索失败，请稍后再试"
 				return
 			}
+			if offset == 0 {
+				d.original = original
+			} else if d.original != 0 {
+				res.Songs = slices.DeleteFunc(res.Songs, func(t netease.Track) bool { return t.ID == d.original })
+			}
+			d.extra += res.Len() - n
 			d.res.Append(res)
 			// A server can claim more while sending none.
-			d.page.loaded, d.page.more = true, res.Len() > 0 && d.res.Len() < d.res.Total
+			d.page.loaded, d.page.more = true, n > 0 && d.res.Len()-d.extra < d.res.Total
 		})
 	}()
+}
+
+// originalFirst puts first among a search's songs the one most of the
+// covers found are of, as NetEase says each is, the first named where
+// as many are of two (#484): Jay Chou's 「晴天」 rather than the covers
+// that fill the search. Not among those found, as his isn't to the signed
+// out, it is added, unless it can't be had. It says which song it put
+// first, if any.
+func originalFirst(songs []netease.Track) (_ []netease.Track, original int64) {
+	covers := map[int64]int{}
+	for _, tr := range songs {
+		if tr.Origin == nil || tr.Origin.ID == 0 {
+			continue
+		}
+		id := tr.Origin.ID
+		covers[id]++
+		if covers[id] > covers[original] {
+			original = id
+		}
+	}
+	if original == 0 {
+		return songs, 0
+	}
+	if i := slices.IndexFunc(songs, func(t netease.Track) bool { return t.ID == original }); i >= 0 {
+		tr := songs[i]
+		copy(songs[1:i+1], songs[:i])
+		songs[0] = tr
+		return songs, original
+	}
+	found, err := trackDetails([]int64{original})
+	if err != nil || len(found) == 0 {
+		return songs, 0
+	}
+	return append(found[:1], songs...), original
+}
+
+// isSearchOriginal reports whether tr is the original a song search put
+// first.
+func (a *app) isSearchOriginal(tr *netease.Track) bool {
+	d := a.searches[a.route]
+	return d != nil && d.original != 0 && tr.ID == d.original
 }
 
 // searchHistoryLimit is how many searches the history keeps.
@@ -126,13 +186,8 @@ func (a *app) searchPage(c *ui.Context) {
 			a.trackSkeleton(c, a.pageShimmer(c), true, header)
 			return
 		}
-		songs, _ := a.searchSongs(d)
-		a.trackRows(c, songs, true, header, func(c *ui.Context) {
+		a.trackRows(c, d.res.Songs, true, header, func(c *ui.Context) {
 			a.pageFoot(c, &d.page, more)
-			if d.page.loaded && len(songs) == 0 && len(d.res.Songs) > 0 {
-				a.empty(c, "找到的都是翻唱")
-				return
-			}
 			a.searchEmpty(c, d)
 		})
 		return
@@ -173,40 +228,6 @@ func (a *app) searchPage(c *ui.Context) {
 	})
 }
 
-// searchSongs are the songs a search found, less the covers while the
-// listener hides them, and how many covers that left out.
-func (a *app) searchSongs(d *searchData) (songs []netease.Track, hidden int) {
-	if !a.settings.HideCovers {
-		return d.res.Songs, 0
-	}
-	songs = make([]netease.Track, 0, len(d.res.Songs))
-	for _, tr := range d.res.Songs {
-		if tr.IsCover() {
-			hidden++
-			continue
-		}
-		songs = append(songs, tr)
-	}
-	return songs, hidden
-}
-
-// hideCoversButton turns hiding covers from a search's songs on and off,
-// for every search after (#484): lit in the accent, as a choice made, while
-// on; the same size either way, so that nothing beside it moves.
-func (a *app) hideCoversButton(c *ui.Context) {
-	p := a.pal
-	bg, fg := p.hover.Over(p.bg), p.text
-	if a.settings.HideCovers {
-		bg, fg = p.accent.Alpha(0.14).Over(p.bg), p.accent
-	}
-	b := pillButton(c.Key("hide-covers"), nil, "屏蔽翻唱", bg, fg).Tooltip("不显示网易云标为翻唱的歌")
-	b.TextColor(b.AnimateColor("fg", fg, motionHover))
-	if b.Clicked() {
-		a.settings.HideCovers = !a.settings.HideCovers
-		a.settings.save()
-	}
-}
-
 func (a *app) searchEmpty(c *ui.Context, d *searchData) {
 	if d.page.loaded && d.res.Len() == 0 {
 		a.empty(c, "没有找到相关结果")
@@ -224,9 +245,6 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 			at = i
 			if d.page.loaded {
 				sub = fmt.Sprintf("搜索 · 找到 %d %s", d.res.Total, k.unit)
-				if _, hidden := a.searchSongs(d); r.kind == netease.SearchSongs && hidden > 0 {
-					sub += fmt.Sprintf("，已屏蔽 %d 首翻唱", hidden)
-				}
 			}
 		}
 	}
@@ -242,12 +260,7 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 		}
 		if r.kind == netease.SearchSongs && len(d.res.Songs) > 0 {
 			ui.Spacer(c)
-			ui.Row(c).Gap(10).Children(func() {
-				if !a.songsBatchActive() {
-					a.hideCoversButton(c)
-				}
-				a.batchEntry(c)
-			})
+			a.batchEntry(c)
 		}
 	})
 }

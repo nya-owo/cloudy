@@ -79,27 +79,10 @@ type Track struct {
 	// LocalPath is where a downloaded or otherwise local song is, rather
 	// than streamed from NetEase: its cover is a file too, in PicURL.
 	LocalPath string `json:"localPath,omitempty"`
-	// OriginCoverType is what NetEase says the song is of its tune:
-	// originalSong, coverSong, 3 for what looks like an arrangement or a
-	// performance of it ("晴天 (弦乐版)"), 0 where it says nothing (#484).
-	OriginCoverType int `json:"originCoverType,omitempty"`
-	// Origin is the song a cover is of, where NetEase knows it: some of
-	// its covers only.
-	Origin *OriginSong `json:"originSongSimpleData,omitempty"`
-}
-
-// The kinds of OriginCoverType that tell a song's own from a cover.
-const (
-	originalSong = 1
-	coverSong    = 2
-)
-
-// OriginSong is the song a cover is of.
-type OriginSong struct {
-	Name    string `json:"name"`
-	Artists []struct {
-		Name string `json:"name"`
-	} `json:"artists"`
+	// Origin is the song this one covers, where NetEase knows it (#484).
+	Origin *struct {
+		ID int64 `json:"songId"`
+	} `json:"originSongSimpleData,omitempty"`
 }
 
 // Privilege is what NetEase lets the listener signed in, or nobody, do
@@ -128,28 +111,6 @@ func withPrivileges(tracks []Track, privileges []Privilege) {
 
 // Explicit reports whether NetEase marks the song explicit (#87).
 func (t *Track) Explicit() bool { return t.Mark&markExplicit != 0 }
-
-// IsCover reports whether NetEase marks the song a cover of another's.
-func (t *Track) IsCover() bool { return t.OriginCoverType == coverSong }
-
-// IsOriginal reports whether NetEase marks the song its singer's own.
-func (t *Track) IsOriginal() bool { return t.OriginCoverType == originalSong }
-
-// OriginCredit names the song a cover is of, as "周杰伦《晴天》", or is
-// empty where NetEase doesn't say.
-func (t *Track) OriginCredit() string {
-	o := t.Origin
-	if o == nil || o.Name == "" {
-		return ""
-	}
-	names := make([]string, 0, len(o.Artists))
-	for _, ar := range o.Artists {
-		if ar.Name != "" {
-			names = append(names, ar.Name)
-		}
-	}
-	return strings.Join(names, " / ") + "《" + o.Name + "》"
-}
 
 // ArtistNames joins the track's artists as the credits read.
 func (t *Track) ArtistNames() string {
