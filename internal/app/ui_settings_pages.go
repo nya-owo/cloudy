@@ -916,12 +916,15 @@ func (a *app) nowPlayingPreview(c *ui.Context, pinned bool) {
 	})
 }
 
-// latentSettings set 隐现 out, under its card: a row that opens what it
-// sets, dimmed while 隐现 is not the backdrop (on), each slider at its
-// middle Folia's own. Values kept from before it opened (when it was a
+// latentSettings set 隐现 out, under its card while it is the backdrop
+// (on): a row that opens what it sets, each slider at its middle Folia's
+// own. Values kept from before it opened (when it was a
 // switch, turned off) go back to Folia's as it is first opened.
 func (a *app) latentSettings(k *settingsKit, on bool) {
 	c, s, sv := k.c, &a.settings, &a.settingsView
+	if !on && !k.searching {
+		return
+	}
 	if s.Latent == nil {
 		d := defaultLatentTune()
 		s.Latent = &d
