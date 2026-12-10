@@ -128,3 +128,18 @@ func TestChisuStage(t *testing.T) {
 		t.Errorf("chose 方块: caret %q", a.settings.Chisu.Caret)
 	}
 }
+
+// A plain LRC's last line, given more time than the song has left, is
+// written before the song ends, and the page is looked over before then.
+func TestChisuLastLineInSong(t *testing.T) {
+	l := lyrics.Line{At: 58 * time.Second, End: 64 * time.Second, Text: "一二三四"}
+	l.Words = lyrics.SpreadWords(l.Text, l.At, l.End)
+	lines := []lyrics.Line{l}
+	page := layoutChisu(lines, 1200, 720, chisuKey{end: 60 * time.Second, w: 1200, h: 720})
+	if done := page.blocks[0].done(); done >= 60*time.Second {
+		t.Errorf("the last character is written at %v, after the song ends", done)
+	}
+	if page.overviewAt >= 60*time.Second {
+		t.Errorf("the page is looked over at %v, after the song ends", page.overviewAt)
+	}
+}

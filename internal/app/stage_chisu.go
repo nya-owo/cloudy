@@ -107,14 +107,17 @@ type chisuBlock struct {
 	from, pass time.Duration // when the caret comes, and when the line starts to fade
 }
 
-// chisuKey is what a page depends on.
+// chisuKey is what a page depends on: the lines shown, by the slice they
+// are in, as shownLyrics tells them apart (a version timed by the word
+// that comes after the plain one is another), the song's length, the
+// stage's size, by steps, and how it is set.
 type chisuKey struct {
-	first, last time.Duration
-	n           int
-	text        uint32
-	w, h        int
-	family      string
-	order       string
+	head   *lyrics.Line
+	n      int
+	end    time.Duration
+	w, h   int
+	family string
+	order  string
 }
 
 // A chisuPage is a song's lines laid out, in the order they are sung.
@@ -163,18 +166,12 @@ func chisuHash(s string) uint32 {
 // seeded().
 func chisuSeeded(seed string) float32 { return float32(chisuHash(seed)%10000) / 10000 }
 
-// pageFor returns lines laid out for a stage w by h, laid out again only
-// when what the page depends on changes.
-func (a *app) chisuPageFor(lines []lyrics.Line, w, h float32) *chisuPage {
-	key := chisuKey{n: len(lines), w: int(w/40) * 40, h: int(h/40) * 40, family: a.lyricFamily(), order: a.settings.Chisu.Order}
+// pageFor returns lines of a song end long laid out for a stage w by h,
+// laid out again only when what the page depends on changes.
+func (a *app) chisuPageFor(lines []lyrics.Line, end time.Duration, w, h float32) *chisuPage {
+	key := chisuKey{n: len(lines), end: end, w: int(w/40) * 40, h: int(h/40) * 40, family: a.lyricFamily(), order: a.settings.Chisu.Order}
 	if len(lines) > 0 {
-		key.first, key.last = lines[0].At, lines[len(lines)-1].At
-		var b strings.Builder
-		for i := range lines {
-			b.WriteString(lines[i].Text)
-			b.WriteByte('\n')
-		}
-		key.text = chisuHash(b.String())
+		key.head = &lines[0]
 	}
 	if a.chisu != nil && a.chisu.key == key {
 		return a.chisu
@@ -237,11 +234,13 @@ func layoutChisu(lines []lyrics.Line, w, h float32, key chisuKey) *chisuPage {
 		cols int
 		dens float32
 	}{maxCols, 1}, float32(math.MaxFloat32)
+	orders := make([][]int, maxCols+1)
 	for cols := maxCols; cols >= 1; cols-- {
+		orders[cols] = chisuOrder(entries, cols, paperW, key)
 		lo, hi := float32(0.82), float32(1.42)
 		for range 8 {
 			dens := (lo + hi) / 2
-			got := chisuPlace(entries, lines, w, h, paperW, cols, dens, key, nil)
+			got := chisuPlace(entries, lines, w, h, paperW, cols, dens, orders[cols], key, nil)
 			score := abs32(got - target)
 			if got > target {
 				score += (got - target) * 0.14
@@ -258,7 +257,7 @@ func layoutChisu(lines []lyrics.Line, w, h float32, key chisuKey) *chisuPage {
 		}
 	}
 	page.blocks = make([]*chisuBlock, 0, len(entries))
-	chisuPlace(entries, lines, w, h, paperW, best.cols, best.dens, key, func(b *chisuBlock) { page.blocks = append(page.blocks, b) })
+	chisuPlace(entries, lines, w, h, paperW, best.cols, best.dens, orders[best.cols], key, func(b *chisuBlock) { page.blocks = append(page.blocks, b) })
 	sort.Slice(page.blocks, func(i, j int) bool { return page.blocks[i].line < page.blocks[j].line })
 	// The overview frames what is written, not the paper round it: a
 	// short song leaves most of the paper bare.
@@ -270,25 +269,29 @@ func layoutChisu(lines []lyrics.Line, w, h float32, key chisuKey) *chisuPage {
 		}
 	}
 	page.paper = ui.Rect{X: x0, Y: y0, W: max(x1-x0, 1), H: max(y1-y0, 1)}
+	// The caret waits at a line only once the one before is written, and
+	// a line fades as the next takes the caret, or two seconds after it is
+	// written, whichever comes first.
 	for k, b := range page.blocks {
-		b.pass = time.Duration(math.MaxInt64)
-		if k+1 < len(page.blocks) {
-			b.pass = page.blocks[k+1].from
-		} else if len(b.g) > 0 {
-			b.pass = b.g[len(b.g)-1].at + 1200*time.Millisecond
+		if k > 0 {
+			b.from = max(b.from, min(page.blocks[k-1].done(), b.g[0].at))
 		}
 	}
-	if last := page.blocks[len(page.blocks)-1]; len(last.g) > 0 {
-		l := &lines[last.line]
-		page.overviewAt = l.At + (max(l.End, last.g[len(last.g)-1].at)-l.At)/2
+	for k, b := range page.blocks {
+		b.pass = b.done() + 1200*time.Millisecond
+		if k+1 < len(page.blocks) {
+			b.pass = min(page.blocks[k+1].from, b.done()+2*time.Second)
+		}
 	}
+	last := page.blocks[len(page.blocks)-1]
+	page.overviewAt = last.g[0].at + (last.done()-last.g[0].at)/2
 	return page
 }
 
 // chisuPlace places entries in cols columns of a paper paperW wide, at
 // density dens, and returns how tall the page comes out, in the stage's
 // pixels; with place, it shapes each line and gives it its block.
-func chisuPlace(entries []chisuEntry, lines []lyrics.Line, w, h, paperW float32, cols int, dens float32, key chisuKey, place func(*chisuBlock)) float32 {
+func chisuPlace(entries []chisuEntry, lines []lyrics.Line, w, h, paperW float32, cols int, dens float32, order []int, key chisuKey, place func(*chisuBlock)) float32 {
 	gap := paperW * 0.0115
 	switch {
 	case cols >= 4:
@@ -302,16 +305,6 @@ func chisuPlace(entries []chisuEntry, lines []lyrics.Line, w, h, paperW float32,
 	heights := make([]float32, cols)
 	for i := range heights {
 		heights[i] = my
-	}
-	order := make([]int, len(entries))
-	for i := range order {
-		order[i] = i
-	}
-	if key.order == "" {
-		seed := func(e chisuEntry) float32 {
-			return chisuSeeded(key.family + ":" + strconv.Itoa(cols) + ":" + strconv.Itoa(int(paperW)) + ":" + strconv.Itoa(e.line) + ":" + e.text)
-		}
-		sort.SliceStable(order, func(i, j int) bool { return seed(entries[order[i]]) < seed(entries[order[j]]) })
 	}
 	tie, heroTie := 0, 0
 	for bi, oi := range order {
@@ -342,12 +335,14 @@ func chisuPlace(entries []chisuEntry, lines []lyrics.Line, w, h, paperW float32,
 			base, lo, hi = bw/max(float32(math.Sqrt(float64(dsty)))*2.25, 7), 14, 28
 		}
 		fit := bw * 0.97 * 100 / e.w100
-		size := clampF(min(base*dens, fit), lo, hi)
+		// In whole pixels: each size is another font for the text system
+		// to keep.
+		size := float32(math.Floor(float64(clampF(min(base*dens, fit), lo, hi))))
 		lh := float32(math.Round(float64(size * 1.1)))
 		rows := max(1, int(math.Ceil(float64(e.w100*size/100/bw))))
 		var b *chisuBlock
 		if place != nil {
-			b = shapeChisu(&lines[e.line], e.line, e.text, size, bw, key.family)
+			b = shapeChisu(&lines[e.line], e.line, e.text, size, bw, key.family, key.end)
 			rows = max(1, int(math.Round(float64(b.h/chisuWorld/lh))))
 		}
 		bh := float32(rows) * lh
@@ -411,6 +406,25 @@ func chisuPlace(entries []chisuEntry, lines []lyrics.Line, w, h, paperW float32,
 	return top + my
 }
 
+// chisuOrder is the order entries are placed in, in cols columns of a
+// paper paperW wide: shuffled, as Folia shuffles them, by a seed of each
+// line, or as sung.
+func chisuOrder(entries []chisuEntry, cols int, paperW float32, key chisuKey) []int {
+	order := make([]int, len(entries))
+	for i := range order {
+		order[i] = i
+	}
+	if key.order != "" {
+		return order
+	}
+	seeds := make([]float32, len(entries))
+	for i, e := range entries {
+		seeds[i] = chisuSeeded(key.family + ":" + strconv.Itoa(cols) + ":" + strconv.Itoa(int(paperW)) + ":" + strconv.Itoa(e.line) + ":" + e.text)
+	}
+	sort.SliceStable(order, func(i, j int) bool { return seeds[order[i]] < seeds[order[j]] })
+	return order
+}
+
 // chisuHero says whether a line is set large: a chorus line short enough,
 // or, as Folia picks them, a line of fair length near the middle, every
 // sixth or now and then.
@@ -423,8 +437,9 @@ func chisuHero(e chisuEntry, i, n int) bool {
 }
 
 // shapeChisu shapes line l, the i-th, at size (the stage's pixels) in a
-// column bw wide, and times each of its characters.
-func shapeChisu(l *lyrics.Line, i int, text string, size, bw float32, family string) *chisuBlock {
+// column bw wide, and times each of its characters, all before end, the
+// song's, if its words were spread over a time guessed.
+func shapeChisu(l *lyrics.Line, i int, text string, size, bw float32, family string, end time.Duration) *chisuBlock {
 	font := ui.Font{Family: family, Size: size * chisuWorld, Weight: chisuWeight, LineHeight: 1.1}
 	width := bw*chisuWorld + 1
 	b := &chisuBlock{line: i, text: text, w: width, size: size * chisuWorld, font: font, lay: ui.ShapeText(text, font, width)}
@@ -471,6 +486,19 @@ func shapeChisu(l *lyrics.Line, i int, text string, size, bw float32, family str
 			off += n
 		}
 	}
+	// A plain LRC's last line is given a few seconds past where the song
+	// may end: its characters are pressed into what is left.
+	if limit := end - 500*time.Millisecond; !l.Timed && end > 0 && limit > l.At {
+		last := l.At
+		for _, t := range at[:units] {
+			last = max(last, t)
+		}
+		if last > limit {
+			for u := range at {
+				at[u] = l.At + time.Duration(float64(at[u]-l.At)*float64(limit-l.At)/float64(last-l.At))
+			}
+		}
+	}
 	for k := 0; k < units; {
 		next := b.lay.NextBoundary(k)
 		if next <= k {
@@ -496,6 +524,9 @@ func shapeChisu(l *lyrics.Line, i int, text string, size, bw float32, family str
 	return b
 }
 
+// done is when the last character of b is written.
+func (b *chisuBlock) done() time.Duration { return b.g[len(b.g)-1].at }
+
 // written is how many characters of b are written at pos.
 func (b *chisuBlock) written(pos time.Duration) int {
 	return sort.Search(len(b.g), func(k int) bool { return b.g[k].at > pos })
@@ -512,11 +543,18 @@ func (b *chisuBlock) lod(k int) *ui.TextLayout {
 	return b.lods[k]
 }
 
-// chisuStage shows the page of lines, filling the stage.
-func (a *app) chisuStage(c *ui.Context, lines []lyrics.Line, room ui.Rect, accent ui.Color) {
-	page := a.chisuPageFor(lines, room.W, room.H)
+// chisuStage shows the page of lines, filling the stage, at pos. The page
+// is painted frame by frame; what is built round it, the translation
+// along the foot, is built again as each line comes.
+func (a *app) chisuStage(c *ui.Context, lines []lyrics.Line, pos time.Duration, accent ui.Color) {
+	if a.pl.Playing() {
+		if i := lyrics.Index(lines, pos) + 1; i < len(lines) {
+			c.After(min(max(lines[i].At-pos, 20*time.Millisecond), time.Second))
+		}
+	}
+	end := a.pl.Duration()
 	ui.Box(c.Key("chisu")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
-		Draw(func(p *ui.Painter, r ui.Rect) { a.paintChisu(p, r, page, accent) })
+		Draw(func(p *ui.Painter, r ui.Rect) { a.paintChisu(p, r, a.chisuPageFor(lines, end, r.W, r.H), accent) })
 }
 
 // paintChisu paints page in r as it is now, moving the camera and the
@@ -529,7 +567,9 @@ func (a *app) paintChisu(p *ui.Painter, r ui.Rect, page *chisuPage, accent ui.Co
 	now := p.Now()
 	pos := a.lyricNow(now, a.pl)
 	cam := &a.chisuCam
-	still := a.motion == motionOff
+	// Lite motion fades only: the camera and the caret go where they are
+	// at once, and characters fade in.
+	still := a.motion != motionFull
 
 	cur := -1
 	for k, b := range page.blocks {
@@ -573,7 +613,10 @@ func (a *app) paintChisu(p *ui.Painter, r ui.Rect, page *chisuPage, accent ui.Co
 	}
 
 	dt := float32(now.Sub(cam.at).Seconds())
-	jumped := pos < cam.pos-200*time.Millisecond || pos > cam.pos+1500*time.Millisecond
+	// Sought, as far as two lines on or any line back: the camera is where
+	// the singing is at once.
+	jumped := pos < cam.pos-200*time.Millisecond || pos > cam.pos+1500*time.Millisecond ||
+		cam.set && cam.line >= 0 && (cur < cam.line || cur > cam.line+1)
 	if !cam.set || cam.key != page.key || jumped || still || dt > 1 {
 		cam.x, cam.y, cam.s = tx, ty, ts
 		cam.cx, cam.cy = caret.X, caret.Y
@@ -616,7 +659,11 @@ func (a *app) paintChisu(p *ui.Painter, r ui.Rect, page *chisuPage, accent ui.Co
 				if b.x > x1 || b.x+b.w < x0 || b.y-b.size > y1 || b.y+b.h+b.size < y0 {
 					continue
 				}
-				a.paintChisuBlock(p, b, pos, cam.s, trace, ov, accent, white, tune.Appear, a.settings.StageSparks && !still)
+				appear := tune.Appear
+				if still && appear == "" {
+					appear = "fade"
+				}
+				a.paintChisuBlock(p, b, pos, cam.s, trace, ov, accent, white, appear, a.settings.StageSparks && !still)
 			}
 			// The caret, flying with the camera between lines, gliding or
 			// stepping along one.
@@ -641,14 +688,49 @@ func (a *app) paintChisu(p *ui.Painter, r ui.Rect, page *chisuPage, accent ui.Co
 		})
 	})
 
-	// The next frame: at once while anything moves; else when the caret
-	// blinks.
-	moving := abs32(tx-cam.x)*cam.s > 0.5 || abs32(ty-cam.y)*cam.s > 0.5 || abs32(ts-cam.s) > 0.001
-	switch {
-	case a.pl != nil && a.pl.Playing(), moving:
+	a.chisuNextFrame(p, page, cur, n, pos, overview, abs32(tx-cam.x)*cam.s > 0.5 || abs32(ty-cam.y)*cam.s > 0.5 || abs32(ts-cam.s) > 0.001 ||
+		(abs32(caret.X-cam.cx)+abs32(caret.Y-cam.cy))*cam.s > 0.5, now.Sub(cam.typedAt))
+}
+
+// chisuNextFrame asks for the next frame of page as soon as it changes:
+// at once while the camera or the caret moves, a character comes in or a
+// line fades; else when the next character is due, or the caret blinks,
+// since it was last moved.
+func (a *app) chisuNextFrame(p *ui.Painter, page *chisuPage, cur, n int, pos time.Duration, overview, moving bool, since time.Duration) {
+	if moving {
 		p.AnimationFrame()
-	case tune.Caret != "none" && !overview && cur >= 0:
-		p.After(chisuBlinkWait(now.Sub(cam.typedAt)))
+		return
+	}
+	wait := time.Duration(-1)
+	soon := func(d time.Duration) {
+		if d > 0 && (wait < 0 || d < wait) {
+			wait = d
+		}
+	}
+	if a.pl.Playing() {
+		if ov := pos - page.overviewAt; !a.settings.Chisu.NoOverview && ov >= 0 && ov < 1600*time.Millisecond {
+			p.AnimationFrame()
+			return
+		}
+		for k := max(cur-2, 0); k < len(page.blocks) && k <= cur+1; k++ {
+			b := page.blocks[k]
+			if m := b.written(pos); m > 0 && pos-b.g[m-1].at < chisuFresh || pos >= b.pass && pos < b.pass+1200*time.Millisecond {
+				p.AnimationFrame()
+				return
+			}
+			soon(b.pass - pos)
+			soon(b.from - pos)
+		}
+		if cur >= 0 && n < len(page.blocks[cur].g) {
+			soon(page.blocks[cur].g[n].at - pos)
+		}
+		soon(page.overviewAt - pos)
+	}
+	if a.settings.Chisu.Caret != "none" && !overview && cur >= 0 {
+		soon(chisuBlinkWait(since))
+	}
+	if wait > 0 {
+		p.After(wait)
 	}
 }
 
@@ -690,11 +772,14 @@ func (a *app) paintChisuBlock(p *ui.Painter, b *chisuBlock, pos time.Duration, s
 
 	if settled == len(b.g) {
 		// Whole: from the copy shaped nearest the size it shows at.
-		lay, f := b.lay, float32(1)
+		lay, f, lod := b.lay, float32(1), -1
 		for k, part := range chisuLods {
 			if scale <= part {
-				lay, f = b.lod(k), part
+				lod = k
 			}
+		}
+		if lod >= 0 {
+			lay, f = b.lod(lod), chisuLods[lod]
 		}
 		if f == 1 {
 			p.TextLayout(lay, b.x, b.y, white.Alpha(alpha))

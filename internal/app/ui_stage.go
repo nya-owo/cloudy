@@ -156,7 +156,7 @@ func (a *app) stage(c *ui.Context, tr *netease.Track, accent ui.Color) {
 			lb.Children(func() {
 				// 尺素 writes the whole song on one page.
 				if a.settings.StageStyle == "chisu" {
-					a.chisuStage(c, lines, room, accent)
+					a.chisuStage(c, lines, pos, accent)
 					return
 				}
 				// The line before goes as the new one comes.
