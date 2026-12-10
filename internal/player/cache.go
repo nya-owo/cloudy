@@ -90,15 +90,23 @@ func keepable(level, ext string) bool {
 	return slices.Contains(netease.Levels, level) && slices.Contains(netease.StreamTypes, ext)
 }
 
-// lookup returns a song kept at level or a better one, open to read, with
-// its stream.
+// lookup returns a song kept at level or a better stereo level, open to
+// read, with its stream. Spatial and surround mixes only match themselves.
 func (c *Cache) lookup(id int64, level string) (*download, *netease.Stream, bool) {
 	if c == nil {
 		return nil, nil, false
 	}
 	dir := c.Dir()
 	at := max(slices.Index(netease.Levels, level), 0)
-	for _, lv := range netease.Levels[at:] {
+	levels := netease.Levels[at:]
+	effect := netease.IsEffect(level)
+	if effect {
+		levels = levels[:1]
+	}
+	for _, lv := range levels {
+		if !effect && netease.IsEffect(lv) {
+			continue
+		}
 		key := cacheKey(id, lv)
 		meta, err := os.ReadFile(filepath.Join(dir, key+".json"))
 		if err != nil {

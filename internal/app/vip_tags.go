@@ -34,9 +34,9 @@ func vipTagSized(c *ui.Context, text string, svip bool, size float32) ui.Element
 // in its quality menu: none for the lossy ones.
 func levelNeeds(level string) string {
 	switch level {
-	case "lossless", "hires":
+	case "lossless", "hires", "jyeffect":
 		return "VIP"
-	case "jymaster":
+	case "sky", "jymaster":
 		return "SVIP"
 	}
 	return ""
@@ -110,8 +110,8 @@ func (a *app) loadMemberships(prof *netease.Profile) {
 }
 
 // levelLocked reports why level is of no use to who listens, or "": a
-// lossless level needs 黑胶VIP or SVIP and 超清母带 SVIP, so none of them
-// signed out. Signed in, it waits for NetEase to say what they hold.
+// lossless level needs 黑胶VIP or SVIP and surround/master need SVIP, so none
+// are open signed out. Signed in, it waits for NetEase to say what they hold.
 func (a *app) levelLocked(level string) string {
 	need := levelNeeds(level)
 	if need == "" {

@@ -10,6 +10,52 @@ import (
 // has said what they hold (#60).
 func TestQualityLockedByMembership(t *testing.T) {
 	a := newTestApp()
+	for _, tc := range []struct {
+		name         string
+		signedIn     bool
+		known        bool
+		membership   string
+		spatialOpen  bool
+		surroundOpen bool
+	}{
+		{"signed out", false, false, "", false, false},
+		{"unknown membership", true, false, "", true, true},
+		{"no membership", true, true, "", false, false},
+		{"music package", true, true, "音乐包", false, false},
+		{"VIP", true, true, "黑胶VIP", true, false},
+		{"SVIP", true, true, "黑胶SVIP", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a.profile = nil
+			if tc.signedIn {
+				a.profile = &netease.Profile{UserID: 1}
+			}
+			a.vipKnown, a.vip = tc.known, nil
+			if tc.membership != "" {
+				a.vip = []netease.Membership{{Name: tc.membership}}
+			}
+			for level, want := range map[string]bool{"jyeffect": tc.spatialOpen, "sky": tc.surroundOpen} {
+				if got := a.levelLocked(level) == ""; got != want {
+					t.Errorf("%s open=%v, want %v", level, got, want)
+				}
+				found := false
+				for _, act := range a.qualityAction(nil).sub[0] {
+					for _, q := range qualityLevels {
+						if q.level != level || act.label != q.label {
+							continue
+						}
+						found = true
+						if (act.locked == "") != want || act.tag != levelNeeds(level) {
+							t.Errorf("%s menu: locked=%q, tag=%q", level, act.locked, act.tag)
+						}
+					}
+				}
+				if !found {
+					t.Errorf("no menu action for %s", level)
+				}
+			}
+		})
+	}
 	a.profile = nil
 	if a.levelLocked("exhigh") != "" || a.levelLocked("lossless") == "" || a.levelLocked("jymaster") == "" {
 		t.Error("signed out: lossy open, lossless and 超清母带 locked")

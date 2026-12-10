@@ -214,6 +214,7 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		// Another song: what was of the last one goes.
 		v.of = cur.ID
 		v.peakSong, v.clips, v.key, v.keySure, v.songOK = 0, 0, "", 0, false
+		v.bpm, v.bpmConf, v.beat = 0, 0, 0
 		v.readAt = time.Time{}
 	}
 	if !playing {
@@ -1214,7 +1215,7 @@ func (a *app) anLyrics(c *ui.Context, s float32) {
 // anLevels name NetEase's levels as its app does.
 var anLevels = map[string]string{
 	"standard": "标准", "higher": "较高", "exhigh": "极高", "lossless": "无损", "hires": "Hi-Res",
-	"jyeffect": "高清环绕声", "sky": "沉浸环绕声", "dolby": "杜比全景声", "jymaster": "超清母带",
+	"jyeffect": "高清臻音", "sky": "沉浸环绕声", "dolby": "杜比全景声", "jymaster": "超清母带",
 }
 
 // anSourceChips are what is known of where tr plays from, a chip each, and

@@ -790,7 +790,7 @@ func (a *app) radioChip(c *ui.Context, name string) {
 // every song of a listener's cache, a third of them 24-bit or 96 kHz, where
 // its own lossless goes to 48 kHz/16-bit at most; and a FLAC of the
 // listener's own is "lossless" by its name. So the file decides too: past
-// 48 kHz or 16 bits, Hi-Res. 超清母带 only NetEase can say (1.4.1-test.11).
+// 48 kHz or 16 bits, Hi-Res. Effect mixes and 超清母带 only NetEase can say.
 func qualityTier(st *netease.Stream, rate, bits int) (string, ui.Color) {
 	if st == nil {
 		return "", ui.Color{}
@@ -798,6 +798,10 @@ func qualityTier(st *netease.Stream, rate, bits int) (string, ui.Color) {
 	switch {
 	case st.Level == "jymaster":
 		return "超清母带", ui.Hex("#d8b4ff")
+	case st.Level == "jyeffect":
+		return "高清臻音", ui.Hex("#7ce0ff")
+	case st.Level == "sky":
+		return "沉浸环绕声", ui.Hex("#88f0c8")
 	case st.Level == "hires" || bits == 1:
 		return "Hi-Res", ui.Hex("#ffb86b")
 	case !netease.Lossless(st.Level) || rate <= 0:

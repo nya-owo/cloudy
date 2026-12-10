@@ -191,3 +191,24 @@ func TestMenuFollowsWindowResize(t *testing.T) {
 		t.Fatalf("menu stayed at %v, then %v", before, after)
 	}
 }
+
+// The Now Playing menu lets a listener with SVIP select the surround quality without a network request.
+func TestNowPlayingMenuSelectsSurroundQuality(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.profile = &netease.Profile{UserID: 1}
+	a.vipKnown = true
+	a.vip = []netease.Membership{{Name: "黑胶SVIP"}}
+	a.pl.Cue([]netease.Track{{Name: "宝船", Duration: 200000, LocalPath: "../player/testdata/seek.flac"}})
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if err := chooseItem(tt, "更多", "音质", "沉浸环绕声"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.Quality != "sky" || a.menu.open {
+		t.Fatalf("choosing surround left quality=%q menu open=%v", a.settings.Quality, a.menu.open)
+	}
+}
