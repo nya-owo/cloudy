@@ -116,6 +116,12 @@ type anView struct {
 	// lights on, fading.
 	bpm     float32
 	bpmConf float32
+	// The tap: the taps, and the tempo they make, which shows in place of the
+	// analysis's until another song plays or the number is reset. scale is
+	// what the listener multiplied the tempo by, when the analysis answers at
+	// the wrong level.
+	tap     tapTempo
+	scale   float64
 	beat    float32
 	beatAt  time.Time
 	flux    float32 // the low end's rises, on average
@@ -215,6 +221,9 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		v.of = cur.ID
 		v.peakSong, v.clips, v.key, v.keySure, v.songOK = 0, 0, "", 0, false
 		v.readAt = time.Time{}
+		// The tap was of the last song, and so was the level it was shown at.
+		v.tap.reset()
+		v.scale = 1
 	}
 	if !playing {
 		// Paused, all stays as it was, rather than falling away: still,
@@ -644,7 +653,11 @@ func (a *app) analysisPane(c *ui.Context, tr *netease.Track, art *artwork, accen
 				p.AnimationFrameRate(60)
 			}
 		})
-		card.Children(func() { anHints(c, s, W) })
+		card.Children(func() {
+			anHints(c, s, W)
+			a.anBpmBox(c, s, W)
+			a.anTapButton(c, s, W)
+		})
 		// The line being sung, where there is room for it.
 		if tall < anH {
 			return
@@ -807,6 +820,24 @@ func anMiniSpectrum(p *ui.Painter, r ui.Rect, v *anView, s float32) {
 	}
 }
 
+// level is what the listener multiplied the tempo by: 1 until they do.
+func (v *anView) level() float64 {
+	if v.scale == 0 {
+		return 1
+	}
+	return v.scale
+}
+
+// tempoShown is the tempo the number shows: the tap's, or what the analysis
+// hears, at the listener's own level for it.
+func (v *anView) tempoShown() float32 {
+	t := v.bpm
+	if v.tap.hasBPM {
+		t = float32(v.tap.bpm)
+	}
+	return t * float32(v.level())
+}
+
 // anDraw paints the analysis card's insides in r, the card, at scale s.
 func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, now time.Time) {
 	v := &a.an
@@ -950,20 +981,46 @@ func (a *app) anDraw(p *ui.Painter, r ui.Rect, s, W float32, accent ui.Color, no
 	dot := S(8)
 	p.Fill(ui.Rect{X: r.X + S(anRC+44), Y: r.Y + S(36), W: dot, H: dot}, accent.Alpha(0.2+0.8*v.beat), dot/2)
 	measuring := ui.Span{Text: "测量中", Size: small(16), Weight: 500, Color: white.Alpha(0.5)}
-	if v.bpm > 0 {
-		bp := ui.Span{Text: fmt.Sprint(int(v.bpm + 0.5)), Size: S(40), Weight: 300, Color: white, Features: "tnum"}
+	if tempo := v.tempoShown(); tempo > 0 {
+		bp := ui.Span{Text: fmt.Sprint(int(tempo + 0.5)), Size: S(40), Weight: 300, Color: white, Features: "tnum"}
 		bw, _ := p.MeasureText(S(300), bp)
 		p.RichText(r.X+S(anRC), r.Y+S(52), S(300), bp)
-		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(80), ui.Span{Text: "BPM", Size: small(11.5), Weight: 600, Color: white.Alpha(0.5), LetterSpacing: S(1)})
-		// How sure, as the key says it: at the top of its column.
-		sure := "把握低"
-		switch {
-		case v.bpmConf > 0.5:
-			sure = "把握高"
-		case v.bpmConf > 0.25:
-			sure = "把握中"
+		name := "BPM"
+		if v.tap.hasBPM {
+			name += " · 打拍"
 		}
-		note(anRC+165-24, 34, sure)
+		if l := v.level(); l != 1 {
+			// Said on the label, so that a tempo doubled a while ago is not
+			// taken for the analysis's own.
+			name += fmt.Sprintf(" ×%g", l)
+		}
+		p.RichText(r.X+S(anRC)+bw+S(6), r.Y+S(76), S(160), ui.Span{Text: name, Size: small(11.5), Weight: 600, Color: white.Alpha(0.5)})
+		if v.tap.hasBPM {
+			// How many taps make it, and how even they came, in place of how
+			// sure the analysis is, which says nothing of a tapped tempo.
+			line := fmt.Sprintf("%d 下", len(v.tap.taps))
+			if v.tap.hasStab {
+				switch {
+				case v.tap.stable > 0.7:
+					line += " · 很稳"
+				case v.tap.stable > 0.35:
+					line += " · 还行"
+				default:
+					line += " · 不稳"
+				}
+			}
+			p.RichText(r.X+S(anRC), r.Y+S(96), S(200), ui.Span{Text: line, Size: small(10.5), Weight: 600, Color: white.Alpha(0.45)})
+		} else {
+			// How sure, as the key says it: at the top of its column.
+			sure := "把握低"
+			switch {
+			case v.bpmConf > 0.5:
+				sure = "把握高"
+			case v.bpmConf > 0.25:
+				sure = "把握中"
+			}
+			note(anRC+165-24, 34, sure)
+		}
 	} else {
 		p.RichText(r.X+S(anRC), r.Y+S(66), S(300), measuring)
 	}
@@ -1143,6 +1200,59 @@ func (a *app) anReadings() [12]string {
 // anHints puts boxes over what the analysis card paints, in the card r
 // wide at scale s, W the composition's width, each saying what it is when
 // the pointer rests on it.
+// anBpmBox is the tempo, as a box the right button opens a menu on: the
+// tempo heard again from where the song is now, or doubled or halved, since
+// the analysis cannot know which metrical level the beat it heard was.
+func (a *app) anBpmBox(c *ui.Context, s, W float32) {
+	_, rc, _ := anCols(W)
+	S := func(x float32) float32 { return x * s }
+	hint := "速度：每分钟多少拍。点圆点打拍测量；右键可以重新测速，或加倍、减半。"
+	if v := a.an.tap; v.hasBPM {
+		hint = fmt.Sprintf("打拍 %d 下测出；右键可以回到自动识别，或加倍、减半。", len(v.taps))
+	}
+	b := ui.ButtonBase(c.Key("an-bpm")).Absolute().Left(S(rc)).Top(S(26)).Size(S(150), S(80)).
+		FocusRing(false).Label("速度").Tooltip(hint)
+	a.contextMenu(b, false, func() [][]menuAction {
+		groups := [][]menuAction{{
+			{label: "×2（翻倍）", do: func() { a.scaleTempo(2) }},
+			{label: "÷2（减半）", do: func() { a.scaleTempo(0.5) }},
+		}}
+		if a.an.level() != 1 {
+			groups[0] = append(groups[0], menuAction{label: "回到 ×1", do: func() { a.an.scale = 1; a.redraw() }})
+		}
+		return groups
+	}, nil)
+}
+
+// scaleTempo multiplies the tempo shown, keeping it within a range a song
+// could be in.
+func (a *app) scaleTempo(f float64) {
+	if s := a.an.level() * f; s >= 0.25 && s <= 4 {
+		a.an.scale = s
+	}
+	a.redraw()
+}
+
+// anTapButton makes the dot by the tempo a button: tapped along with the
+// music, twice or more, it says the tempo itself.
+func (a *app) anTapButton(c *ui.Context, s, W float32) {
+	_, rc, _ := anCols(W)
+	S := func(x float32) float32 { return x * s }
+	b := ui.ButtonBase(c.Key("an-tap")).Absolute().Left(S(rc+35)).Top(S(27)).Size(S(26), S(26)).
+		FocusRing(false).Label("打拍").Cursor(ui.CursorPointer).
+		Tooltip("跟着拍子点几下，测出这首歌的速度（BPM）；右键回到自动识别")
+	// The right button puts the estimate back: tapped, the tempo stays the
+	// tap's until another song plays, which leaves no way back otherwise.
+	if b.RightClicked() {
+		a.an.tap.reset()
+		a.redraw()
+	}
+	if b.Clicked() {
+		a.an.tap.tapAt(c.Now())
+		a.redraw()
+	}
+}
+
 func anHints(c *ui.Context, s, W float32) {
 	_, rc, lw := anCols(W)
 	box := func(key string, x, y, w, h float32, hint string) {
@@ -1151,7 +1261,6 @@ func anHints(c *ui.Context, s, W float32) {
 	box("an-h-spec", anLX, 26, lw, 168, "立体声频谱：每根柱子是一段频率，向上是左声道、向下是右声道，横线是刚才的峰值，左边低音、右边高音")
 	box("an-h-gram", anLX, 204, lw, 84, "频谱瀑布：最近 6 秒的频谱从右往左流过，越亮越响，下面低音、上面高音")
 	box("an-h-loud", anLX, 294, lw, 100, "响度：最近 30 秒的瞬时响度（LUFS），左边一条是当下的响度，虚线是整首歌的响度")
-	box("an-h-bpm", rc, 26, 150, 80, "速度：每分钟多少拍，从各个频段的节奏里听出来，圆点随拍子闪")
 	box("an-h-key", rc+165, 26, 150, 80, "调性：从各个音出现得多少推测的调；转调、无调性或鼓为主的音乐会不准")
 	for i, m := range anMeters {
 		box("an-h-m"+m.name, rc, float32(anMeterY+anMeterGap*i)-14, W-41-rc, 24, m.hint)
