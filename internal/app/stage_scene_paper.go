@@ -140,7 +140,7 @@ func (g *sceneG) drawNote(si int) {
 		g.penMarks(s, L)
 	}, txt)
 	g.curl(min(W, H)*0.09, ui.Hex("#f6f3ea"))
-	g.paperWear(0.55, 0.12)
+	g.paperWear(0.35, 0.12)
 	g.vignette(0.24, ui.Hex("#3a2a14"))
 }
 
@@ -274,7 +274,7 @@ func (g *sceneG) drawStrands(si int) {
 		g.misreg = ui.Color{}
 		g.pinned(s, L)
 	}, txt)
-	g.paperWear(0.5, 0.18)
+	g.paperWear(0.32, 0.18)
 	g.vignette(0.4, ui.Hex("#3a2a14"))
 }
 
@@ -445,6 +445,6 @@ func (g *sceneG) drawClip(si int) {
 			g.rubberStamp(s, L)
 		}
 	}, ink)
-	g.paperWear(0.45, 0.3)
+	g.paperWear(0.3, 0.3)
 	g.vignette(0.32, ui.Hex("#2a1e10"))
 }
