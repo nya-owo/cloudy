@@ -89,16 +89,11 @@ func (g *sceneG) tiled(b *ui.Bitmap, n, ox, oy float64, c ui.Color) {
 	}
 }
 
-// paperWear lays fibres over the stage, and copier specks that jump to
-// other places on each beat, as copies of a copy do.
+// paperWear lays fibres over the stage, and a copier's specks.
 func (g *sceneG) paperWear(fibres, specks float64) {
 	g.tiled(g.fibres(), 384, 0, 0, white.Alpha(f32(fibres)))
 	if specks > 0 {
-		k := 0.0
-		if !g.still {
-			k = math.Floor(g.t / sceneBeat)
-		}
-		g.tiled(g.specks(), 256, rnd(k, 1)*256, rnd(k, 2)*256, white.Alpha(f32(specks)))
+		g.tiled(g.specks(), 256, 0, 0, white.Alpha(f32(specks)))
 	}
 }
 

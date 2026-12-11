@@ -183,9 +183,7 @@ func (g *sceneG) strandField(s *sceneShot, ink ui.Color) {
 			continue
 		}
 		length := ln.length * p
-		// Plucked by the beat.
-		wob := g.pulse() * 2.4 * math.Sin(g.t*60+float64(i)*1.7)
-		x0, y0 := ln.x-ln.dy*wob, ln.y+ln.dx*wob
+		x0, y0 := ln.x, ln.y
 		c, w := ink, ln.width
 		if i < 2 {
 			c, w = g.pal.b, 1.6
