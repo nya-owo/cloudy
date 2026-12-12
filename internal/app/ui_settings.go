@@ -1427,8 +1427,10 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 	})
 	k.group("窗口", func() {
 		if runtime.GOOS == "darwin" {
-			k.row("仅在菜单栏显示", "打开窗口时也隐藏程序坞图标，Cloudy 不出现在 Command-Tab；可从菜单栏打开窗口或退出", func() {
-				k.toggle("menu-bar-only", "仅在菜单栏显示", &s.MenuBarOnly, false, func() {
+			k.row("在程序坞（Dock）中显示", "关掉后只保留顶部菜单栏图标，Cloudy 也不会出现在 Command-Tab；仍可从菜单栏打开窗口或退出", func() {
+				showInDock := !s.MenuBarOnly
+				k.toggle("show-in-dock", "在程序坞（Dock）中显示", &showInDock, false, func() {
+					s.MenuBarOnly = !showInDock
 					a.applyTray()
 					a.syncDock()
 				})
