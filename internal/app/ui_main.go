@@ -441,6 +441,8 @@ func (a *app) load(r route) {
 		a.loadDownloads(false)
 	case pageRecent:
 		a.recent.sure = false
+	case pageListenRank:
+		a.openListenRank()
 	case pageWeek:
 		a.syncListening(false)
 		if a.week.tab == weekTabAll {
@@ -797,6 +799,8 @@ func (a *app) content(c *ui.Context, foreground float32) {
 			a.downloadsPage(c)
 		case pageRecent:
 			a.recentPage(c)
+		case pageListenRank:
+			a.listenRankPage(c)
 		case pageCloud:
 			a.cloudPage(c)
 		case pageLocal:
