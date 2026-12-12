@@ -456,6 +456,9 @@ func (a *app) redraw() {
 	if a.miniWin != nil {
 		a.miniWin.Invalidate()
 	}
+	if a.more.caps.card.win != nil {
+		a.more.caps.card.win.Invalidate()
+	}
 	if a.more.miniMore.win != nil {
 		// Its queue lights the song playing.
 		a.more.miniMore.win.Invalidate()
@@ -671,6 +674,9 @@ func Run() error {
 		a.scanDownloadsSoon()
 		a.applyTray()
 		a.applyDeskLyrics()
+		if a.settings.MiniBar {
+			a.placeMini()
+		}
 		mygo.Screen.OnDisplaysChanged(func() { a.post(a.refitFloats) })
 		// The thumbnail's buttons, and their glyphs as the taskbar turns
 		// light or dark.
@@ -720,6 +726,7 @@ func Run() error {
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()
+		a.cleanupCapsuleOnQuit()
 		a.closeSongRecognition()
 		a.closePrivateMessages()
 		// Out of full screen before the window's state is kept, or the
@@ -733,6 +740,7 @@ func Run() error {
 	// at every start (a viewer, 1.3.2).
 	mygo.App.OnQuit(func() {
 		if !a.quitting {
+			a.cleanupCapsuleOnQuit()
 			a.closeSongRecognition()
 			a.closePrivateMessages()
 			a.quitting = true
@@ -742,6 +750,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.cleanupCapsuleOnQuit()
 		a.closeTrayPopup()
 		if a.tray != nil {
 			a.tray.Destroy()

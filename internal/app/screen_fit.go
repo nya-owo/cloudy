@@ -101,7 +101,11 @@ func (a *app) refitFloats() {
 	if a.deskWin != nil {
 		a.placeDesk(a.deskSpot(s.DeskX, s.DeskY))
 	}
-	refit(a.miniWin, &s.MiniX, &s.MiniY)
+	if a.miniBar() {
+		a.placeCapsule()
+	} else {
+		refit(a.miniWin, &s.MiniX, &s.MiniY)
+	}
 }
 
 // resetFloatSpots forgets where the desktop lyrics and the mini window were
@@ -113,7 +117,11 @@ func (a *app) resetFloatSpots() {
 		a.placeDesk(a.deskSpot(0, 0))
 	}
 	if a.miniWin != nil {
-		a.miniWin.SetPosition(a.miniSpot(0, 0))
+		if a.miniBar() {
+			a.placeCapsule()
+		} else {
+			a.miniWin.SetPosition(a.miniSpot(0, 0))
+		}
 	}
 	a.changed()
 }

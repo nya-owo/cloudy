@@ -317,6 +317,8 @@ func (a *app) automationWindow(name string) (*mygo.Window, error) {
 		w = a.deskWin
 	case "mini-panel":
 		w = a.more.miniMore.win
+	case "mini-card":
+		w = a.more.caps.card.win
 	default:
 		return nil, fmt.Errorf("unknown window %q", name)
 	}

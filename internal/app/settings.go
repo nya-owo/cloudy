@@ -288,6 +288,19 @@ type settings struct {
 	MiniLocked bool `json:"miniLocked,omitempty"`
 	// MiniStill keeps the mini window's record from turning (#204).
 	MiniStill bool `json:"miniStill,omitempty"`
+	// MiniBar keeps the mini window in the taskbar, as a capsule the size of
+	// it, in the song's own colors (mini_capsule.go): the cover, the line
+	// sung, the levels and the controls, in one pill.
+	MiniBar bool `json:"miniBar,omitempty"`
+	// MiniShape is the panel's layout (mini_shapes), as 面板设置 lays it out:
+	// empty for the one its size gives it.
+	MiniShape string `json:"miniShape,omitempty"`
+	// MiniLook is what the capsule and the panel are painted as (miniLooks):
+	// empty for the cover's own colors, or 水纹 or 极光 over them.
+	MiniLook string `json:"miniLook,omitempty"`
+	// MiniSoft keeps the colors of the capsule and the panel muted, the cover's
+	// own tone mixed down rather than shown.
+	MiniSoft bool `json:"miniSoft,omitempty"`
 	// Smoke makes the progress bars comets trailing smoke as music plays,
 	// for a few percent of a core: the listener turns it on.
 	Smoke bool `json:"smoke"`

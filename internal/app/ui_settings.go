@@ -22,6 +22,9 @@ const (
 	settingsAppearance
 	settingsHome
 	settingsStorage
+	// settingsTaskbar is the taskbar's own: the capsule in the bar, and what
+	// the bar's button shows.
+	settingsTaskbar
 	settingsSystem
 	settingsAbout
 	settingsCategoryCount
@@ -42,6 +45,7 @@ var settingsCategories = [...]struct {
 	{"外观", true, iconSun},
 	{"首页与侧栏", false, iconHome},
 	{"下载与缓存", true, iconDownload},
+	{"任务栏", false, iconTaskbar},
 	{"快捷键与窗口", false, iconKeyboard},
 	{"关于", true, iconInfo},
 }
@@ -49,6 +53,7 @@ var settingsCategories = [...]struct {
 var (
 	iconSparkles = strokeIcon(`<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>`)
 	iconKeyboard = strokeIcon(`<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>`)
+	iconTaskbar  = strokeIcon(`<rect x="2.5" y="13.5" width="19" height="7" rx="2.5"/><path d="M6 17h2"/><path d="M11 17h2"/><path d="M16 17h2"/><path d="M5 9.5V5.5"/><path d="M9.5 9.5V5.5"/>`)
 	iconExternal = strokeIcon(`<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>`)
 	iconWarn     = strokeIcon(`<path d="M12 4 2.5 20h19z"/><path d="M12 10v4.5M12 17.5h.01"/>`)
 )
@@ -818,6 +823,8 @@ func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 		a.settingsHomePage(k)
 	case settingsStorage:
 		a.settingsStoragePage(k)
+	case settingsTaskbar:
+		a.settingsTaskbarPage(k)
 	case settingsSystem:
 		a.settingsSystemPage(k)
 	case settingsAbout:
@@ -1410,6 +1417,54 @@ func cacheAmount(n int64) string {
 	return fmt.Sprintf("%d MB", max(n, 0)>>20)
 }
 
+// settingsTaskbarPage is 任务栏: the capsule the app puts in the bar, and what
+// the bar's own button shows.
+func (a *app) settingsTaskbarPage(k *settingsKit) {
+	s := &a.settings
+	k.group("任务栏胶囊", func() {
+		wasBar := s.MiniBar
+		k.row("贴到任务栏", "把迷你窗口的播放胶囊放进任务栏：封面、当前歌词、音量柱和播放控制；关掉就回到桌面上那个小窗口", func() {
+			k.toggle("taskbar-capsule", "贴到任务栏", &s.MiniBar, false, func() { a.miniBarToggled(wasBar) })
+		})
+		shapes := []string{"自动", "歌词卡片", "宽幅封面", "方形唱片"}
+		ids := []string{"", "card", "wide", "square"}
+		chosen := shapes[0]
+		for i, id := range ids {
+			if s.MiniShape == id {
+				chosen = shapes[i]
+			}
+		}
+		k.row("面板布局", "播放页按哪一种摆：歌词卡片把封面放左边，宽幅封面让封面横在上方，方形唱片让封面占满；自动按窗口大小选用哪种", func() {
+			k.choose("taskbar-shape", "面板布局", chosen, shapes, func(i int) {
+				s.MiniShape = ids[i]
+				a.miniBarChanged()
+			})
+		})
+		looks := []string{"默认", "水纹", "极光"}
+		lookIDs := []string{"", "caustics", "aurora"}
+		look := miniLooks[0].label
+		for i, id := range lookIDs {
+			if s.MiniLook == id {
+				look = looks[i]
+			}
+		}
+		k.row("视觉设计", "播放页的底色：默认用封面的颜色，水纹在上面流过细光，极光让光幕慢慢飘过", func() {
+			k.choose("taskbar-look", "视觉设计", look, looks, func(i int) {
+				s.MiniLook = lookIDs[i]
+				a.miniBarChanged()
+			})
+		})
+		k.row("柔和配色", "把封面的颜色压淡，播放页更安静，不像默认那样跟着封面变色", func() {
+			k.toggle("taskbar-soft", "柔和配色", &s.MiniSoft, false, a.miniBarChanged)
+		})
+	})
+	k.group("任务栏按钮", func() {
+		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
+			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
+		})
+	})
+}
+
 func (a *app) settingsSystemPage(k *settingsKit) {
 	s := &a.settings
 	a.shortcutsGroup(k)
@@ -1461,10 +1516,7 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			})
 		})
 	}
-	k.group("任务栏与系统媒体", func() {
-		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
-			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
-		})
+	k.group("系统媒体", func() {
 		choices := []string{"标准", "高清", "原图"}
 		sizes := []int{600, 1080, -1}
 		chosen := choices[0]
