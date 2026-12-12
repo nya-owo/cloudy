@@ -240,6 +240,47 @@ func TogetherStatus() (TogetherState, error) {
 	return st, err
 }
 
+// TogetherFriend is a mutual follow the listener can invite.
+type TogetherFriend struct {
+	UserID     int64
+	Nickname   string
+	AvatarURL  string
+	Online     bool
+	LastListen bool
+	LastTime   int64 // Unix milliseconds
+}
+
+// TogetherMutualFollows returns the listener's mutual follows in NetEase's order.
+func TogetherMutualFollows() ([]TogetherFriend, error) {
+	var res struct {
+		Friends []struct {
+			User           TogetherUser `json:"userInfo"`
+			CustomNickname string       `json:"customNickname"`
+			Online         bool         `json:"online"`
+			LastListen     bool         `json:"lastListen"`
+			LastTime       int64        `json:"lastTime"`
+		} `json:"mutualFollowLists"`
+	}
+	if err := togetherCall("/api/listen/together/mutual/follows/get/v2", map[string]any{}, &res); err != nil {
+		return nil, err
+	}
+	friends := make([]TogetherFriend, 0, len(res.Friends))
+	for _, f := range res.Friends {
+		if f.User.UserID <= 0 {
+			continue
+		}
+		name := f.CustomNickname
+		if name == "" {
+			name = f.User.Nickname
+		}
+		friends = append(friends, TogetherFriend{
+			UserID: int64(f.User.UserID), Nickname: name, AvatarURL: f.User.Avatar,
+			Online: f.Online, LastListen: f.LastListen, LastTime: f.LastTime,
+		})
+	}
+	return friends, nil
+}
+
 // TogetherCheck is whether a room can be joined.
 func TogetherCheck(roomID string) (TogetherJoinable, error) {
 	var j TogetherJoinable
