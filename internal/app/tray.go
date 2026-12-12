@@ -22,14 +22,14 @@ var trayTemplate []byte
 // showsTray tells whether the app's icon shows in the menu bar or the
 // notification area.
 func showsTray(s settings) bool {
-	return runtime.GOOS != "darwin" || s.AppIcon != "dock"
+	return runtime.GOOS != "darwin" || s.MenuBarOnly || s.AppIcon != "dock"
 }
 
-// activationPolicy is macOS's for the settings: no Dock icon for the menu
-// bar alone, unless a window is open, so the listener can switch to it
-// with Command-Tab and the app's menu shows.
-func activationPolicy(s settings, windowOpen bool) mygo.ActivationPolicy {
-	if s.AppIcon == "menubar" && !windowOpen {
+// activationPolicy keeps the Dock as an entry point if the menu bar icon
+// cannot be created. The explicit menu-bar-only mode stays out of the Dock
+// even with the main window open; the older mode restores it for that window.
+func activationPolicy(s settings, windowOpen, trayReady bool) mygo.ActivationPolicy {
+	if trayReady && (s.MenuBarOnly || s.AppIcon == "menubar" && !windowOpen) {
 		return mygo.ActivationPolicyAccessory
 	}
 	return mygo.ActivationPolicyRegular
@@ -45,7 +45,7 @@ func (a *app) windowOpen() bool {
 // windows say.
 func (a *app) syncDock() {
 	if runtime.GOOS == "darwin" {
-		mygo.App.SetActivationPolicy(activationPolicy(a.settings, a.windowOpen()))
+		mygo.App.SetActivationPolicy(activationPolicy(a.settings, a.windowOpen(), a.tray != nil))
 	}
 }
 
