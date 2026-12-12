@@ -45,10 +45,40 @@ type Analysis struct {
 	Low float32
 }
 
-// anKeySize is how many frames the pitch classes are measured over: a
-// chunk's fftSize is too coarse for the low notes' semitones (43 Hz a bin
-// at 44.1 kHz), 4096 resolves them from about 180 Hz.
+// anKeySize is how many decimated frames the pitch classes are measured over:
+// after 4× decimation (~11 kHz at 44.1/48 kHz), 4096 frames resolve down to
+// ~2.7 Hz a bin, covering bass roots from 65 Hz (C2) upward.
 const anKeySize = 4096
+
+// keyHalfLife is the exponential decay half-life (in seconds) of the chroma
+// accumulator, so key detection adapts cleanly to mid-song modulations.
+const keyHalfLife = 10.0
+
+type keyBiquad struct {
+	b0, b1, b2, a1, a2 float64
+	z1, z2             float64
+}
+
+func newLowpassBiquad(fc, rate, q float64) keyBiquad {
+	w0 := 2 * math.Pi * fc / rate
+	cosW0 := math.Cos(w0)
+	alpha := math.Sin(w0) / (2 * q)
+	a0 := 1 + alpha
+	return keyBiquad{
+		b0: (1 - cosW0) / 2 / a0,
+		b1: (1 - cosW0) / a0,
+		b2: (1 - cosW0) / 2 / a0,
+		a1: (-2 * cosW0) / a0,
+		a2: (1 - alpha) / a0,
+	}
+}
+
+func (f *keyBiquad) step(x float64) float64 {
+	y := f.b0*x + f.z1
+	f.z1 = f.b1*x - f.a1*y + f.z2
+	f.z2 = f.b2*x - f.a2*y
+	return y
+}
 
 type anSlot struct {
 	chunk int64
@@ -72,16 +102,27 @@ type analyzer struct {
 	// channel's state.
 	kPre, kRLB [5]float64
 	kState     [2][2][4]float64
-	// The pitch classes: the mono samples gathered for the next measure,
-	// its window and transform, the pitch class of each bin (-1 for none),
-	// and the energy of each class so far, over keyN measures.
-	keyAcc   []float32
-	keyWin   []float32
-	keyFFT   []complex128
-	keyClass []int8
-	chroma   [12]float64
-	keyN     int
-	rate     int
+	// The pitch classes: the mono samples decimated and gathered for the next
+	// measure, its window and transform, anti-aliasing low-pass filter, song
+	// tuning circular mean, and the weighted energy of each class over keyN
+	// measures.
+	keyAcc     []float32
+	keyWin     []float32
+	keyFFT     []complex128
+	keyMag     []float64
+	keyEx      []float64
+	keyDecim   int
+	keyPhase   int
+	keyLP      [2]keyBiquad
+	chroma     [12]float64
+	bassChroma [12]float64
+	keyW       float64
+	bassW      float64
+	keyN       int
+	tuneRe     float64
+	tuneIm     float64
+	tuneSum    float64
+	rate       int
 }
 
 func newAnalyzer(rate int) *analyzer {
@@ -102,20 +143,17 @@ func newAnalyzer(rate int) *analyzer {
 	an.keyAcc = make([]float32, 0, anKeySize)
 	an.keyWin = make([]float32, anKeySize)
 	an.keyFFT = make([]complex128, anKeySize)
-	an.keyClass = make([]int8, anKeySize/2)
+	an.keyMag = make([]float64, anKeySize/2)
+	an.keyEx = make([]float64, anKeySize/2)
 	for i := range an.keyWin {
 		an.keyWin[i] = float32(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(anKeySize-1)))
 	}
-	for k := range an.keyClass {
-		an.keyClass[k] = -1
-		f := float64(k) * float64(rate) / anKeySize
-		// From G3 to C8: under it a bin spans more than a semitone, over
-		// it is little but overtones.
-		if f < 190 || f > 4200 {
-			continue
-		}
-		midi := 69 + 12*math.Log2(f/440)
-		an.keyClass[k] = int8((int(math.Round(midi))%12 + 12) % 12)
+	an.keyDecim = max(1, rate/11025)
+	if an.keyDecim > 1 {
+		effRate := float64(rate) / float64(an.keyDecim)
+		fc := min(2400.0, 0.35*effRate)
+		an.keyLP[0] = newLowpassBiquad(fc, float64(rate), 1/(2*math.Cos(math.Pi/8)))
+		an.keyLP[1] = newLowpassBiquad(fc, float64(rate), 1/(2*math.Cos(3*math.Pi/8)))
 	}
 	return an
 }
@@ -184,39 +222,197 @@ func (an *analyzer) analyze(chunk int64, l, r []float32, window *[fftSize]float3
 	an.mu.Unlock()
 }
 
-// pitch gathers the chunk l, r for the pitch classes, and measures them
-// once it has anKeySize frames: each class's energy, the measure's
-// loudest made 1, so that loud and quiet passages count alike.
+// pitch decimates and gathers the chunk l, r for the pitch classes, and
+// measures an HPCP-style chroma frame once it has anKeySize decimated frames.
 func (an *analyzer) pitch(l, r []float32) {
 	for i := range l {
-		an.keyAcc = append(an.keyAcc, (l[i]+r[i])/2)
+		x := float64(l[i]+r[i]) / 2
+		if an.keyDecim > 1 {
+			x = an.keyLP[1].step(an.keyLP[0].step(x))
+		}
+		an.keyPhase++
+		if an.keyPhase < an.keyDecim {
+			continue
+		}
+		an.keyPhase = 0
+		an.keyAcc = append(an.keyAcc, float32(x))
+		if len(an.keyAcc) == anKeySize {
+			an.measureChroma()
+			an.keyAcc = an.keyAcc[:0]
+		}
 	}
-	if len(an.keyAcc) < anKeySize {
-		return
+}
+
+type chromaPeak struct {
+	k                  int
+	freq, midi, excess float64
+}
+
+func maxRange(s []float64, lo, hi int) float64 {
+	var best float64
+	for i := lo; i <= hi; i++ {
+		if s[i] > best {
+			best = s[i]
+		}
 	}
+	return best
+}
+
+func (an *analyzer) measureChroma() {
 	for i, v := range an.keyAcc {
 		an.keyFFT[i] = complex(float64(v*an.keyWin[i]), 0)
 	}
-	an.keyAcc = an.keyAcc[:0]
 	fft(an.keyFFT)
-	var cls [12]float64
-	var top float64
-	for k, c := range an.keyClass {
-		if c < 0 {
+	effRate := float64(an.rate) / float64(an.keyDecim)
+	const fLo = 65.0
+	fHi := min(2100.0, 0.45*effRate)
+	kLo := max(2, int(math.Floor(fLo*anKeySize/effRate)))
+	kHi := min(anKeySize/2-3, int(math.Ceil(fHi*anKeySize/effRate)))
+	if kHi <= kLo {
+		return
+	}
+	magLo := max(0, kLo-8)
+	magHi := min(anKeySize/2-1, kHi+8)
+	for k := magLo; k <= magHi; k++ {
+		an.keyMag[k] = cmplx.Abs(an.keyFFT[k])
+	}
+	var peakMag, sumMag float64
+	for k := kLo; k <= kHi; k++ {
+		m := an.keyMag[k]
+		if m > peakMag {
+			peakMag = m
+		}
+		sumMag += m
+	}
+	if peakMag < 1e-4 {
+		return // silence says nothing of the key
+	}
+	meanMag := sumMag / float64(kHi-kLo+1)
+	clear(an.keyEx[kLo : kHi+1])
+	var peaks []chromaPeak
+	for k := kLo; k <= kHi; k++ {
+		m := an.keyMag[k]
+		if m <= an.keyMag[k-1] || m < an.keyMag[k+1] {
 			continue
 		}
-		m := cmplx.Abs(an.keyFFT[k])
-		cls[c] += m * m
+		var bgSum float64
+		var bgN int
+		for j := max(0, k-8); j <= k-2; j++ {
+			bgSum += an.keyMag[j]
+			bgN++
+		}
+		for j := k + 2; j <= min(anKeySize/2-1, k+8); j++ {
+			bgSum += an.keyMag[j]
+			bgN++
+		}
+		if bgN == 0 {
+			continue
+		}
+		excess := m - bgSum/float64(bgN)
+		if excess <= 0 {
+			continue
+		}
+		a, b, c := an.keyMag[k-1], m, an.keyMag[k+1]
+		delta := 0.0
+		if denom := a - 2*b + c; denom < 0 {
+			delta = min(max(0.5*(a-c)/denom, -0.5), 0.5)
+		}
+		freq := (float64(k) + delta) * effRate / anKeySize
+		if freq < fLo || freq > fHi {
+			continue
+		}
+		an.keyEx[k] = excess
+		midi := 69 + 12*math.Log2(freq/440)
+		frac := midi - math.Round(midi)
+		ang := 2 * math.Pi * frac
+		an.tuneRe += excess * math.Cos(ang)
+		an.tuneIm += excess * math.Sin(ang)
+		an.tuneSum += excess
+		peaks = append(peaks, chromaPeak{k: k, freq: freq, midi: midi, excess: excess})
 	}
+	if len(peaks) == 0 {
+		return
+	}
+	tuneOffset := 0.0
+	if an.tuneSum > 0 && math.Hypot(an.tuneRe, an.tuneIm)/an.tuneSum > 0.25 {
+		tuneOffset = math.Atan2(an.tuneIm, an.tuneRe) / (2 * math.Pi)
+	}
+	var cls, bcls [12]float64
+	for _, p := range peaks {
+		harmAtten := 1.0
+		for _, h := range [2]int{3, 5} {
+			if kf := int(math.Round(float64(p.k) / float64(h))); kf >= kLo {
+				if maxRange(an.keyEx, max(kLo, kf-1), min(kHi, kf+1)) > 0.2*p.excess {
+					harmAtten *= 0.3
+				}
+			}
+		}
+		if k2 := int(math.Round(float64(p.k) * 2.0 / 3.0)); k2 >= kLo {
+			if maxRange(an.keyEx, max(kLo, k2-1), min(kHi, k2+1)) > 0.5*p.excess {
+				harmAtten *= 0.5
+			}
+		}
+		bw := 1.0
+		if p.freq < 260 {
+			bw = 1.5
+		} else if p.freq > 800 {
+			bw = 1.0 / (1 + (p.freq-800)/800)
+		}
+		val := math.Log1p(10.0*p.excess/peakMag) * bw * harmAtten
+		adj := p.midi - tuneOffset
+		fl := math.Floor(adj)
+		d := adj - fl
+		w0 := math.Cos(0.5 * math.Pi * d)
+		w0 *= w0
+		w1 := 1 - w0
+		c0 := (int(fl)%12 + 12) % 12
+		c1 := (c0 + 1) % 12
+		cls[c0] += val * w0
+		cls[c1] += val * w1
+		if p.freq < 260 {
+			bval := math.Log1p(10.0 * p.excess / peakMag)
+			bcls[c0] += bval * w0
+			bcls[(c0+1)%12] += bval * w1
+		}
+	}
+	var top, sum float64
 	for _, v := range cls {
 		top = max(top, v)
+		sum += v
 	}
-	if top < 1e-6 {
-		return // silence says nothing of the key
+	if top < 1e-12 {
+		return
+	}
+	chromaClarity := max(0.0, min(1.0, 1-(sum/12)/top))
+	peakRatio := 0.0
+	if meanMag > 0 {
+		peakRatio = min(1.0, peakMag/(meanMag*8))
+	}
+	frameWeight := chromaClarity * peakRatio
+	if frameWeight < 0.05 {
+		return
+	}
+	dt := float64(anKeySize*an.keyDecim) / float64(an.rate)
+	decay := math.Pow(0.5, dt/keyHalfLife)
+	var bTop float64
+	for _, v := range bcls {
+		bTop = max(bTop, v)
 	}
 	an.mu.Lock()
 	for c, v := range cls {
-		an.chroma[c] += math.Sqrt(v / top)
+		an.chroma[c] = an.chroma[c]*decay + frameWeight*(v/top)
+	}
+	an.keyW = an.keyW*decay + frameWeight
+	if bTop > 1e-12 {
+		for c, v := range bcls {
+			an.bassChroma[c] = an.bassChroma[c]*decay + frameWeight*(v/bTop)
+		}
+		an.bassW = an.bassW*decay + frameWeight
+	} else {
+		for c := range an.bassChroma {
+			an.bassChroma[c] *= decay
+		}
+		an.bassW *= decay
 	}
 	an.keyN++
 	an.mu.Unlock()
@@ -355,13 +551,26 @@ func (p *Player) AnalysisChroma() ([12]float32, float64) {
 	}
 	an.mu.RLock()
 	defer an.mu.RUnlock()
-	if an.keyN == 0 {
+	if an.keyN == 0 || an.keyW <= 0 {
 		return out, 0
 	}
-	for c, v := range an.chroma {
-		out[c] = float32(v / float64(an.keyN))
+	var cMax, bMax float64
+	for c := range 12 {
+		cMax = max(cMax, an.chroma[c])
+		bMax = max(bMax, an.bassChroma[c])
 	}
-	return out, float64(an.keyN) * anKeySize / float64(an.rate)
+	if cMax <= 0 {
+		return out, 0
+	}
+	useBass := an.bassW > 0.1*an.keyW && bMax > 0
+	for c := range 12 {
+		v := an.chroma[c] / cMax
+		if useBass {
+			v = 0.65*v + 0.35*(an.bassChroma[c]/bMax)
+		}
+		out[c] = float32(v)
+	}
+	return out, float64(an.keyN) * float64(anKeySize*an.keyDecim) / float64(an.rate)
 }
 
 // formatOf is a stream that knows its source's format: its rate, which

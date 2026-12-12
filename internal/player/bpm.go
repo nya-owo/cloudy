@@ -170,12 +170,21 @@ const (
 	// slowQuiet is how long the pulse shown has to go unheard before a slower
 	// reading may take it: a break in the phrase is not a change of tempo.
 	slowQuiet = 6.0
+	// octaveMargin is how much stronger the accumulated song-wide prior-
+	// weighted support for a 2×/0.5× octave must be before switching, so
+	// verse/chorus texture changes cannot ping-pong between octaves.
+	octaveMargin     = 1.6
+	octaveBucketsMax = 32
 )
 
 // voteSample is one reading: what the follower said, at which second of the
 // sound, and how clearly.
 type voteSample struct {
 	at, bpm, conf float64
+}
+
+type tempoBucket struct {
+	bpm, weight float64
 }
 
 // tempoVote is the tempo shown, and the readings it is shown from.
@@ -187,11 +196,40 @@ type voteSample struct {
 // before the tempo shown moves, and the class of the pulse heard slower has to
 // wait longer still, and only while the pulse shown has gone quiet — the sound
 // alone cannot say which metrical level is the beat, so moving up is quick and
-// moving down is slow.
+// moving down is slow. For strict octaves (2× and 0.5×), the whole song's
+// prior-weighted support guards against verse/chorus ping-ponging.
 type tempoVote struct {
 	shown     float64
 	sampledAt float64
 	samples   []voteSample
+	buckets   []tempoBucket
+}
+
+func octavePrior(bpm float64) float64 {
+	return math.Exp(-0.5 * math.Pow(math.Log2(bpm/beat.Centre)/beat.Spread, 2))
+}
+
+func (v *tempoVote) addWeight(bpm, conf float64) {
+	w := conf * octavePrior(bpm)
+	for i := range v.buckets {
+		if nearRatio(bpm/v.buckets[i].bpm, 1) {
+			v.buckets[i].weight += w
+			return
+		}
+	}
+	if len(v.buckets) < octaveBucketsMax {
+		v.buckets = append(v.buckets, tempoBucket{bpm: bpm, weight: w})
+	}
+}
+
+func (v *tempoVote) bucketWeight(target float64) float64 {
+	var sum float64
+	for _, b := range v.buckets {
+		if nearRatio(b.bpm/target, 1) {
+			sum += b.weight
+		}
+	}
+	return sum
 }
 
 // step takes a reading of bpm, at seconds into the sound, heard as clearly as
@@ -207,11 +245,12 @@ func (v *tempoVote) step(at, bpm, conf float64) {
 	if conf < voteSure {
 		return
 	}
+	v.addWeight(bpm, conf)
 	if v.shown == 0 {
 		v.shown = bpm
 		return
 	}
-	var same, fast, slow, other []voteSample
+	var same, fast, double, half, slow, other []voteSample
 	for _, s := range v.samples {
 		if s.conf < voteSure {
 			continue
@@ -219,9 +258,13 @@ func (v *tempoVote) step(at, bpm, conf float64) {
 		switch r := s.bpm / v.shown; {
 		case nearRatio(r, 1):
 			same = append(same, s)
-		case nearRatio(r, 1.5), nearRatio(r, 2):
+		case nearRatio(r, 1.5):
 			fast = append(fast, s)
-		case nearRatio(r, 0.5), nearRatio(r, 2.0/3), nearRatio(r, 0.75), nearRatio(r, 0.8):
+		case nearRatio(r, 2):
+			double = append(double, s)
+		case nearRatio(r, 0.5):
+			half = append(half, s)
+		case nearRatio(r, 2.0/3), nearRatio(r, 0.75), nearRatio(r, 0.8):
 			slow = append(slow, s)
 		default:
 			other = append(other, s)
@@ -234,6 +277,14 @@ func (v *tempoVote) step(at, bpm, conf float64) {
 		v.shown = medianOf(other)
 	case held(slow, slowNeed, slowFor, slowSure) && at-lastAt(same) > slowQuiet:
 		v.shown = medianOf(slow)
+	case held(double, slowNeed, slowFor, slowSure) && at-lastAt(same) > slowQuiet:
+		if cand := medianOf(double); v.bucketWeight(cand) >= octaveMargin*v.bucketWeight(v.shown) {
+			v.shown = cand
+		}
+	case held(half, slowNeed, slowFor, slowSure) && at-lastAt(same) > slowQuiet:
+		if cand := medianOf(half); v.bucketWeight(cand) >= octaveMargin*v.bucketWeight(v.shown) {
+			v.shown = cand
+		}
 	}
 }
 

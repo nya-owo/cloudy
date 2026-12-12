@@ -330,7 +330,7 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		}
 		v.songLUFS, v.songGain, v.songOK = pl.TrackLoudness()
 		if ch, secs := pl.AnalysisChroma(); secs >= 8 {
-			v.key, v.keySure = keyOf(ch)
+			v.key, v.keySure = keyUpdate(v.key, ch)
 		}
 	}
 	// The momentary loudness, thirty times a second: more often than the
@@ -404,20 +404,34 @@ const anFull = 0.999
 // its foot, -4 at its top, where music is.
 func lufsShown(lufs float64) float32 { return clamp01(float32((lufs + 30) / 26)) }
 
-// The key profiles of Krumhansl and Kessler: how much each pitch class,
-// from the tonic up, is heard in a major key and in a minor one.
+// The key profiles based on Temperley (2007), with pop-tuned natural minor
+// ♭7 weight: stronger major ♭7 penalty avoids dominant/fifth confusion, while
+// raised minor ♭7 preserves natural minor accuracy.
 var (
-	keyMajor = [12]float64{6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88}
-	keyMinor = [12]float64{6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17}
+	keyMajor = [12]float64{5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0}
+	keyMinor = [12]float64{5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 3.5, 2.5}
 	// The tonics as a key's name spells them.
 	majorNames = [12]string{"C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"}
 	minorNames = [12]string{"C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"}
 )
 
+const (
+	keyHysteresis   = 0.08
+	keySwitchMinR   = 0.55
+	keySwitchMinGap = 0.04
+)
+
 // keyOf names the key the pitch classes chroma, C first, are likeliest
-// in, as the Krumhansl-Schmuckler finds it: the profile, of the 24 keys,
-// they are likest. sure is by how much it beat the next likeliest.
+// in: the profile, of the 24 keys, they are likest. sure is by how much
+// it beat the next likeliest.
 func keyOf(chroma [12]float32) (name string, sure float32) {
+	return keyUpdate("", chroma)
+}
+
+// keyUpdate picks the likeliest key from chroma, holding cur when another
+// key only leads by less than keyHysteresis so relative majors/minors do
+// not flicker during playback.
+func keyUpdate(cur string, chroma [12]float32) (name string, sure float32) {
 	corr := func(prof *[12]float64, tonic int) float64 {
 		var mx, my float64
 		for i := range 12 {
@@ -437,24 +451,35 @@ func keyOf(chroma [12]float32) (name string, sure float32) {
 		}
 		return sxy / math.Sqrt(sxx*syy)
 	}
-	best, next := -2.0, -2.0
+	best, next, curR := -2.0, -2.0, -2.0
 	for tonic := range 12 {
 		for minor, prof := range [2]*[12]float64{&keyMajor, &keyMinor} {
 			r := corr(prof, tonic)
+			var kname string
+			if minor == 0 {
+				kname = majorNames[tonic] + " 大调"
+			} else {
+				kname = minorNames[tonic] + " 小调"
+			}
+			if kname == cur {
+				curR = r
+			}
 			if r > best {
 				best, next = r, best
-				if minor == 0 {
-					name = majorNames[tonic] + " 大调"
-				} else {
-					name = minorNames[tonic] + " 小调"
-				}
+				name = kname
 			} else if r > next {
 				next = r
 			}
 		}
 	}
 	if best < 0.3 {
+		if cur != "" {
+			return cur, 0
+		}
 		return "", 0
+	}
+	if cur != "" && cur != name && (best < keySwitchMinR || best-curR < keyHysteresis || best-next < keySwitchMinGap) {
+		return cur, 0
 	}
 	return name, float32(best - next)
 }
