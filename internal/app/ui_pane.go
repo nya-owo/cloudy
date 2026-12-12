@@ -741,12 +741,25 @@ func (a *app) paneToasts(c *ui.Context) {
 	})
 }
 
-// plainPane paints e as a pane with no glass: solid, with a hairline.
+// plainPane paints e as a pane with no glass: solid, with a hairline. Its
+// grey takes the color the listener chose, as the window's does.
 func (a *app) plainPane(e ui.Element, onDark bool) ui.Element {
+	plate, line := a.pal.pane, ui.RGBA(0, 0, 0, 0.12)
 	if onDark || a.pal.dark {
-		return e.Background(ui.Hex("#232327")).Border(0.5, white.Alpha(0.12))
+		plate, line = a.paneOverDark(), white.Alpha(0.12)
 	}
-	return e.Background(ui.Hex("#f6f6f8")).Border(0.5, ui.RGBA(0, 0, 0, 0.12))
+	return e.Background(plate).Border(0.5, line)
+}
+
+// paneOverDark is a pane's grey where it shows over a dark stage: the
+// palette's in the dark, and in the light theme, where Now Playing's toasts
+// keep a dark pane, the dark one in the color showing.
+func (a *app) paneOverDark() ui.Color {
+	if a.pal.dark {
+		return a.pal.pane
+	}
+	plate := ui.Hex("#232327")
+	return plate.Mix(a.pal.accent, 0.14)
 }
 
 // menuPage is how a page of a menu comes and goes: the menu itself from
