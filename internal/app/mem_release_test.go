@@ -180,8 +180,9 @@ func TestQuietCheckWaitsGap(t *testing.T) {
 	}
 }
 
-// Hidden to the tray, the covers beyond hiddenArtLimit go, those asked for
-// last staying.
+// Hidden, to the tray or the task bar, the covers beyond hiddenArtLimit go,
+// those asked for last staying: the window shows nothing, and a cover back
+// is read from the disk.
 func TestReleaseHiddenTrimsArt(t *testing.T) {
 	a := newTestApp()
 	now := time.Now()
@@ -189,13 +190,9 @@ func TestReleaseHiddenTrimsArt(t *testing.T) {
 		a.art.add(string(rune('A'+i)), &artwork{size: 1 << 20, used: now.Add(time.Duration(i) * time.Second)})
 	}
 	before := a.art.size
-	a.releaseHidden(false)
-	if a.art.size != before {
-		t.Fatalf("minimized: covers %d MB, want %d as before", a.art.size>>20, before>>20)
-	}
-	a.releaseHidden(true)
+	a.releaseHidden()
 	if a.art.size > hiddenArtLimit {
-		t.Fatalf("hidden: covers %d MB, want at most %d", a.art.size>>20, hiddenArtLimit>>20)
+		t.Fatalf("hidden: covers %d MB, want at most %d, was %d", a.art.size>>20, hiddenArtLimit>>20, before>>20)
 	}
 	if a.art.art[string(rune('A'+39))] == nil {
 		t.Fatal("the cover asked for last went")
