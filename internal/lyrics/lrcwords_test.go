@@ -43,3 +43,23 @@ func TestFromTextYRC(t *testing.T) {
 		t.Fatalf("got %+v", lines)
 	}
 }
+
+func TestWordLRCBilingualSameTime(t *testing.T) {
+	text := "[01:44.322]<01:44.322>出<01:44.498>会<01:44.658>っ<01:44.804>た\n" +
+		"[01:44.322]<01:44.322>❤️从相遇那一刻起❤️<01:50.550>\n" +
+		"[01:50.552]<01:50.552>み<01:50.633>ん<01:50.963>な\n" +
+		"[01:50.552]<01:50.552>❤️我们始终带着笑容❤️<01:56.800>\n"
+	lines := FromText(text)
+	if len(lines) != 2 {
+		t.Fatalf("got %d lines: %+v", len(lines), lines)
+	}
+	if lines[0].Text != "出会った" || lines[0].Translation != "❤️从相遇那一刻起❤️" {
+		t.Errorf("line 0: %+v", lines[0])
+	}
+	if lines[1].Text != "みんな" || lines[1].Translation != "❤️我们始终带着笑容❤️" {
+		t.Errorf("line 1: %+v", lines[1])
+	}
+	if idx := Index(lines, 105*time.Second); idx != 0 {
+		t.Errorf("Index at 105s = %d, want 0 (original line)", idx)
+	}
+}

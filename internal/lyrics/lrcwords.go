@@ -90,12 +90,7 @@ func parseWordLRC(text string) []Line {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
-	var lines []Line
-	for _, l := range out {
-		if l.Text != "" {
-			lines = append(lines, l)
-		}
-	}
+	lines := mergeSameTimeBilingual(out)
 	for i := range lines {
 		end := lines[i].At + 6*time.Second
 		if i+1 < len(lines) {

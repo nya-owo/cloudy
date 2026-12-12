@@ -65,6 +65,23 @@ func parseLRC(lrc string) []Line {
 	return out
 }
 
+// mergeSameTimeBilingual drops empty lines and folds a second line at the same
+// timestamp into the previous line's Translation, as bilingual LRC files write them.
+func mergeSameTimeBilingual(in []Line) []Line {
+	var out []Line
+	for _, l := range in {
+		if l.Text == "" {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].At == l.At && out[n-1].Translation == "" {
+			out[n-1].Translation = l.Text
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
 var (
 	yrcLine = regexp.MustCompile(`^\[(\d+),(\d+)\]`)
 	yrcWord = regexp.MustCompile(`\((\d+),(\d+),\d+\)([^(]*)`)
@@ -119,11 +136,7 @@ func Build(lrc, translation, yrc string) []Line {
 		lines = parseYRC(yrc)
 	}
 	if len(lines) == 0 {
-		for _, l := range parseLRC(lrc) {
-			if l.Text != "" {
-				lines = append(lines, l)
-			}
-		}
+		lines = mergeSameTimeBilingual(parseLRC(lrc))
 		for i := range lines {
 			end := lines[i].At + 6*time.Second
 			if i+1 < len(lines) {
