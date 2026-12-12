@@ -1426,6 +1426,16 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 		})
 	})
 	k.group("窗口", func() {
+		if runtime.GOOS == "darwin" {
+			k.row("在程序坞（Dock）中显示", "关掉后只保留顶部菜单栏图标，Cloudy 也不会出现在 Command-Tab；仍可从菜单栏打开窗口或退出", func() {
+				showInDock := !s.MenuBarOnly
+				k.toggle("show-in-dock", "在程序坞（Dock）中显示", &showInDock, false, func() {
+					s.MenuBarOnly = !showInDock
+					a.applyTray()
+					a.syncDock()
+				})
+			})
+		}
 		k.row("点击关闭按钮时", "隐藏到托盘时音乐继续播放，从托盘图标打开", func() {
 			i := int(b2f(s.CloseQuits))
 			if k.pick("close-action", "点击关闭按钮时", &i, "隐藏到托盘", "退出") {

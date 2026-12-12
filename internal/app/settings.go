@@ -353,6 +353,9 @@ type settings struct {
 	// AppIcon is where the app's icon shows on macOS (appIcons); elsewhere
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`
+	// MenuBarOnly keeps Cloudy out of the Dock even with a window open
+	// on macOS. The menu bar icon remains available to open the window.
+	MenuBarOnly bool `json:"menuBarOnly,omitempty"`
 	// IconLook is the app's icon as it runs (iconLooks): "" the gradient,
 	// "solid", or "custom", the listener's own picture.
 	IconLook string `json:"iconLook,omitempty"`
