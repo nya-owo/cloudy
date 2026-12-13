@@ -354,7 +354,8 @@ type settings struct {
 	// it is always in the notification area.
 	AppIcon string `json:"appIcon"`
 	// IconLook is the app's icon as it runs (iconLooks): "" the gradient,
-	// "solid", or "custom", the listener's own picture.
+	// "solid", "cat" (the Siamese cat), or "custom", the listener's own
+	// picture.
 	IconLook string `json:"iconLook,omitempty"`
 	// Captions writes down episodes as they play, for their captions,
 	// once the listener has downloaded the model.
