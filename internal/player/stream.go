@@ -1509,6 +1509,9 @@ func (s *spectrum) feed(at int64, stereo []float32) {
 		s.forget()
 		s.acc = s.acc[:0]
 		s.accL, s.accR = s.accL[:0], s.accR[:0]
+		if an := s.an.Load(); an != nil {
+			an.cut()
+		}
 		skip := (fftSize - at%fftSize) % fftSize
 		if int(skip)*2 >= len(stereo) {
 			s.accAt = -1
