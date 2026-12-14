@@ -98,6 +98,36 @@ func beatPeriod(beats []float64) (period, on, last float64) {
 	return best, on, last
 }
 
+// steadiness is how sure a song is to keep the tempo of the run of beats
+// from on to last at period, 0 to 1: as much as the run covers of all the
+// beats heard, and less as they waver off its line. A song slowing to its
+// end, or a beat the model hears only now and then, keeps it less (#583).
+func steadiness(beats []float64, period, on, last float64) float64 {
+	span := beats[len(beats)-1] - beats[0]
+	if span <= 0 || period <= 0 {
+		return 0
+	}
+	cover := min(1, (last-on)/span)
+	var sum float64
+	n := 0
+	for _, b := range beats {
+		if b < on-period/2 || b > last+period/2 {
+			continue
+		}
+		x := (b - on) / period
+		off := x - math.Round(x)
+		sum += off * off
+		n++
+	}
+	if n == 0 {
+		return 0
+	}
+	// A tenth of a beat off, the most the model's frames put it off near
+	// 200 bpm, still counts as steady; a quarter is off the run (steadyTol).
+	waver := math.Sqrt(sum / float64(n))
+	return cover * min(1, max(0, (steadyTol-waver)/(steadyTol-0.1)))
+}
+
 // leastRun is the fewest beats at one tempo the tempo is taken from: two
 // bars.
 const leastRun = 8
@@ -144,7 +174,7 @@ func (e *edge) fromModel(g automix.Grid, start time.Duration) bool {
 	// To a ten-thousandth: past what any join can hear, and whole tempos
 	// stay whole.
 	bpm := math.Round(60/p*1e4) / 1e4
-	e.beats, e.bpm, e.confidence, e.model = beats, bpm, 1, true
+	e.beats, e.bpm, e.confidence, e.model = beats, bpm, steadiness(g.Beats, p, on, last), true
 	e.line, e.lineEnd, e.lined = at(on), at(last), true
 	e.downbeats, e.bar, e.meter = nil, -1, 0
 	for _, d := range g.Downbeats {

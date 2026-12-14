@@ -42,7 +42,7 @@ func TestMatchTempo(t *testing.T) {
 		{120, 120.1, tempoLocked, false},
 		{120, 60, tempoLocked, false}, // half time is the same tempo
 		{120, 125, tempoNear, true},
-		{120, 132, tempoStretchable, true},
+		{120, 132, tempoDrifting, false},
 		{120, 145, tempoDrifting, false},
 		{120, 160, tempoFar, false},
 		{0, 120, tempoUnknown, false},
