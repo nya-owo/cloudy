@@ -242,3 +242,82 @@ func TestBeatsFallOnTheClicks(t *testing.T) {
 		t.Fatal("nothing checked")
 	}
 }
+
+// Alternating 95 and 190 BPM passages stay locked on 95 BPM instead of
+// ping-ponging between 1× and 2× across verse/chorus transitions.
+func TestVoteOctaveDoesNotPingPong(t *testing.T) {
+	var v tempoVote
+	at := readings(&v, 0, 60, 95, 0.85) // 15 s verse
+	if math.Abs(v.shown-95) > 1 {
+		t.Fatalf("initial shown %.1f, want 95", v.shown)
+	}
+	for cycle := range 3 {
+		at = readings(&v, at, 60, 190, 0.85) // 15 s chorus
+		if math.Abs(v.shown-95) > 1 {
+			t.Fatalf("cycle %d chorus: shown %.1f, want 95", cycle, v.shown)
+		}
+		at = readings(&v, at, 60, 95, 0.85) // 15 s verse
+		if math.Abs(v.shown-95) > 1 {
+			t.Fatalf("cycle %d verse: shown %.1f, want 95", cycle, v.shown)
+		}
+	}
+}
+
+// A brief 190 BPM misread at the intro corrects to 95 BPM once 95 holds, and
+// does not bounce back to 190 during a later 190 BPM chorus.
+func TestVoteOctaveCorrectsBadIntro(t *testing.T) {
+	var v tempoVote
+	at := readings(&v, 0, 12, 190, 0.85) // 3 s intro misread
+	if math.Abs(v.shown-190) > 1 {
+		t.Fatalf("intro shown %.1f, want 190", v.shown)
+	}
+	at = readings(&v, at, 48, 95, 0.85) // 12 s of 95 BPM
+	if math.Abs(v.shown-95) > 1 {
+		t.Fatalf("after 12 s of 95 BPM: shown %.1f, want 95", v.shown)
+	}
+	_ = readings(&v, at, 60, 190, 0.85) // 15 s chorus at 190
+	if math.Abs(v.shown-95) > 1 {
+		t.Fatalf("after subsequent 190 chorus: shown %.1f, want 95", v.shown)
+	}
+}
+
+// End-to-end 95 BPM track whose double-time hi-hats switch on and off every
+// 10 s stays near 95 BPM throughout without jumping to 190 BPM.
+func TestTempoOfVerseChorusHats(t *testing.T) {
+	const rate, bpm = 44100, 95.0
+	const totalSec = 40
+	n := totalSec * rate
+	stereo := make([]float32, 2*n)
+	beat := float64(rate) * 60 / bpm
+	for at := 0.0; at < float64(n); at += beat {
+		for k := 0; k < 1200 && int(at)+k < n; k++ {
+			v := float32(0.8 * math.Sin(2*math.Pi*55*float64(k)/float64(rate)) * math.Exp(-float64(k)/280))
+			stereo[2*(int(at)+k)] += v
+			stereo[2*(int(at)+k)+1] += v
+		}
+	}
+	for at := 0.0; at < float64(n); at += beat / 2 {
+		sec := int(at) / rate
+		if (sec/10)%2 == 0 {
+			continue // hats off during verses
+		}
+		for k := 0; k < 240 && int(at)+k < n; k++ {
+			v := float32(0.75 * math.Sin(2*math.Pi*5000*float64(k)/float64(rate)) * math.Exp(-float64(k)/50))
+			stereo[2*(int(at)+k)] += v
+			stereo[2*(int(at)+k)+1] += v
+		}
+	}
+	SetAnalyzing(true)
+	defer SetAnalyzing(false)
+	s := newSpectrum(rate, 0)
+	const buffer = 4096
+	for off := 0; off < len(stereo)/2; off += buffer {
+		s.feed(int64(off), stereo[2*off:min(2*(off+buffer), len(stereo))])
+		if shown, _, ok := s.tempo(); ok && math.Abs(shown-bpm) > 3 {
+			t.Fatalf("at %.1f s: shown %.1f BPM, want about %v", float64(off)/rate, shown, bpm)
+		}
+	}
+	if shown, _, ok := s.tempo(); !ok || math.Abs(shown-bpm) > 3 {
+		t.Fatalf("final shown %.1f (ok=%v), want about %v", shown, ok, bpm)
+	}
+}

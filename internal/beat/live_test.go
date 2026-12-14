@@ -49,3 +49,34 @@ func TestLiveFollowsAThump(t *testing.T) {
 		}
 	}
 }
+
+// Strong double-time hi-hats over a 95 BPM kick do not pull Live up to 190 BPM.
+func TestLiveResistsDoubleTimeHats(t *testing.T) {
+	const rate, bpm = 44100, 95.0
+	const seconds = 16
+	n := seconds * rate
+	sound := make([]float32, 2*n)
+	beat := float64(rate) * 60 / bpm
+	for at := 0.0; at < float64(n); at += beat {
+		for k := 0; k < 1200 && int(at)+k < n; k++ {
+			v := float32(0.8 * math.Sin(2*math.Pi*55*float64(k)/float64(rate)) * math.Exp(-float64(k)/280))
+			sound[2*(int(at)+k)] += v
+			sound[2*(int(at)+k)+1] += v
+		}
+	}
+	for at := 0.0; at < float64(n); at += beat / 2 {
+		for k := 0; k < 240 && int(at)+k < n; k++ {
+			v := float32(0.7 * math.Sin(2*math.Pi*5000*float64(k)/float64(rate)) * math.Exp(-float64(k)/50))
+			sound[2*(int(at)+k)] += v
+			sound[2*(int(at)+k)+1] += v
+		}
+	}
+	l := NewLive(rate)
+	l.MinBPM, l.MaxBPM = 60, 250
+	for off := 0; off < len(sound); off += 8192 {
+		l.Write(sound[off:min(off+8192, len(sound))])
+	}
+	if got := l.BPM(); math.Abs(got-bpm) > 2 {
+		t.Fatalf("tempo %.1f, want about %v (not double-time)", got, bpm)
+	}
+}

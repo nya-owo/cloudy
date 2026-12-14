@@ -37,9 +37,11 @@ type Live struct {
 
 	d *detector
 	// hist holds the rise of the last columns, as a ring, written to
-	// col: the columns counted since the start.
-	hist []float32
-	col  int64
+	// col: the columns counted since the start. bassHist holds the low-end
+	// rise alongside it to disambiguate 1× from 2× hi-hats.
+	hist     []float32
+	bassHist []float32
+	col      int64
 	// recent holds the last columns' rise, to measure each onset
 	// against.
 	recent [64]float32
@@ -122,9 +124,11 @@ const (
 	sure = 0.4
 	// phaseBeats is how many beats back the beat is placed from.
 	phaseBeats = 4
-	// related is how many looks running a tempo half, double, or one
-	// and a half times the tempo held is heard before it is taken.
-	related = 8
+	// related is how many looks running a tempo one and a half times the
+	// tempo held is heard before it is taken; octaveRelated is for its half
+	// or double, which needs longer agreement to avoid flipping on hi-hats.
+	related       = 8
+	octaveRelated = 16
 )
 
 // Write takes frames, interleaved stereo, and returns the beats that
@@ -133,11 +137,13 @@ const (
 // [Live.Next].
 func (l *Live) Write(frames []float32) []time.Duration {
 	if l.hist == nil {
-		l.hist = make([]float32, int(l.hear().Seconds()*l.d.fps())+1)
+		n := int(l.hear().Seconds()*l.d.fps()) + 1
+		l.hist = make([]float32, n)
+		l.bassHist = make([]float32, n)
 	}
 	var beats []time.Duration
-	l.d.write(frames, func(rise, _ float32) {
-		if b, ok := l.column(rise); ok {
+	l.d.write(frames, func(rise, bassRise float32) {
+		if b, ok := l.column(rise, bassRise); ok {
 			beats = append(beats, b)
 		}
 	})
@@ -145,9 +151,11 @@ func (l *Live) Write(frames []float32) []time.Duration {
 }
 
 // column takes a column's rise, and reports a beat that falls on it.
-func (l *Live) column(rise float32) (time.Duration, bool) {
+func (l *Live) column(rise, bassRise float32) (time.Duration, bool) {
 	fps := l.d.fps()
-	l.hist[l.col%int64(len(l.hist))] = rise
+	idx := l.col % int64(len(l.hist))
+	l.hist[idx] = rise
+	l.bassHist[idx] = bassRise
 	l.recent[l.col%int64(len(l.recent))] = rise
 	l.col++
 	every := int64(lookEvery * fps)
@@ -255,12 +263,22 @@ func (l *Live) pullTo() {
 func (l *Live) look() {
 	n := min(l.col, int64(len(l.hist)))
 	f := make([]float32, n)
+	fb := make([]float32, n)
+	var fullSq, bassSq float64
 	for i := range f {
-		f[i] = l.hist[(l.col-n+int64(i))%int64(len(l.hist))]
+		idx := (l.col - n + int64(i)) % int64(len(l.hist))
+		v, vb := l.hist[idx], l.bassHist[idx]
+		f[i], fb[i] = v, vb
+		fullSq += float64(v) * float64(v)
+		bassSq += float64(vb) * float64(vb)
 	}
 	fps := l.d.fps()
 	strength := level(f, int(fps/2))
-	per, clarity, ok := period(strength, fps, l.minBPM(), l.maxBPM())
+	var bassStrength []float32
+	if fullSq > 0 && math.Sqrt(bassSq/fullSq) >= 0.05 {
+		bassStrength = level(fb, int(fps/2))
+	}
+	per, clarity, ok := period(strength, bassStrength, fps, l.minBPM(), l.maxBPM())
 	if !ok || clarity < 0.1 {
 		// No beat heard: the tempo held, and said to be less sure.
 		l.clarity = clarity
@@ -283,9 +301,16 @@ func (l *Live) look() {
 		// Near the tempo held: moved towards, smoothly.
 		l.per += 0.3 * (per - l.per)
 		l.clarity = clarity
-	case near(per, 2*l.per) || near(per, l.per/2) || near(per, 1.5*l.per) || near(per, l.per/1.5):
-		// Its half, its double: most often the same music read
-		// another way, so taken only once heard for a while.
+	case near(per, 2*l.per) || near(per, l.per/2):
+		// Its half or double: most often the same music read another way,
+		// so taken only after sustained agreement.
+		l.clarity = clarity
+		if l.again >= octaveRelated {
+			l.take(per, clarity, strength)
+			return
+		}
+	case near(per, 1.5*l.per) || near(per, l.per/1.5):
+		// One and a half times or two thirds: taken once heard for a while.
 		l.clarity = clarity
 		if l.again >= related {
 			l.take(per, clarity, strength)
