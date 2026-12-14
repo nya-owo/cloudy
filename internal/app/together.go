@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -55,15 +56,15 @@ type togetherState struct {
 	songs   int       // the songs they heard, here
 
 	// The panel.
-	open    bool
-	song    *netease.Track // the song its menu opened it on, to start from
-	pasting bool
-	linkBox ui.Handle
-	link    string // what was typed or pasted in it
-	clip    string // an invitation found on the clipboard as it opened
-	friends []netease.MessageUser
-	asked   bool // whether friends were asked for, this account
-	invited map[int64]bool
+	open           bool
+	song           *netease.Track // the song its menu opened it on, to start from
+	pasting        bool
+	linkBox        ui.Handle
+	link           string // what was typed or pasted in it
+	clip           string // an invitation found on the clipboard as it opened
+	friends        []netease.TogetherFriend
+	friendsLoading bool
+	invited        map[int64]bool
 
 	// The dialog that says the room ended.
 	endOpen bool
@@ -845,44 +846,71 @@ func (a *app) openTogether(tr *netease.Track) {
 	a.redraw()
 }
 
-// loadTogetherFriends asks for those the listener has private messages
-// with, to invite: NetEase has no list of friends to ask for.
+var togetherMutualFollows = netease.TogetherMutualFollows
+
+// loadTogetherFriends refreshes who can be invited and who's online when the
+// panel opens. A reply belongs to the account even if the room has changed.
 func (a *app) loadTogetherFriends() {
 	t := &a.together
-	if t.asked || a.profile == nil {
+	if t.friendsLoading || a.profile == nil {
 		return
 	}
-	t.asked = true
-	if len(a.dm.contacts) > 0 {
-		t.friends = friendsOf(a.dm.contacts)
-		return
-	}
-	gen, me := t.gen, a.profile.UserID
+	t.friendsLoading = true
+	gen, me := a.accountGen, a.profile.UserID
+	recent := friendsOf(a.dm.contacts)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		page, err := newPrivateMessageBackend(me).Conversations(ctx, 0)
-		if err != nil {
-			return
-		}
+		friends := fetchTogetherFriends(me, recent)
 		a.post(func() {
-			if gen == a.together.gen {
-				a.together.friends = friendsOf(page.Items)
+			if gen == a.accountGen {
+				a.together.friends = friends
+				a.together.friendsLoading = false
 			}
 		})
 	}()
 }
 
+// fetchTogetherFriends falls back to recent private conversations when NetEase
+// has no mutual follows to show.
+func fetchTogetherFriends(me int64, recent []netease.TogetherFriend) []netease.TogetherFriend {
+	friends, err := togetherMutualFollows()
+	if err == nil && len(friends) > 0 {
+		sort.SliceStable(friends, func(i, j int) bool {
+			a, b := friends[i], friends[j]
+			aRecent, bRecent := listenedTogether(a), listenedTogether(b)
+			if aRecent != bRecent {
+				return aRecent
+			}
+			if aRecent {
+				return a.LastTime > b.LastTime
+			}
+			return a.Online && !b.Online
+		})
+		return friends
+	}
+	if len(recent) > 0 {
+		return recent
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	page, err := newPrivateMessageBackend(me).Conversations(ctx, 0)
+	if err != nil {
+		return nil
+	}
+	return friendsOf(page.Items)
+}
+
+func listenedTogether(f netease.TogetherFriend) bool { return f.LastListen && f.LastTime > 0 }
+
 // friendsOf is the people of conversations, the latest first, up to four,
 // without NetEase's own accounts.
-func friendsOf(convs []netease.PrivateConversation) []netease.MessageUser {
-	var out []netease.MessageUser
+func friendsOf(convs []netease.PrivateConversation) []netease.TogetherFriend {
+	var out []netease.TogetherFriend
 	for _, c := range convs {
 		u := c.User
 		if u.UserID <= 0 || u.Nickname == "" || officialAccount(u.UserID) {
 			continue
 		}
-		out = append(out, u)
+		out = append(out, netease.TogetherFriend{UserID: u.UserID, Nickname: u.Nickname, AvatarURL: u.AvatarURL})
 		if len(out) == 4 {
 			break
 		}

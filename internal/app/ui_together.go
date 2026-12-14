@@ -16,17 +16,19 @@ import (
 func (a *app) togetherDialog(c *ui.Context) {
 	t := &a.together
 	a.dialog(c, "together", 0.2, &t.open, func(panel ui.Element) {
-		a.dialogPane(panel, 26, false)
-		ink := a.inkOn(false)
+		a.dialogPane(panel, 26, a.nowPlaying)
+		ink := a.inkOn(a.nowPlaying)
 		panel.Width(340).TextColor(ink.text)
-		switch {
-		case !t.in:
-			a.togetherStartView(c, ink)
-		case !t.room.Connected:
-			a.togetherWaitView(c, ink)
-		default:
-			a.togetherRoomView(c, ink)
-		}
+		ui.Scroll(c.Key("together-body")).Label("一起听面板").MaxHeight(a.winHeight(c) - 24).Children(func() {
+			switch {
+			case !t.in:
+				a.togetherStartView(c, ink)
+			case !t.room.Connected:
+				a.togetherWaitView(c, ink)
+			default:
+				a.togetherRoomView(c, ink)
+			}
+		})
 	})
 	a.togetherEndDialog(c)
 }
@@ -94,27 +96,57 @@ func togetherBusy(c *ui.Context, ink paneInk, msg string) {
 	ui.Text(c.Key("busy"), msg).FontSize(12).TextColor(ink.muted).Padding(8, 10, 0, 10)
 }
 
-// togetherFriends lists those the listener talks to in private messages,
-// to invite: NetEase sends them the invitation.
+// togetherFriends shows who the listener can invite and when they last listened together.
 func (a *app) togetherFriends(c *ui.Context, ink paneInk) {
 	t := &a.together
 	if len(t.friends) == 0 {
 		return
 	}
 	ui.Text(c.Key("friends"), "邀请好友").FontSize(12.5).FontWeight(600).TextColor(ink.muted).Padding(6, 10, 4, 10)
-	for _, u := range t.friends {
-		row := ui.Row(c.Key(u.UserID)).Height(44).PaddingX(10).Gap(10).Radius(14).AlignItems(ui.Center)
-		row.Children(func() {
-			a.avatar(c, u.AvatarURL, 28, ink.hover)
-			ui.Text(c, u.Nickname).FontSize(13).Grow(1).Shrink(1).MinWidth(0).SingleLine()
-			label, done := "邀请", t.invited[u.UserID]
-			if done {
-				label = "已邀请"
-			}
-			if settingAction(c.Key("invite"), ink, a.pal.accent, label, nil, done || t.busy != "", false).Clicked() {
-				a.togetherInvite(u.UserID)
-			}
-		})
+	const rowHeight = 44
+	// Leave room for the clipboard card and link actions in short windows.
+	rows := max(1, min(5, int((a.winHeight(c)-320)/rowHeight)))
+	ring := a.pal.bg
+	if a.nowPlaying && !a.pal.dark {
+		ring = paletteFor(&ui.Theme{Dark: true}).bg
+	}
+	now := c.Now()
+	ui.Scroll(c.Key("friend-list")).Label("邀请好友列表").MaxHeight(float32(rows * rowHeight)).Children(func() {
+		for _, f := range t.friends {
+			row := ui.Row(c.Key(f.UserID)).Height(rowHeight).Shrink(0).PaddingX(10).Gap(10).Radius(14).AlignItems(ui.Center)
+			row.Children(func() {
+				a.avatarWithPresence(c, f.AvatarURL, 28, ink.hover, ring, f.Online)
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, f.Nickname).FontSize(13).SingleLine()
+					if listenedTogether(f) {
+						ui.Text(c, togetherLastListen(f.LastTime, now)).FontSize(11).TextColor(ink.muted).SingleLine()
+					}
+				})
+				label, done := "邀请", t.invited[f.UserID]
+				if done {
+					label = "已邀请"
+				}
+				if settingAction(c.Key("invite"), ink, a.pal.accent, label, nil, done || t.busy != "", false).Clicked() {
+					a.togetherInvite(f.UserID)
+				}
+			})
+		}
+	})
+}
+
+// togetherLastListen compares local calendar dates, including across a DST change.
+func togetherLastListen(lastTime int64, now time.Time) string {
+	day := func(t time.Time) int64 {
+		y, m, d := t.In(now.Location()).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+	}
+	switch days := day(now) - day(time.UnixMilli(lastTime)); {
+	case days <= 0:
+		return "今天一起听"
+	case days == 1:
+		return "昨天一起听"
+	default:
+		return fmt.Sprintf("%d 天前一起听", days)
 	}
 }
 
