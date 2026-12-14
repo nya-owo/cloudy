@@ -411,63 +411,28 @@ const anFull = 0.999
 // its foot, -4 at its top, where music is.
 func lufsShown(lufs float64) float32 { return clamp01(float32((lufs + 30) / 26)) }
 
-// The key profiles of Albrecht and Shanahan (Music Perception, 2013): how
-// often each pitch class, from the tonic up, is heard in a major key and in
-// a minor one, counted over a corpus. Krumhansl and Kessler's, measured by
-// ear, weigh the dominant nearly as the tonic; over the pitch classes of a
-// recording, where every note's third harmonic lifts the fifth above it,
-// they named the dominant's key, a fifth high, for the tonic's (#572).
+// The tonics as a key's name spells them.
 var (
-	keyMajor = [12]float64{0.238, 0.006, 0.111, 0.006, 0.137, 0.094, 0.016, 0.214, 0.009, 0.080, 0.008, 0.081}
-	keyMinor = [12]float64{0.220, 0.006, 0.104, 0.123, 0.019, 0.103, 0.012, 0.214, 0.062, 0.022, 0.061, 0.052}
-	// The tonics as a key's name spells them.
 	majorNames = [12]string{"C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"}
 	minorNames = [12]string{"C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"}
 )
 
 // keyOf names the key the pitch classes chroma, C first, are likeliest
-// in, as the Krumhansl-Schmuckler finds it: the profile, of the 24 keys,
-// they are likest. sure is by how much it beat the next likeliest.
+// in, as player.KeyOf finds it, and how sure: by how much it beat the next
+// likeliest.
 func keyOf(chroma [12]float32) (name string, sure float32) {
-	corr := func(prof *[12]float64, tonic int) float64 {
-		var mx, my float64
-		for i := range 12 {
-			mx += float64(chroma[(tonic+i)%12])
-			my += prof[i]
-		}
-		mx, my = mx/12, my/12
-		var sxy, sxx, syy float64
-		for i := range 12 {
-			x, y := float64(chroma[(tonic+i)%12])-mx, prof[i]-my
-			sxy += x * y
-			sxx += x * x
-			syy += y * y
-		}
-		if sxx <= 0 || syy <= 0 {
-			return 0
-		}
-		return sxy / math.Sqrt(sxx*syy)
+	var ch [12]float64
+	for c, v := range chroma {
+		ch[c] = float64(v)
 	}
-	best, next := -2.0, -2.0
-	for tonic := range 12 {
-		for minor, prof := range [2]*[12]float64{&keyMajor, &keyMinor} {
-			r := corr(prof, tonic)
-			if r > best {
-				best, next = r, best
-				if minor == 0 {
-					name = majorNames[tonic] + " 大调"
-				} else {
-					name = minorNames[tonic] + " 小调"
-				}
-			} else if r > next {
-				next = r
-			}
-		}
-	}
-	if best < 0.3 {
+	tonic, major, best, next := player.KeyOf(ch)
+	if tonic < 0 || best < 0.3 {
 		return "", 0
 	}
-	return name, float32(best - next)
+	if major {
+		return majorNames[tonic] + " 大调", float32(best - next)
+	}
+	return minorNames[tonic] + " 小调", float32(best - next)
 }
 
 func dynamicRange(ring []float32, i, n int) float32 {

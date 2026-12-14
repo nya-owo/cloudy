@@ -45,30 +45,6 @@ type Analysis struct {
 	Low float32
 }
 
-// The pitch classes are measured over about a third of a second of frames:
-// long enough to tell a bass note's semitones apart (2.7 Hz a bin at 44.1
-// kHz, where C2 and C♯2 are 3.9 Hz apart), so that the bass counts. Counted
-// from 190 Hz only, as they were, the bass's fundamental and octave were
-// lost and its third harmonic, a fifth above, kept; and the first bin
-// counted, a G, took the bass's leakage: the key came out a fifth high
-// (#572). anKeyLow and anKeyHigh bound the peaks counted: under anKeyLow is
-// the kick's thump, over anKeyHigh little but overtones.
-const (
-	anKeySeconds = 0.33
-	anKeyLow     = 50.0
-	anKeyHigh    = 4200.0
-)
-
-// anKeyFrames is how many frames at rate a measure of the pitch classes
-// takes: the power of two nearest above anKeySeconds of them.
-func anKeyFrames(rate int) int {
-	n := 1
-	for float64(n) < anKeySeconds*float64(rate) {
-		n *= 2
-	}
-	return n
-}
-
 type anSlot struct {
 	chunk int64
 	l, r  [AnBands]uint8
@@ -91,13 +67,9 @@ type analyzer struct {
 	// channel's state.
 	kPre, kRLB [5]float64
 	kState     [2][2][4]float64
-	// The pitch classes: the mono samples gathered for the next measure,
-	// its window, transform and magnitudes, and the energy of each class
-	// so far, over keyN measures.
-	keyAcc []float32
-	keyWin []float32
-	keyFFT []complex128
-	keyMag []float64
+	// The pitch classes: their meter, and the energy of each class so far,
+	// over keyN measures.
+	key    *pitchMeter
 	chroma [12]float64
 	keyN   int
 	rate   int
@@ -118,14 +90,7 @@ func newAnalyzer(rate int) *analyzer {
 	}
 	km := newLoudMeter(rate, 2)
 	an.kPre, an.kRLB, an.rate = km.preB, km.rlbB, rate
-	n := anKeyFrames(rate)
-	an.keyAcc = make([]float32, 0, n)
-	an.keyWin = make([]float32, n)
-	an.keyFFT = make([]complex128, n)
-	an.keyMag = make([]float64, n/2)
-	for i := range an.keyWin {
-		an.keyWin[i] = float32(0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(n-1)))
-	}
+	an.key = newPitchMeter(rate)
 	return an
 }
 
@@ -193,66 +158,29 @@ func (an *analyzer) analyze(chunk int64, l, r []float32, window *[fftSize]float3
 	an.mu.Unlock()
 }
 
-// pitch gathers the chunk l, r for the pitch classes, and measures them
-// once it has a measure's frames: the energy of each class, in the peaks of
-// the spectrum, each placed between its bins by the parabola through their
-// log magnitudes, so that a note is counted at its pitch rather than at the
-// bin nearest it. The measure's loudest class is made 1, so that loud and
-// quiet passages count alike.
+// pitch gathers the chunk l, r for the pitch classes, and adds each
+// measure of them once it has its frames.
 func (an *analyzer) pitch(l, r []float32) {
 	for i := range l {
-		an.keyAcc = append(an.keyAcc, (l[i]+r[i])/2)
-	}
-	n := len(an.keyWin)
-	if len(an.keyAcc) < n {
-		return
-	}
-	for i, v := range an.keyAcc {
-		an.keyFFT[i] = complex(float64(v*an.keyWin[i]), 0)
-	}
-	an.keyAcc = an.keyAcc[:0]
-	fft(an.keyFFT)
-	hz := float64(an.rate) / float64(n)
-	lo, hi := max(2, int(anKeyLow/hz)), min(n/2-2, int(anKeyHigh/hz)+1)
-	for k := lo - 1; k <= hi+1; k++ {
-		an.keyMag[k] = cmplx.Abs(an.keyFFT[k])
-	}
-	// A sine at full scale is a magnitude of a quarter of n through the
-	// window; under -120 dB of it is not a note.
-	floor := float64(n) / 4 * 1e-6
-	var cls [12]float64
-	var top float64
-	for k := lo; k <= hi; k++ {
-		m := an.keyMag[k]
-		if m < floor || m < an.keyMag[k-1] || m <= an.keyMag[k+1] {
+		if !an.key.add((l[i] + r[i]) / 2) {
 			continue
 		}
-		p := math.Log(max(an.keyMag[k-1], 1e-12) / m)
-		q := math.Log(max(an.keyMag[k+1], 1e-12) / m)
-		f := (float64(k) + 0.5*(p-q)/(p+q)) * hz
-		if f < anKeyLow || f > anKeyHigh {
+		cls, ok := an.key.measure()
+		if !ok {
 			continue
 		}
-		c := (int(math.Round(69+12*math.Log2(f/440)))%12 + 12) % 12
-		cls[c] += m * m
+		an.mu.Lock()
+		for c, v := range cls {
+			an.chroma[c] += v
+		}
+		an.keyN++
+		an.mu.Unlock()
 	}
-	for _, v := range cls {
-		top = max(top, v)
-	}
-	if top <= 0 {
-		return // silence says nothing of the key
-	}
-	an.mu.Lock()
-	for c, v := range cls {
-		an.chroma[c] += math.Sqrt(v / top)
-	}
-	an.keyN++
-	an.mu.Unlock()
 }
 
-// cut drops the frames gathered for the next measure of the pitch classes:
-// what comes next does not follow on from them, after a seek.
-func (an *analyzer) cut() { an.keyAcc = an.keyAcc[:0] }
+// cut drops the frames gathered for the next measure of the pitch classes,
+// after a seek.
+func (an *analyzer) cut() { an.key.cut() }
 
 // loudness returns the mean square, K-weighted, of the n chunks up to last,
 // or false unless all were measured.
@@ -393,7 +321,7 @@ func (p *Player) AnalysisChroma() ([12]float32, float64) {
 	for c, v := range an.chroma {
 		out[c] = float32(v / float64(an.keyN))
 	}
-	return out, float64(an.keyN) * float64(len(an.keyWin)) / float64(an.rate)
+	return out, float64(an.keyN) * float64(an.key.size()) / float64(an.rate)
 }
 
 // formatOf is a stream that knows its source's format: its rate, which
