@@ -297,6 +297,12 @@ func chooseStyle(e songEnd, s songStart, known bool) choice {
 		return decide(beatCut, "the next song starts at full level, so this one is cut on a beat", 1)
 	case known && s.hot:
 		return decide(bassSwap, "the next song starts at full level, so the overlap is short", hotStartScale)
+	case c.tempo.rel == tempoFar && e.slope <= fadeOutSlope:
+		// Already going: cut, it stopped short in its fade, a song dropped
+		// rather than handed on. Its fade is let run over the next one's
+		// start instead, neither held up, its beat dying away before it
+		// can clash.
+		return decide(plainBlend, fmt.Sprintf("this song fades out on its own, so it fades over the next one; the tempos are %.0f%% apart, too far to mix", math.Abs(c.tempo.ratio-1)*100), 1)
 	case c.tempo.rel == tempoFar && beats:
 		return decide(beatCut, fmt.Sprintf("the tempos are %.0f%% apart, so this one is cut", math.Abs(c.tempo.ratio-1)*100), 1)
 	case e.slope <= fadeOutSlope:
