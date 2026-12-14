@@ -210,6 +210,10 @@ var (
 const (
 	// A fall steeper than this over a song's last seconds is a fade-out.
 	fadeOutSlope = -1.5
+	// How far under the end of a song fading out the next one must start
+	// for the fade to run over it, rather than be cut, at tempos too far
+	// apart to mix: by ear, 7.7 and 10.9 dB under ran well, 4.2 fought.
+	softerStartDB = 6.0
 	// A lead shorter than this is the file's own silence, not an intro.
 	introLead = 300 * time.Millisecond
 	// The widest step in level between the two edges that the join is
@@ -297,11 +301,12 @@ func chooseStyle(e songEnd, s songStart, known bool) choice {
 		return decide(beatCut, "the next song starts at full level, so this one is cut on a beat", 1)
 	case known && s.hot:
 		return decide(bassSwap, "the next song starts at full level, so the overlap is short", hotStartScale)
-	case c.tempo.rel == tempoFar && e.slope <= fadeOutSlope:
-		// Already going: cut, it stopped short in its fade, a song dropped
-		// rather than handed on. Its fade is let run over the next one's
-		// start instead, neither held up, its beat dying away before it
-		// can clash.
+	case c.tempo.rel == tempoFar && e.slope <= fadeOutSlope && known && s.level <= e.level-softerStartDB:
+		// Already going, into a start well under it: cut, it stopped short
+		// in its fade, a song dropped rather than handed on. Its fade is
+		// let run over the next one's start instead, neither held up, its
+		// beat dying away before it can clash. Into a start as loud, two
+		// beats at tempos far apart are heard fighting: cut (#583).
 		return decide(plainBlend, fmt.Sprintf("this song fades out on its own, so it fades over the next one; the tempos are %.0f%% apart, too far to mix", math.Abs(c.tempo.ratio-1)*100), 1)
 	case c.tempo.rel == tempoFar && beats:
 		return decide(beatCut, fmt.Sprintf("the tempos are %.0f%% apart, so this one is cut", math.Abs(c.tempo.ratio-1)*100), 1)

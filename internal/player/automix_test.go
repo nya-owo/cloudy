@@ -126,15 +126,23 @@ func TestChooseStyle(t *testing.T) {
 	if got := chooseStyle(hotEnd, far, true); got.style != beatCut {
 		t.Errorf("tempos 33%% apart: %v", got.style)
 	}
-	// Unless the song is already fading out on its own: its fade runs
-	// over the next one's start, not stopped short.
+	// Unless the song is already fading out on its own into a start well
+	// under it: its fade runs over the next one's start, not stopped short.
 	fadingEnd := hotEnd
 	fadingEnd.slope = fadeOutSlope - 0.1
-	if got := chooseStyle(fadingEnd, far, true); got.style != plainBlend {
-		t.Errorf("fading out, tempos 33%% apart: %v (%s)", got.style, got.why)
+	soft := far
+	soft.level = fadingEnd.level - softerStartDB - 1
+	if got := chooseStyle(fadingEnd, soft, true); got.style != plainBlend {
+		t.Errorf("fading out into a soft start, tempos 33%% apart: %v (%s)", got.style, got.why)
+	}
+	// Into a start nearly as loud, the two beats would fight: cut.
+	loud := far
+	loud.level = fadingEnd.level - softerStartDB + 2
+	if got := chooseStyle(fadingEnd, loud, true); got.style != beatCut {
+		t.Errorf("fading out into a loud start, tempos 33%% apart: %v (%s)", got.style, got.why)
 	}
 	// A next song at full level is still cut into.
-	hotFar := far
+	hotFar := soft
 	hotFar.hot = true
 	if got := chooseStyle(fadingEnd, hotFar, true); got.style != beatCut {
 		t.Errorf("fading out into a hot start: %v (%s)", got.style, got.why)
