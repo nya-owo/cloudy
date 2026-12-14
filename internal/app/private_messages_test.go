@@ -59,6 +59,124 @@ func privateTestApp(t *testing.T) (*app, *fakePrivateMessages) {
 	return a, f
 }
 
+// The chat filter keeps mutual, self-initiated and ordinary conversations while hiding notices and one-way promotions.
+func TestPrivateChatContact(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		user     netease.MessageUser
+		fromSelf bool
+		want     bool
+	}{
+		{"legacy ordinary user", netease.MessageUser{UserID: 90002}, false, true},
+		{"mutual verified artist", netease.MessageUser{UserID: 90002, UserType: 4, AuthStatus: 1, Mutual: true}, false, true},
+		{"outgoing to an artist", netease.MessageUser{UserID: 90002, UserType: 4, AuthStatus: 1}, true, true},
+		{"followed artist broadcast", netease.MessageUser{UserID: 90002, UserType: 4, AuthStatus: 1, Followed: true}, false, false},
+		{"verified broadcast", netease.MessageUser{UserID: 90002, AuthStatus: 1}, false, false},
+		{"typed notice", netease.MessageUser{UserID: 90002, UserType: 207}, false, false},
+		{"official ID", netease.MessageUser{UserID: 9003}, false, false},
+		{"official ID despite outgoing", netease.MessageUser{UserID: 1}, true, false},
+		{"official ID despite mutual", netease.MessageUser{UserID: 9999, Mutual: true}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isPrivateChatContact(netease.PrivateConversation{User: tc.user, LastFromSelf: tc.fromSelf}); got != tc.want {
+				t.Errorf("isPrivateChatContact = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+// Switching modes composes with nickname search and clears only a selection hidden by the new mode.
+func TestPrivateContactFilterAndSearch(t *testing.T) {
+	a, _ := privateTestApp(t)
+	a.dm.open = true
+	notice := netease.MessageUser{UserID: 9003, Nickname: "演示官方通知"}
+	a.dm.contacts = append(a.dm.contacts, netease.PrivateConversation{User: notice})
+	for i := range 24 {
+		user := netease.MessageUser{UserID: int64(90100 + i), Nickname: "长列表联系人"}
+		a.dm.contacts = append(a.dm.contacts, netease.PrivateConversation{User: user})
+	}
+	chat := &privateChat{user: notice, loaded: true, draft: "演示草稿"}
+	a.dm.chats[notice.UserID] = chat
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	visible := func(label string, want bool) {
+		t.Helper()
+		if _, ok := tt.Find(label); ok != want {
+			t.Errorf("%q visible = %t, want %t", label, ok, want)
+		}
+	}
+	const noticeRow = "会话：演示官方通知"
+	const chatRow = "会话：演示联系人甲"
+	visible(noticeRow, false)
+	click(chatRow)
+	a.dm.listScroll.Y = 250
+	tt.Frame()
+	if a.dm.listScroll.Y == 0 {
+		t.Fatal("test list did not scroll")
+	}
+	click("全部")
+	visible(noticeRow, true)
+	if a.dm.selected != 90002 || a.dm.listScroll.Y != 0 {
+		t.Fatal("switching modes did not reset the list scroll and keep the visible selection")
+	}
+	click("搜索会话")
+	tt.Type("官方")
+	tt.Frame()
+	visible(chatRow, false)
+	click(noticeRow)
+	if a.dm.selected != notice.UserID {
+		t.Fatal("notice in search results could not be selected")
+	}
+	click("聊天")
+	visible(noticeRow, false)
+	visible(chatRow, false)
+	visible("私信内容", false)
+	if a.dm.selected != 0 || a.dm.query != "官方" || chat.draft != "演示草稿" {
+		t.Fatal("hiding the selected notice did not clear its selection and keep the query and draft")
+	}
+	// Arrow keys use the same mode change as pointer input.
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	visible(noticeRow, true)
+	visible(chatRow, false)
+	if a.dm.filter != privateAllContacts {
+		t.Fatal("keyboard change did not select all conversations")
+	}
+	a.resetPrivateMessages()
+	if a.dm.filter != privateChatsOnly {
+		t.Fatal("account reset kept the previous account's all-conversations mode")
+	}
+}
+
+// Partial history data can change the latest sender without wiping the inbox identity fields.
+func TestPrivateContactFilterAfterHistory(t *testing.T) {
+	a, _ := privateTestApp(t)
+	artist := netease.MessageUser{UserID: 90010, UserType: 4, AuthStatus: 1, Followed: true}
+	a.mergePrivateContacts([]netease.PrivateConversation{{User: artist, Time: 10, Summary: "同样的摘要"}}, false)
+	item := netease.PrivateConversation{User: netease.MessageUser{UserID: artist.UserID}, Time: 10, Summary: "同样的摘要", LastFromSelf: true}
+	if !a.mergePrivateContacts([]netease.PrivateConversation{item}, true) {
+		t.Fatal("a latest-sender change with the same time and preview did not redraw the inbox")
+	}
+	for _, contact := range a.dm.contacts {
+		if contact.User.UserID != artist.UserID {
+			continue
+		}
+		if contact.User != artist || !contact.LastFromSelf || !isPrivateChatContact(contact) {
+			t.Fatalf("partial history dropped contact identity or outgoing status: %+v", contact)
+		}
+		return
+	}
+	t.Fatal("history merge lost the artist conversation")
+}
+
 // The account menu opens a separate pane and Escape closes it without changing settings.
 func TestPrivateMessagesMenuAndEscape(t *testing.T) {
 	a, _ := privateTestApp(t)

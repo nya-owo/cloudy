@@ -452,7 +452,9 @@ func (a *app) privateInboxAnswered(in *privateInbox, account, gen int, request p
 			}
 			changed = changed || chat.user != user
 			chat.user = user
-			changed = a.mergePrivateContacts([]netease.PrivateConversation{{User: user, Summary: latest.Text(), Time: latest.Time}}, true) || changed
+			changed = a.mergePrivateContacts([]netease.PrivateConversation{{
+				User: user, Summary: latest.Text(), Time: latest.Time, LastFromSelf: latest.From.UserID == a.profile.UserID,
+			}}, true) || changed
 		}
 		if in.pending != nil && in.pending.id == request.id && privateMessagesTailTime(chat.messages) >= chat.contactAt {
 			in.pending = nil
@@ -597,6 +599,12 @@ func (a *app) mergePrivateContacts(items []netease.PrivateConversation, fromHist
 			if item.Time < prior.Time {
 				continue
 			}
+			if fromHistory {
+				// History can omit the relationship and identity fields carried by the inbox.
+				user := prior.User
+				user.Nickname, user.AvatarURL = incoming.Nickname, incoming.AvatarURL
+				incoming = user
+			}
 			// Snapshot formatting can differ for the same message.
 			if item.Time > 0 && item.Time == prior.Time && prior.Summary != "" && (!fromHistory || item.Summary == "") {
 				item.Summary = prior.Summary
@@ -619,7 +627,7 @@ func (a *app) mergePrivateContacts(items []netease.PrivateConversation, fromHist
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Time > merged[j].Time })
 	if slices.EqualFunc(merged, a.dm.contacts, func(x, y netease.PrivateConversation) bool {
-		return x.User == y.User && x.Summary == y.Summary && x.Time == y.Time
+		return x.User == y.User && x.Summary == y.Summary && x.Time == y.Time && x.LastFromSelf == y.LastFromSelf
 	}) {
 		return chatChanged
 	}

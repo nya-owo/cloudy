@@ -23,6 +23,16 @@ type privateMessageBackend interface {
 
 var newPrivateMessageBackend = func(id int64) privateMessageBackend { return netease.NewPrivateMessageClient(id) }
 
+const (
+	privateChatsOnly = iota
+	privateAllContacts
+)
+
+func isPrivateChatContact(c netease.PrivateConversation) bool {
+	u := c.User
+	return !officialAccount(u.UserID) && (u.Mutual || c.LastFromSelf || u.UserType == 0 && u.AuthStatus == 0)
+}
+
 type privateChat struct {
 	user                           netease.MessageUser
 	messages                       []netease.PrivateMessage
@@ -54,6 +64,7 @@ type privateChat struct {
 type privateMessagesState struct {
 	open, loaded, loading, more bool
 	epoch                       int
+	filter                      int
 	query, err                  string
 	contacts                    []netease.PrivateConversation
 	next, contactsOffset        int
@@ -167,20 +178,10 @@ func (a *app) openPrivateMessages(user *netease.MessageUser) {
 
 func (a *app) selectPrivateChat(user netease.MessageUser) {
 	d := &a.dm
-	prevID := d.selected
-	changed := prevID != user.UserID
+	changed := d.selected != user.UserID
 	chat := a.privateChatFor(user)
 	if changed {
-		d.stickers.open = false
-		if previous := d.chats[prevID]; previous != nil {
-			clear(previous.arriving)
-		}
-		if in := d.inbox; in != nil && prevID != 0 {
-			if in.pending != nil && in.pending.id == prevID {
-				in.pending = nil
-			}
-			a.yieldPrivateInbox(prevID)
-		}
+		a.leavePrivateChat()
 		chat.bottom = true
 		d.messagesIn = privateRowEntrance{pending: true}
 	}
@@ -189,6 +190,36 @@ func (a *app) selectPrivateChat(user netease.MessageUser) {
 		a.requestPrivateHistory(false, changed)
 	} else if changed {
 		a.schedulePrivateInbox(time.Now())
+	}
+}
+
+func (a *app) leavePrivateChat() {
+	d := &a.dm
+	id := d.selected
+	d.stickers.open = false
+	if previous := d.chats[id]; previous != nil {
+		clear(previous.arriving)
+	}
+	if in := d.inbox; in != nil && id != 0 {
+		if in.pending != nil && in.pending.id == id {
+			in.pending = nil
+		}
+		a.yieldPrivateInbox(id)
+	}
+	d.selected = 0
+}
+
+func (a *app) privateFilterChanged() {
+	d := &a.dm
+	d.listScroll.Y = 0
+	if d.filter == privateChatsOnly && d.selected != 0 {
+		for _, contact := range d.contacts {
+			if contact.User.UserID == d.selected && !isPrivateChatContact(contact) {
+				a.leavePrivateChat()
+				a.schedulePrivateInbox(time.Now())
+				break
+			}
+		}
 	}
 }
 
@@ -532,9 +563,11 @@ func (chat *privateChat) mergePrivateMessages(page netease.PrivateHistoryPage, a
 
 func (a *app) refreshPrivateDeletedPreview(chat *privateChat, oldTail netease.PrivateMessage) {
 	newTailTime, newTailSummary := int64(0), ""
+	fromSelf := false
 	if n := len(chat.messages); n > 0 {
 		latest := chat.messages[n-1]
 		newTailTime, newTailSummary = latest.Time, latest.Text()
+		fromSelf = a.profile != nil && latest.From.UserID == a.profile.UserID
 	}
 	rolledBack := len(chat.messages) == 0 || newTailTime < oldTail.Time
 	if rolledBack {
@@ -555,6 +588,7 @@ func (a *app) refreshPrivateDeletedPreview(chat *privateChat, oldTail netease.Pr
 			continue
 		}
 		item.Time, item.Summary = newTailTime, newTailSummary
+		item.LastFromSelf = fromSelf
 		sort.SliceStable(a.dm.contacts, func(i, j int) bool { return a.dm.contacts[i].Time > a.dm.contacts[j].Time })
 		return
 	}

@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-
 	"strings"
 	"time"
 
@@ -28,6 +27,9 @@ func (a *app) privateMessagesPanel(c *ui.Context) {
 			ui.Column(c.Key("dm-visible-content")).Grow(1).MinHeight(0).Children(func() {
 				ui.Row(c).Height(68).Padding(0, 20, 0, 34).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "私信").FontSize(20).FontWeight(700)
+					if a.profile != nil && a.segmentedNamed(c.Key("dm-filter"), "私信筛选", &d.filter, "聊天", "全部") {
+						a.privateFilterChanged()
+					}
 					ui.Box(c).Grow(1)
 					if iconButton(c.Key("close-dm"), iconX, 16, ink.muted, "关闭私信").Clicked() {
 						a.requestPrivateClose()
@@ -86,9 +88,14 @@ func (a *app) privateContacts(c *ui.Context, width float32) {
 			var keys []privateMessageIdentity
 			laidOut := viewport.H > 0
 			shown := 0
+			hidden := false
 			for _, contact := range d.contacts {
 				name := privateDisplayName(contact.User.Nickname)
 				if !strings.Contains(strings.ToLower(name), query) {
+					continue
+				}
+				if d.filter == privateChatsOnly && !isPrivateChatContact(contact) {
+					hidden = true
 					continue
 				}
 				shown++
@@ -149,8 +156,13 @@ func (a *app) privateContacts(c *ui.Context, width float32) {
 				label := "暂无私信"
 				if query != "" {
 					label = "没有匹配的会话"
+				} else if hidden {
+					label = "暂无好友聊天"
 				}
 				ui.Text(c, label).FontSize(12).TextColor(ink.muted)
+				if hidden {
+					ui.Text(c, "切换到「全部」查看").FontSize(12).TextColor(ink.muted)
+				}
 			}
 			if d.more && textLink(c.Key("dm-more-contacts"), "更多会话", ink.text).Disabled(d.loading).Clicked() {
 				a.loadPrivateContacts(true)

@@ -119,6 +119,36 @@ func TestPrivateMessagesTransport(t *testing.T) {
 	}
 }
 
+// Each conversation gets the other user's identity and whether the latest message came from me.
+func TestPrivateConversationIdentity(t *testing.T) {
+	c := NewPrivateMessageClient(90001)
+	c.client.Transport = browseTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{
+			"code":200,"msgs":[
+				{"fromUser":{"userId":90002,"userType":4,"authStatus":1,"mutual":true,"followed":true},"toUser":{"userId":90001}},
+				{"fromUser":{"userId":90001},"toUser":{"userId":90003,"userType":207,"authStatus":1,"followed":true}},
+				{"fromUser":{"userId":90004},"toUser":{"userId":90001}}
+			]}`)), Header: make(http.Header)}, nil
+	})
+	page, err := c.Conversations(context.Background(), 0)
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("unexpected conversations: %+v, %v", page, err)
+	}
+	want := []struct {
+		user     MessageUser
+		fromSelf bool
+	}{
+		{MessageUser{UserID: 90002, UserType: 4, AuthStatus: 1, Mutual: true, Followed: true}, false},
+		{MessageUser{UserID: 90003, UserType: 207, AuthStatus: 1, Followed: true}, true},
+		{MessageUser{UserID: 90004}, false},
+	}
+	for i, item := range page.Items {
+		if item.User != want[i].user || item.LastFromSelf != want[i].fromSelf {
+			t.Errorf("conversation %d: got user %+v and fromSelf %t, want %+v", i, item.User, item.LastFromSelf, want[i])
+		}
+	}
+}
+
 // Older History pages distinguish an explicit server end with cursor progress from empty,
 // non-advancing or rate-limited responses without leaking remote error bodies.
 func TestPrivateHistoryExhaustedAndRateLimit(t *testing.T) {

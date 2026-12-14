@@ -7,13 +7,16 @@ WEAPI/EAPI transport.
 
 Signed-in listeners open **私信** between **我的主页** and **设置…** in the account
 menu, or **发私信** on another user's page. The independent panel follows the
-settings pane's dimensions/material/transition. Its header says only **私信**;
-the selected contact name appears in the chat header. Opening the panel
-refreshes recent conversations once and offers a retry on error. Unread badges
-belong to individual conversations. Automatic inbox work runs only while the
-panel is open.
+settings pane's dimensions/material/transition. Its header has a **聊天 / 全部**
+switch beside **私信**. The selected contact name appears in the chat header.
+Opening the panel refreshes recent conversations once and offers a retry on
+error. Unread badges belong to individual conversations. Automatic inbox work
+runs only while the panel is open.
 
-Search filters loaded contact nicknames locally. Conversation/history pagination
+**聊天** is the default for each account. It hides system IDs and keeps mutual
+follows, conversations whose latest message was sent by you, and ordinary
+unverified users. **全部** shows every loaded conversation. Search filters loaded
+contact nicknames within the selected view. Conversation/history pagination
 is explicit; unsupported or malformed message payloads display a placeholder.
 Drafts and scroll positions are separate for each contact. Text is limited to
 1000 characters, and sends are serial per conversation. Sending immediately
