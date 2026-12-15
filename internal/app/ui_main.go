@@ -990,6 +990,10 @@ func (a *app) playlistAnswered(gen int, id int64, pl *netease.Playlist, err erro
 		if a.wantsPlaylist(id) {
 			a.playlistPlay = nil
 		}
+		if a.mprisPendingPlaylist == id {
+			a.mprisPendingPlaylist = 0
+			a.mprisPendingChoice = 0
+		}
 		a.plErr[id] = "歌单加载失败"
 		return
 	}

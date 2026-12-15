@@ -88,6 +88,9 @@ func (a *app) signedIn(prof *netease.Profile) {
 	a.restoreDownloadQueue()
 	a.uploadsFor(prof)
 	a.mine, a.saved, a.recPlaylists, a.daily, a.liked = nil, nil, nil, nil, nil
+	a.mprisActivePlaylist, a.mprisPendingPlaylist = 0, 0
+	a.mprisPendingChoice = 0
+	a.syncMPRISPlaylists()
 	a.likeEdits, a.redCounts, a.playlistAt = nil, nil, nil
 	a.orderEdits = nil
 	a.likeRevision++

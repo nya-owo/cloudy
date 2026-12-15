@@ -65,12 +65,17 @@ type app struct {
 	// together is the 一起听 room the listener is in, if any (together.go).
 	together togetherState
 
-	win   *mygo.Window
-	notch *notch
-	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
-	art   *artCache
-	pl    *player.Player
-	pal   palette
+	win                             *mygo.Window
+	notch                           *notch
+	tray                            *mygo.Tray // the icon in the menu bar or notification area, while it shows
+	art                             *artCache
+	pl                              *player.Player
+	mprisTrackOff, mprisPlaylistOff func()
+	mprisActivePlaylist             int64
+	mprisActiveChoice               int
+	mprisPendingPlaylist            int64
+	mprisPendingChoice              int
+	pal                             palette
 
 	trayPopup trayPopupWindow // Windows' independent, short-lived tray menu
 	// trayPopupGlass is whether it is glass, over trayBackdrop, the desktop
@@ -548,6 +553,12 @@ func Run() error {
 			a.art.disk = newArtDisk(dir, int64(a.settings.OtherCacheMB)<<20)
 		}
 		a.pl = player.New(a.post)
+		a.mprisTrackOff = mygo.NowPlaying.OnTrackSelected(func(id string) {
+			if a.pl != nil {
+				a.pl.JumpToNowPlayingTrack(id)
+			}
+		})
+		a.mprisPlaylistOff = mygo.NowPlaying.OnPlaylistActivated(a.activateMPRISPlaylist)
 		a.pl.PodcastSpeed = a.settings.PodcastSpeed
 		a.pl.SetEffects(a.currentEffects(), false)
 		a.pl.Quality = func() string { return a.settings.Quality }
@@ -585,6 +596,7 @@ func Run() error {
 		a.pl.Changed = func() {
 			a.keepSession()
 			a.noteQueueSource()
+			a.syncMPRISPlaylists()
 			a.followResume()
 			a.autoFollow()
 			a.syncCaptions()
@@ -740,6 +752,12 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		if a.mprisTrackOff != nil {
+			a.mprisTrackOff()
+		}
+		if a.mprisPlaylistOff != nil {
+			a.mprisPlaylistOff()
+		}
 		a.closeTrayPopup()
 		if a.tray != nil {
 			a.tray.Destroy()

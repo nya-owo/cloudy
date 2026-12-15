@@ -3,6 +3,7 @@ package player
 import (
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"netease-music-mygo/internal/netease"
 )
@@ -15,6 +16,7 @@ func queued(at int, ids ...int64) *Player {
 		p.queue = append(p.queue, netease.Track{ID: id})
 		p.order = append(p.order, i)
 	}
+	p.resetQueueIDs(len(p.queue))
 	p.at = at
 	t := p.queue[at]
 	p.track = &t
@@ -96,4 +98,36 @@ func TestClear(t *testing.T) {
 	if len(p.Queue()) != 0 || p.Current() != nil || p.at != -1 || p.Playing() {
 		t.Errorf("left %d songs, current %v, at %d", len(p.Queue()), p.Current(), p.at)
 	}
+}
+
+// MPRIS reports tracks in play order and keeps their IDs attached as the
+// listener reorders the queue.
+func TestNowPlayingTracksFollowQueueOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		quietNavigation(t)
+		p, _ := navigationPlayer(t, []netease.Track{{ID: 1, Name: "First"}, {ID: 2, Name: "Second"}, {ID: 3, Name: "Third"}})
+		p.order = []int{2, 0, 1}
+		p.at, p.track = 1, &p.queue[0]
+		tracks, current := p.nowPlayingTracks(), p.nowPlayingTrackID()
+		if got := []string{tracks[0].Title, tracks[1].Title, tracks[2].Title}; !slices.Equal(got, []string{"Third", "First", "Second"}) {
+			t.Fatalf("track context %v", got)
+		}
+		if tracks[1].ID != current {
+			t.Fatalf("current ID %q, track at current position %q", current, tracks[1].ID)
+		}
+		idByTitle := map[string]string{}
+		for _, track := range tracks {
+			idByTitle[track.Title] = track.ID
+		}
+		p.Reorder([]int{2}, 0)
+		tracks, current = p.nowPlayingTracks(), p.nowPlayingTrackID()
+		for _, track := range tracks {
+			if track.ID != idByTitle[track.Title] {
+				t.Errorf("track %q changed ID after reorder: %q", track.Title, track.ID)
+			}
+		}
+		if tracks[p.at].ID != current {
+			t.Errorf("current ID %q does not point at track %q", current, tracks[p.at].Title)
+		}
+	})
 }

@@ -45,6 +45,7 @@ func (p *Player) placeNext(tracks []netease.Track) int {
 		k := slices.IndexFunc(p.queue, func(q netease.Track) bool { return q.ID == t.ID })
 		if k < 0 {
 			p.queue = append(p.queue, t)
+			p.queueIDs = append(p.queueIDs, p.newQueueID())
 			k = len(p.queue) - 1
 		} else if pos := slices.Index(p.order, k); pos >= 0 {
 			p.order = slices.Delete(p.order, pos, pos+1)
@@ -114,6 +115,7 @@ func (p *Player) RemoveAt(pos int) bool {
 	k := p.order[pos]
 	p.order = slices.Delete(p.order, pos, pos+1)
 	p.queue = slices.Delete(p.queue, k, k+1)
+	p.queueIDs = slices.Delete(p.queueIDs, k, k+1)
 	for i, v := range p.order {
 		if v > k {
 			p.order[i] = v - 1
@@ -174,11 +176,13 @@ func (p *Player) ClearUpcoming() {
 		p.endRadio()
 	}
 	if p.track == nil || p.at < 0 || p.at >= len(p.order) {
-		p.queue, p.order, p.at = nil, nil, -1
+		p.queue, p.queueIDs, p.order, p.at = nil, nil, nil, -1
 		p.sync()
 		return
 	}
-	p.queue = []netease.Track{p.queue[p.order[p.at]]}
+	index := p.order[p.at]
+	p.queue = []netease.Track{p.queue[index]}
+	p.queueIDs = []uint64{p.queueIDs[index]}
 	p.order, p.at = []int{0}, 0
 	p.sync()
 }
@@ -194,7 +198,7 @@ func (p *Player) Clear() {
 	}
 	p.tellListened(false)
 	p.stop()
-	p.queue, p.order, p.at = nil, nil, -1
+	p.queue, p.queueIDs, p.order, p.at = nil, nil, nil, -1
 	p.track, p.playing, p.err, p.awaiting = nil, false, "", false
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.cover, p.coverOf = nil, 0

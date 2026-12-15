@@ -27,6 +27,7 @@ func (p *Player) Share(tracks []netease.Track, order []int, mode PlayMode, start
 		p.endRadio()
 	}
 	p.queue = append([]netease.Track(nil), tracks...)
+	p.resetQueueIDs(len(p.queue))
 	p.order = append([]int(nil), order...)
 	p.shuffle = mode == ModeShuffle
 	switch mode {

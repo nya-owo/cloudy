@@ -144,6 +144,7 @@ func (a *app) loadMine(uid int64) {
 		a.post(func() {
 			if err == nil && a.profile != nil && a.profile.UserID == uid {
 				a.mine, a.saved = made, saved
+				a.syncMPRISPlaylists()
 			}
 		})
 	}()

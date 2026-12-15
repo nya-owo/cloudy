@@ -77,6 +77,7 @@ func (a *app) libraryAnswered(gen, revision int, r libraryReply) {
 	}
 	if r.listsErr == nil {
 		a.mine, a.saved = r.made, r.saved
+		a.syncMPRISPlaylists()
 	}
 }
 

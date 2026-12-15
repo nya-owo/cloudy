@@ -68,6 +68,7 @@ func (a *app) loadUser(id int64) {
 				// The listener's own, where the sidebar's did not come.
 				if a.profile != nil && a.profile.UserID == id && a.mine == nil && a.saved == nil {
 					a.mine, a.saved = made, saved
+					a.syncMPRISPlaylists()
 				}
 			}
 		})

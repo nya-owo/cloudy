@@ -163,6 +163,9 @@ func (p *Player) showLyrics(t netease.Track, from *lyricsLoad) {
 				return
 			}
 			p.lyrics, p.lyricsLoaded = lines, true
+			if p.track != nil && p.track.ID == t.ID {
+				p.announce(p.track, p.Cover())
+			}
 			if tell && p.Changed != nil {
 				p.Changed()
 			}
@@ -174,6 +177,9 @@ func (p *Player) showLyrics(t netease.Track, from *lyricsLoad) {
 	case <-from.done:
 		// What a preload has in already shows at once.
 		p.lyrics, p.lyricsLoaded, shown = from.lines, true, true
+		if p.track != nil && p.track.ID == t.ID {
+			p.announce(p.track, p.Cover())
+		}
 	default:
 	}
 	go func() {

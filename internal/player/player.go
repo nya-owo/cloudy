@@ -77,12 +77,14 @@ type Player struct {
 	fx        atomic.Pointer[Effects] // the effects, which every track's sound goes through
 	fxGlide   atomic.Bool             // the effects asked for glide to what they are
 
-	queue   []netease.Track
-	order   []int // the queue's indices in play order: shuffled or not
-	at      int   // where in order the current track is, -1 for none
-	shuffle bool
-	repeat  RepeatMode
-	volume  float64
+	queue       []netease.Track
+	queueIDs    []uint64
+	nextQueueID uint64
+	order       []int // the queue's indices in play order: shuffled or not
+	at          int   // where in order the current track is, -1 for none
+	shuffle     bool
+	repeat      RepeatMode
+	volume      float64
 
 	// A radio goes on with the tracks its feed gives, as the queue nears
 	// its end, for as long as nothing else is played.
@@ -231,6 +233,7 @@ func (p *Player) sync() {
 		state = mygo.PlaybackPlaying
 	}
 	mygo.NowPlaying.SetPlayback(state, p.Position())
+	mygo.NowPlaying.SetQueue(p.nowPlayingTracks(), p.nowPlayingTrackID(), lyricsText(p.lyrics))
 	if p.playing {
 		p.keepTimeline()
 	}
@@ -276,15 +279,20 @@ func (p *Player) keepTimeline() {
 // announce shows the system the track, and its cover once loaded.
 func (p *Player) announce(t *netease.Track, artwork []byte) {
 	p.cover, p.coverOf = artwork, t.ID
+	playlists, activePlaylistID := mygo.NowPlaying.Playlists()
 	state := mygo.PlaybackPaused
 	if p.playing {
 		state = mygo.PlaybackPlaying
 	}
 	mygo.NowPlaying.Set(mygo.NowPlayingInfo{
-		Title:    t.Name,
-		Artist:   t.ArtistNames(),
-		Album:    t.Album.Name,
-		Artwork:  artwork,
+		Title:     t.Name,
+		Artist:    t.ArtistNames(),
+		Album:     t.Album.Name,
+		Artwork:   artwork,
+		Lyrics:    lyricsText(p.lyrics),
+		Tracks:    p.nowPlayingTracks(),
+		TrackID:   p.nowPlayingTrackID(),
+		Playlists: playlists, ActivePlaylistID: activePlaylistID,
 		Duration: t.Length(),
 		Position: p.Position(),
 		State:    state,
@@ -361,6 +369,7 @@ func (p *Player) playQueue(tracks []netease.Track, start int, from time.Duration
 	p.endRadio()
 	start = min(max(start, 0), len(tracks)-1)
 	p.queue = append([]netease.Track(nil), tracks...)
+	p.resetQueueIDs(len(p.queue))
 	p.order = make([]int, len(p.queue))
 	for i := range p.order {
 		p.order[i] = i
@@ -411,8 +420,10 @@ func (p *Player) RadioFrom(name string, tracks []netease.Track, feed func(got fu
 		return
 	}
 	p.queue, p.order, p.at = []netease.Track{*p.track}, []int{0}, 0
+	p.resetQueueIDs(1)
 	p.appendTracks(tracks)
 	p.AttachRadio(name, feed)
+	p.sync()
 }
 
 // AttachRadio makes the queue the radio name's, which feed goes on with,
@@ -434,10 +445,12 @@ func (p *Player) EndRadio() {
 	p.endRadio()
 	if p.at >= 0 && p.at+1 < len(p.order) {
 		kept := make([]netease.Track, p.at+1)
+		keptIDs := make([]uint64, p.at+1)
 		for i, k := range p.order[:p.at+1] {
 			kept[i] = p.queue[k]
+			keptIDs[i] = p.queueIDs[k]
 		}
-		p.queue, p.order = kept, make([]int, len(kept))
+		p.queue, p.queueIDs, p.order = kept, keptIDs, make([]int, len(kept))
 		for i := range p.order {
 			p.order[i] = i
 		}
@@ -445,8 +458,8 @@ func (p *Player) EndRadio() {
 	if awaiting {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
-		p.sync()
 	}
+	p.sync()
 }
 
 func (p *Player) endRadio() {
@@ -480,6 +493,7 @@ func (p *Player) refill() {
 		p.appendTracks(more)
 		switch {
 		case !p.awaiting:
+			p.sync()
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
@@ -509,6 +523,7 @@ func (p *Player) appendTracks(tracks []netease.Track) {
 			in[t.ID] = true
 			p.order = append(p.order, len(p.queue))
 			p.queue = append(p.queue, t)
+			p.queueIDs = append(p.queueIDs, p.newQueueID())
 		}
 	}
 }
@@ -538,6 +553,7 @@ func (p *Player) ToggleShuffle() {
 		}
 		p.at = cur
 	}
+	p.sync()
 }
 
 func (p *Player) CycleRepeat() { p.repeat = (p.repeat + 1) % 3 }
@@ -547,6 +563,73 @@ func (p *Player) Current() *netease.Track { return p.track }
 
 // Queue returns the tracks queued, in the order they were given.
 func (p *Player) Queue() []netease.Track { return p.queue }
+
+func (p *Player) resetQueueIDs(count int) {
+	p.queueIDs = make([]uint64, count)
+	for i := range p.queueIDs {
+		p.queueIDs[i] = p.newQueueID()
+	}
+}
+
+func (p *Player) newQueueID() uint64 {
+	p.nextQueueID++
+	if p.nextQueueID == 0 {
+		p.nextQueueID++
+	}
+	return p.nextQueueID
+}
+
+func (p *Player) nowPlayingTracks() []mygo.NowPlayingTrack {
+	if len(p.order) == 0 || len(p.queueIDs) != len(p.queue) {
+		return nil
+	}
+	at := min(max(p.at, 0), len(p.order)-1)
+	start, end := max(0, at-10), min(len(p.order), at+21)
+	tracks := make([]mygo.NowPlayingTrack, 0, end-start)
+	for _, index := range p.order[start:end] {
+		if index < 0 || index >= len(p.queue) {
+			continue
+		}
+		track := p.queue[index]
+		tracks = append(tracks, mygo.NowPlayingTrack{
+			ID:       nowPlayingTrackID(p.queueIDs[index]),
+			Title:    track.Name,
+			Artist:   track.ArtistNames(),
+			Album:    track.Album.Name,
+			Duration: track.Length(),
+		})
+	}
+	return tracks
+}
+
+func (p *Player) nowPlayingTrackID() string {
+	if p.at < 0 || p.at >= len(p.order) || len(p.queueIDs) != len(p.queue) {
+		return ""
+	}
+	index := p.order[p.at]
+	if index < 0 || index >= len(p.queueIDs) {
+		return ""
+	}
+	return nowPlayingTrackID(p.queueIDs[index])
+}
+
+func nowPlayingTrackID(id uint64) string {
+	return fmt.Sprintf("/org/cloudy/track/t%d", id)
+}
+
+// JumpToNowPlayingTrack selects a track by its current MPRIS TrackList ID.
+func (p *Player) JumpToNowPlayingTrack(id string) bool {
+	if len(p.queueIDs) != len(p.queue) {
+		return false
+	}
+	for index, queueID := range p.queueIDs {
+		if nowPlayingTrackID(queueID) == id {
+			p.Jump(index)
+			return true
+		}
+	}
+	return false
+}
 
 // Playing reports what the listener wants: false while paused.
 func (p *Player) Playing() bool { return p.playing }
@@ -595,6 +678,16 @@ func (p *Player) Repeat() RepeatMode { return p.repeat }
 
 // Lyrics returns the current track's lyrics, and whether they have loaded.
 func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lyrics, p.lyricsLoaded }
+
+func lyricsText(lines []lyrics.Line) string {
+	texts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line.Text != "" {
+			texts = append(texts, line.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
 
 // Downloaded returns the share of the current track downloaded so far, or
 // false before it has started to.
@@ -1460,6 +1553,7 @@ func (p *Player) Restore(s Session) bool {
 	}
 	p.endRadio()
 	p.queue, p.order = s.Queue, s.Order
+	p.resetQueueIDs(len(p.queue))
 	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
 	p.normalizeMode()
 	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)

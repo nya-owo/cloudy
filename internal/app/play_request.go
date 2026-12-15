@@ -41,5 +41,15 @@ func (a *app) playWanted(id int64) {
 	a.playlistPlay = nil
 	if pl := a.playlists[id]; pl != nil && a.acceptPlay(req) {
 		a.pl.PlayQueue(pl.Tracks, firstPlayable(pl.Tracks))
+		if a.mprisPendingPlaylist == id {
+			a.mprisActivePlaylist = id
+			a.mprisActiveChoice = a.pl.Choice()
+			a.mprisPendingPlaylist = 0
+			a.mprisPendingChoice = 0
+			a.syncMPRISPlaylists()
+		}
+	} else if a.mprisPendingPlaylist == id {
+		a.mprisPendingPlaylist = 0
+		a.mprisPendingChoice = 0
 	}
 }
