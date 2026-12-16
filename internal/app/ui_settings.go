@@ -1358,7 +1358,11 @@ func (k *settingsKit) cacheMeter(key, label string, used int64, limitMB int, lit
 	first := k.rows == 0
 	k.rows++
 	line := ink.line.Alpha(0.75)
-	words := cacheAmount(used) + " / " + cacheAmount(int64(limitMB)<<20)
+	limitWords := "无限"
+	if limitMB != cacheUnlimited {
+		limitWords = cacheAmount(cacheLimitBytes(limitMB))
+	}
+	words := cacheAmount(used) + " / " + limitWords
 	switch {
 	case used < 0:
 		words = "正在计算…"
@@ -1379,7 +1383,7 @@ func (k *settingsKit) cacheMeter(key, label string, used int64, limitMB int, lit
 					w := (r.W - gap*(n-1)) / n
 					on := 0
 					if used > 0 && limitMB > 0 {
-						on = int(math.Ceil(float64(used) / float64(int64(limitMB)<<20) * n))
+						on = int(math.Ceil(float64(used) / float64(cacheLimitBytes(limitMB)) * n))
 						on = max(1, min(on, n))
 					}
 					for i := range n {

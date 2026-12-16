@@ -545,7 +545,7 @@ func Run() error {
 		// made, and the view asks the player what plays.
 		a.art = newArtCache(a.post)
 		if dir := otherCacheDir(a.settings.CacheFolder); dir != "" {
-			a.art.disk = newArtDisk(dir, int64(a.settings.OtherCacheMB)<<20)
+			a.art.disk = newArtDisk(dir, cacheLimitBytes(a.settings.OtherCacheMB))
 		}
 		a.pl = player.New(a.post)
 		a.pl.PodcastSpeed = a.settings.PodcastSpeed
