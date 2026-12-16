@@ -1447,6 +1447,12 @@ func (p *Player) Session() (Session, bool) {
 // Restore picks up a session where it was left, paused, and loads its
 // track to play at once when asked. An invalid session leaves the player alone.
 func (p *Player) Restore(s Session) bool {
+	return p.RestoreWithMode(s, nil)
+}
+
+// RestoreWithMode keeps the saved song and position but, when a mode is
+// supplied, plays on in that mode instead of the saved one.
+func (p *Player) RestoreWithMode(s Session, mode *PlayMode) bool {
 	n := len(s.Queue)
 	if n == 0 || len(s.Order) != n || s.At < 0 || s.At >= n {
 		return false
@@ -1462,7 +1468,13 @@ func (p *Player) Restore(s Session) bool {
 	p.queue, p.order = s.Queue, s.Order
 	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
 	p.normalizeMode()
-	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
+	at := s.At
+	if mode != nil && *mode != p.Mode() {
+		p.at = at
+		p.SetMode(*mode)
+		at = p.at
+	}
+	p.loadSkipping(at, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
 	return true
 }
 

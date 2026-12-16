@@ -29,6 +29,45 @@ type playbackSession struct {
 	Playlist *resumeSource `json:"playlist,omitempty"`
 }
 
+// keptPlayMode ignores invalid values in the settings file.
+func (a *app) keptPlayMode() *player.PlayMode {
+	mode := a.settings.PlayMode
+	if mode == nil || *mode < player.ModeOrder || *mode > player.ModeShuffle {
+		return nil
+	}
+	return mode
+}
+
+func (a *app) applyKeptPlayMode() {
+	if mode := a.keptPlayMode(); mode != nil {
+		a.pl.SetMode(*mode)
+	}
+}
+
+func (a *app) choosePlayMode(mode player.PlayMode) {
+	a.pl.SetMode(mode)
+	a.rememberPlayMode(mode)
+}
+
+func (a *app) cyclePlayMode() {
+	mode := (a.pl.Mode() + 1) % 4
+	a.choosePlayMode(mode)
+	a.say("mode", mode.Name())
+}
+
+func (a *app) rememberPlayMode(mode player.PlayMode) {
+	if a.inTogether() || a.pl.Radio() != "" {
+		return
+	}
+	if !a.restored {
+		a.modeChosenAtBoot = true
+	}
+	if old := a.keptPlayMode(); old == nil || *old != mode {
+		a.settings.PlayMode = &mode
+		_ = a.settings.save()
+	}
+}
+
 // saveSession keeps where playback is, if it moved on since last kept,
 // and drops the kept file once the queue is emptied.
 func (a *app) saveSession() {
@@ -114,8 +153,18 @@ func (a *app) restoreSession() {
 		return
 	}
 	a.savedSession = string(b)
-	if !a.pl.Restore(s.Session) {
+	var override *player.PlayMode
+	// Keep the existing queue's mode and exact order unless the listener
+	// chose a different mode while waiting for it to be restored.
+	if a.modeChosenAtBoot && !a.inTogether() && s.Radio == "" {
+		override = a.keptPlayMode()
+	}
+	if !a.pl.RestoreWithMode(s.Session, override) {
 		return
+	}
+	// Older settings didn't have a mode separate from the queue.
+	if s.Radio == "" && a.keptPlayMode() == nil {
+		a.rememberPlayMode(a.pl.Mode())
 	}
 	a.loadResume()
 	r := &a.resume

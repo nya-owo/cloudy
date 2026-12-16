@@ -471,7 +471,7 @@ func (a *app) automationAction(req automationRequest) error {
 		if mode < 0 {
 			return errors.New("set_play_mode requires args.mode: order, loop, one or shuffle")
 		}
-		a.pl.SetMode(player.PlayMode(mode))
+		a.choosePlayMode(player.PlayMode(mode))
 	case "play_queue_item":
 		if req.Index == nil || *req.Index < 0 || *req.Index >= len(a.pl.Queue()) {
 			return errors.New("queue index is outside the current queue")

@@ -498,6 +498,9 @@ func (a *app) playList(tracks []netease.Track, shuffled bool) {
 		// Shuffled, from any song that plays: not always the first.
 		a.pl.SetMode(player.ModeShuffle)
 		a.pl.PlayQueue(tracks, randomPlayable(tracks))
+		if len(tracks) > 0 {
+			a.rememberPlayMode(player.ModeShuffle)
+		}
 		return
 	}
 	if a.pl.Shuffle() {

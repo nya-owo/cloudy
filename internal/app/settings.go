@@ -14,6 +14,9 @@ import (
 // settings are the listener's choices, kept in settings.json in the user
 // data directory.
 type settings struct {
+	// PlayMode keeps the listener's choice after the playback queue is gone.
+	// Nil is an older settings file; zero is an explicit choice of 顺序播放.
+	PlayMode *player.PlayMode `json:"playMode,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
