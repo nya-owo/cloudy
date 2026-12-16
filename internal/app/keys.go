@@ -51,40 +51,43 @@ func (a *app) applyGlobalKeys() {
 	}
 	a.keys.held, a.keys.taken, a.keys.holder = nil, map[string]bool{}, ""
 	a.keys.bound = map[string]string{}
-	if isolatedProfile || !a.settings.GlobalKeys {
+	if isolatedProfile {
 		return
 	}
-	for _, k := range shortcutActions {
-		keys := k.keys
-		custom, off := a.shortcutSetting(k.id)
-		if off {
-			continue // turned off by the listener: no key, none taken
-		}
-		if custom != "" {
-			keys = []string{custom}
-		}
-		if len(keys) == 0 {
-			continue // none chosen, none held
-		}
-		do, taken := k.do, true
-		for _, key := range keys {
-			err := registerShortcut(key, func() {
-				do(a)
-				a.syncThumbs()
-				a.redraw()
-			})
-			if err == nil {
-				taken = false
-				a.keys.held = append(a.keys.held, key)
-				a.keys.bound[k.id] = key
-				break
+	if a.settings.GlobalKeys {
+		for _, k := range shortcutActions {
+			keys := k.keys
+			custom, off := a.shortcutSetting(k.id)
+			if off {
+				continue // turned off by the listener: no key, none taken
 			}
-			log.Printf("shortcut %s: %v", key, err)
-		}
-		if taken {
-			a.keys.taken[k.id] = true
+			if custom != "" {
+				keys = []string{custom}
+			}
+			if len(keys) == 0 {
+				continue // none chosen, none held
+			}
+			do, taken := k.do, true
+			for _, key := range keys {
+				err := registerShortcut(key, func() {
+					do(a)
+					a.syncThumbs()
+					a.redraw()
+				})
+				if err == nil {
+					taken = false
+					a.keys.held = append(a.keys.held, key)
+					a.keys.bound[k.id] = key
+					break
+				}
+				log.Printf("shortcut %s: %v", key, err)
+			}
+			if taken {
+				a.keys.taken[k.id] = true
+			}
 		}
 	}
+	a.applyMediaKeys()
 	if len(a.keys.taken) > 0 {
 		a.keys.holder = keyHolder()
 	}

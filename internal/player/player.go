@@ -60,6 +60,12 @@ type Player struct {
 	// PodcastSpeed is how fast episodes play, their pitch kept: 0 or 1 as
 	// recorded. Songs play as they are.
 	PodcastSpeed float64
+	// MediaCommand, if set, reports whether the listener left a command of
+	// the media keys and the system's media controls on, as the settings
+	// say: one off is dropped, and the system's controls are not offered
+	// it (mediaCommands). MediaSeek is always taken: it is the system's
+	// scrubber, not a key.
+	MediaCommand func(cmd mygo.MediaCommand) bool
 
 	// Listened, if set, hears how long a track was listened to, once the
 	// listener moves on from it or it plays to its end.
@@ -190,22 +196,50 @@ func New(post func(func())) *Player {
 	// so that volume, pause and seek are heard sooner (#38).
 	audio.SetLatency(audio.LatencyPlayback)
 	// The media keys, and the controls of Control Center.
-	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
-		switch cmd {
-		case mygo.MediaPlay, mygo.MediaPause:
-			if (cmd == mygo.MediaPlay) != p.playing {
-				p.TogglePlay()
-			}
-		case mygo.MediaNext:
-			p.Next()
-		case mygo.MediaPrevious:
-			p.Prev()
-		case mygo.MediaSeek:
-			p.Seek(pos)
-		}
-		p.post(func() {})
-	})
+	mygo.NowPlaying.OnCommand(p.mediaCommand)
 	return p
+}
+
+// mediaCommand does what a media key or the system's media controls ask,
+// and nothing for a command the listener switched off.
+func (p *Player) mediaCommand(cmd mygo.MediaCommand, pos time.Duration) {
+	if cmd != mygo.MediaSeek && p.MediaCommand != nil && !p.MediaCommand(cmd) {
+		return
+	}
+	switch cmd {
+	case mygo.MediaPlay, mygo.MediaPause:
+		if (cmd == mygo.MediaPlay) != p.playing {
+			p.TogglePlay()
+		}
+	case mygo.MediaNext:
+		p.Next()
+	case mygo.MediaPrevious:
+		p.Prev()
+	case mygo.MediaSeek:
+		p.Seek(pos)
+	}
+	p.post(func() {})
+}
+
+// mediaCommands are the commands the system's media controls offer: those
+// the listener left on, and seeking.
+func (p *Player) mediaCommands() mygo.MediaCommand {
+	c := mygo.MediaSeek
+	for _, cmd := range []mygo.MediaCommand{mygo.MediaPlay, mygo.MediaPause, mygo.MediaNext, mygo.MediaPrevious} {
+		if p.MediaCommand == nil || p.MediaCommand(cmd) {
+			c |= cmd
+		}
+	}
+	return c
+}
+
+// MediaChanged shows the system the commands MediaCommand gives now, as the
+// listener switched one on or off.
+func (p *Player) MediaChanged() {
+	if p.track == nil {
+		return
+	}
+	p.announce(p.track, p.Cover())
 }
 
 // Cover returns the cover image of the track playing, as fetched (JPEG or
@@ -288,7 +322,7 @@ func (p *Player) announce(t *netease.Track, artwork []byte) {
 		Duration: t.Length(),
 		Position: p.Position(),
 		State:    state,
-		Commands: mygo.MediaPlay | mygo.MediaPause | mygo.MediaNext | mygo.MediaPrevious | mygo.MediaSeek,
+		Commands: p.mediaCommands(),
 	})
 }
 

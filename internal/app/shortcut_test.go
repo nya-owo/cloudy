@@ -112,7 +112,11 @@ func TestShortcutRegisterFailure(t *testing.T) {
 			keyed++
 		}
 	}
-	// 再听一遍 has no key unless chosen: none held, none taken.
+	// 再听一遍 has no key unless chosen: none held, none taken. The media
+	// keys are asked for as well, where the registry has them.
+	if mediaKeysTaken {
+		keyed += len(mediaKeys)
+	}
 	if len(a.keys.taken) != keyed || a.keys.taken["again"] || len(a.keys.bound) != 0 {
 		t.Fatalf("taken %v, keys %v", a.keys.taken, a.keys.bound)
 	}

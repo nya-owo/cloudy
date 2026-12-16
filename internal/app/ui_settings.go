@@ -1413,6 +1413,7 @@ func cacheAmount(n int64) string {
 func (a *app) settingsSystemPage(k *settingsKit) {
 	s := &a.settings
 	a.shortcutsGroup(k)
+	a.mediaKeysGroup(k)
 	k.group("启动", func() {
 		login := a.openAtLogin()
 		k.row("开机时启动", onSystem("登录", "后自动打开 Cloudy"), func() {

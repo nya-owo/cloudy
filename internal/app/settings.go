@@ -177,6 +177,9 @@ type settings struct {
 	// Shortcuts are the listener's own global shortcuts, by action id; an
 	// action absent here uses its defaults.
 	Shortcuts map[string]string `json:"shortcuts,omitempty"`
+	// MediaKeysOff are the keys of a multimedia keyboard the listener
+	// turned off, by id (mediaKeys); none, as by default, they all work.
+	MediaKeysOff []string `json:"mediaKeysOff,omitempty"`
 	// LyricScale is the size of lyrics, of their size as designed: 0 for 1.
 	LyricScale float64 `json:"lyricScale,omitempty"`
 	// LyricPerspective displays scrolling lyrics on an arc in Now Playing.

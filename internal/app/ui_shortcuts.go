@@ -12,7 +12,9 @@ import (
 // in the 快捷键 group of 快捷键与窗口, its keys shown as keycaps. A press
 // on them records new ones, there in the row; its ⌄ records or puts the
 // default back, and its switch turns it off. An action whose keys another
-// app holds has a ⊘ beside its name, at the same place in every row.
+// app holds has a ⊘ beside its name, at the same place in every row. The
+// keys of a multimedia keyboard are the group after it, 多媒体键盘, each
+// with its switch.
 
 // shortcutEditor is a key being recorded: for which action, since when, the
 // field the keys pressed go to, and what went wrong, said in the row of
@@ -122,6 +124,32 @@ func (a *app) shortcutsGroup(k *settingsKit) {
 			st.capture.Focus(k.c)
 		}
 	})
+}
+
+// mediaKeysGroup is the 多媒体键盘 group, after the shortcuts: each key of
+// a multimedia keyboard in a row of its own, with its switch.
+func (a *app) mediaKeysGroup(k *settingsKit) {
+	k.group("多媒体键盘", func() {
+		for _, key := range mediaKeys {
+			a.mediaKeyRow(k, key)
+		}
+	})
+}
+
+// mediaKeyRow is key's row: its name and its switch. Where Cloudy takes the
+// keys and another app holds this one, how things stand is said in its place.
+func (a *app) mediaKeyRow(k *settingsKit, key mediaKey) {
+	control := func() {
+		on := !a.mediaKeyOff(key.id)
+		if settingSwitch(k.c.Key("media-"+key.id), &on).Label("启用" + key.label + "的多媒体按键").Changed() {
+			a.setMediaKeyOff(key.id, !on)
+		}
+	}
+	if a.keys.taken[key.id] {
+		k.stateRow(key.label, a.keysHolder()+"正在用", control)
+		return
+	}
+	k.row(key.label, "键盘和耳机上的"+key.label+"键，系统媒体控件里的也一起开关", control)
 }
 
 // shortcutRow is act's row: its name, a ⊘ if another app holds its key, its
