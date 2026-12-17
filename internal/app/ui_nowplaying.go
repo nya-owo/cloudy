@@ -620,6 +620,12 @@ func (a *app) npControls(c *ui.Context, tr *music.Track, accent ui.Color, calm f
 	scrub := a.scrubber(c.Key("np-scrub"), &a.npScrub, white.Alpha(0.18), white.Alpha(0.9), 16, accent.Mix(white, 0.35))
 	a.npSpot.scrub = scrub.LayoutBounds()
 	a.flown(scrub)
+	if calm < 1 {
+		// The times by the progress turn over on their own, not only as
+		// the next line of the lyrics comes or the pointer moves (#602);
+		// folded up, calm, there are none to turn.
+		a.tickTimes(c)
+	}
 	// As tall with the quality's badge as without it: the badge goes
 	// while the next song loads, and the column would move with it.
 	a.npFold(c, "np-times", calm, func() {
