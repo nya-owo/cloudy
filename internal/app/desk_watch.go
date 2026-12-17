@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -33,6 +34,7 @@ type deskState struct {
 	// over whether the pointer is over the lyrics, which shows it; through
 	// that the window lets the pointer through, being away from both.
 	toolsAt ui.Rect
+	input   deskInput
 	// place is where the tools are (desk_edge.go); turnShift is how much
 	// lower than DeskY the window goes as the lyrics turn.
 	place     deskPlace
@@ -92,6 +94,9 @@ func (a *app) deskTick() {
 		return
 	}
 	s := &a.settings
+	if !s.DeskLyrics {
+		return // closing flight owns the window until it lands
+	}
 	now := time.Now()
 	// Nothing playing a moment, not between two songs, they go.
 	switch {
@@ -118,6 +123,11 @@ func (a *app) deskTick() {
 			keepOverTaskbar(u.NativeHandle())
 		}
 		keepOverTaskbar(w.NativeHandle())
+	}
+	// Linux uses the local input shape. Wayland has no global pointer
+	// for either the polling hit test or the separate unlock window.
+	if runtime.GOOS == "linux" {
+		return
 	}
 	if !w.IsVisible() || !s.DeskLock || a.deskFly.win != nil {
 		a.desk.near = false

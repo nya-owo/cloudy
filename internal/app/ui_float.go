@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"runtime"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -98,6 +99,8 @@ func (a *app) applyDeskLyrics() {
 	if s.DeskLyrics && a.deskWin == nil {
 		x, y := a.deskSpot(s.DeskX, s.DeskY)
 		w, h := a.deskSize()
+		a.desk.input = deskInput{}
+		a.desk.toolsAt = ui.Rect{}
 		a.desk.vertical = s.DeskVertical
 		// What the window lays out, the characters fly to: none yet.
 		a.deskStood, a.deskLineAt, a.desk.bodyAt = nil, ui.Rect{}, ui.Rect{}
@@ -136,7 +139,9 @@ func (a *app) applyDeskLyrics() {
 		return
 	}
 	a.desk.through = false
-	a.deskWin.SetIgnoreMouseEvents(s.DeskLyrics && s.DeskLock)
+	if s.DeskLyrics {
+		a.deskWin.SetIgnoreMouseEvents(s.DeskLock)
+	}
 	if !s.DeskLyrics || !s.DeskLock {
 		a.showDeskUnlock(false) // unlocked, at once rather than on the clock
 	}
@@ -502,9 +507,12 @@ func (a *app) deskView(c *ui.Context) {
 	}
 	root := ui.Column(c.Key("desk")).Fill().AlignItems(align).Padding(top, 24, 0, 24)
 	// Letting the pointer through, the window may hear of it leaving late.
-	over := root.Hovered() && !a.desk.through
+	over := root.Hovered() && !a.desk.through && !s.DeskLock
+	if !over {
+		a.desk.toolsAt = ui.Rect{}
+	}
 	a.desk.over = over
-	if over && !s.DeskLock {
+	if over {
 		root.Cursor(ui.CursorGrab)
 	}
 	a.deskDraggable(root).Children(func() {
@@ -566,6 +574,9 @@ func (a *app) deskView(c *ui.Context) {
 		})
 		a.deskControls(c, look, over)
 	})
+	if runtime.GOOS == "linux" && a.deskWin != nil {
+		a.updateDeskInput(look.pill.A > 0)
+	}
 	// Drawn again when what it shows changes, not on a clock: a window
 	// over a game that draws all the time takes frames from it.
 	if pl.Playing() && len(lines) > 0 {
@@ -1007,7 +1018,7 @@ func (a *app) deskTools(c *ui.Context, look deskLook, shown bool) {
 		if k <= 0.002 {
 			continue
 		}
-		holder.Children(func() { a.deskToolsBar(c, look, side, on, k, style, size, fade) })
+		holder.Children(func() { a.deskToolsBar(c, look, side, on && shown, k, style, size, fade) })
 	}
 }
 
@@ -1018,7 +1029,9 @@ var deskToolsOutEase = ui.CubicBezier(0.4, 0, 1, 1)
 // in, on, or goes: in on a soft spring, a little past and back, and out
 // quicker, all at once with motion off.
 func (a *app) deskToolsIn(e ui.Element, on bool) float32 {
-	if a.motion == motionOff {
+	// On Linux retire the animation with its native hit region. Re-entry
+	// starts from zero even if the window got no more frames after leave.
+	if a.motion == motionOff || (runtime.GOOS == "linux" && !on) {
 		return e.Jump("in", b2f(on))
 	}
 	if on {
