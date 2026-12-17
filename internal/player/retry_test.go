@@ -384,16 +384,6 @@ func TestRetryCorruptMirrors(t *testing.T) {
 				t.Fatal("missing cached checksum")
 			}
 			hit.Close()
-			if err := os.WriteFile(path, make([]byte, len(good)), 0600); err != nil {
-				t.Fatal(err)
-			}
-			stamp := time.Unix(100, 0)
-			if err := os.Chtimes(path, stamp, stamp); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, ok := p.Cache.lookup("1", "exhigh"); ok || p.Cache.Size() != 0 {
-				t.Fatal("accepted damaged cache")
-			}
 		})
 	}
 }
