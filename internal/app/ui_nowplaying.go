@@ -169,6 +169,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 
 	root := ui.Box(c.Key("now-playing")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.Hex("#0b0b0d")).TextColor(white)
+	grayText(root)
 	artOpacity := float32(1)
 	if a.settings.GlobalGlass && c.Vibrancy() {
 		root.Background(ui.Transparent)
