@@ -1506,6 +1506,13 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			})
 		})
 	}
+	if runtime.GOOS == "windows" {
+		k.group("显示", func() {
+			k.row("兼容显示模式", "画面发灰发绿、颜色错乱或花屏时打开（多见于部分 NVIDIA 驱动）：窗口改用传统方式显示，背景没有 Mica 效果。重启 Cloudy 后生效", func() {
+				k.toggle("compat-display", "兼容显示模式", &s.CompatDisplay, false, nil)
+			})
+		})
+	}
 	k.group("任务栏与系统媒体", func() {
 		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
 			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)

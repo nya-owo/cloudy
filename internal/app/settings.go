@@ -466,6 +466,10 @@ type settings struct {
 	// keeping how they were, to put back as it is turned off again.
 	PowerSaver  bool          `json:"powerSaver,omitempty"`
 	SaverBefore *savedEffects `json:"saverBefore,omitempty"`
+	// CompatDisplay presents the windows the older way on Windows (bitblt
+	// rather than flip), from the next start: around drivers that showed
+	// the content grey and green, colors wrong (#306).
+	CompatDisplay bool `json:"compatDisplay,omitempty"`
 
 	path    string // where they were loaded from, and are saved to
 	pathErr error  // startup could not locate the profile, unlike deliberately unsaved defaults

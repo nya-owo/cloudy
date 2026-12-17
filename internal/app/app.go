@@ -545,6 +545,7 @@ func Run() error {
 			a.settings.UpdateChecks = false
 			a.settings.Volume = isolatedVolume()
 		}
+		applyCompatDisplay(a.settings)
 		a.sideFold()
 		ui.SetIgnoreReduceMotion(a.settings.IgnoreSystemMotion)
 		a.applyUpdateSource()
