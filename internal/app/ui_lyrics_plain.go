@@ -3,7 +3,7 @@ package app
 import (
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // plainLyrics shows lyrics without times, as a file's tags may carry them

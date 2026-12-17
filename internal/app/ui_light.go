@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // Now Playing's glow (settings.NpLight), kept as faint as iOS keeps its

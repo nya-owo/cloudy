@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // latentRun steps a latentState for secs seconds at fps frames a second,

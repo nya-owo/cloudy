@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // cacheFolderName is the folder the songs are kept in, inside one the

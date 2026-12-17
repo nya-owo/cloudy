@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/cloudmark"
+	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
 // Where the app's source is, as the AGPL asks of a modified version, and what

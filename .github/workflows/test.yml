@@ -8,17 +8,18 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    # claude/plugin-* are the plugin split's work branches, checked as they go.
+    branches: [main, 'claude/plugin-*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A push to a pull request ends the run of what it replaces. Each commit on
-# main keeps its own.
+# A push to a pull request or a work branch ends the run of what it
+# replaces. Each commit on main keeps its own.
 concurrency:
-  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: test-${{ (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') && github.ref || github.run_id }}
   cancel-in-progress: true
 
 defaults:

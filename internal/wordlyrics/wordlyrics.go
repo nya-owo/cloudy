@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // A Song is what the lyrics are looked up by.

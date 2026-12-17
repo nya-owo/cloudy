@@ -10,9 +10,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/automix"
-	"netease-music-mygo/internal/player"
-	"netease-music-mygo/internal/speech"
+	"github.com/nya-owo/cloudy/internal/automix"
+	"github.com/nya-owo/cloudy/internal/player"
+	"github.com/nya-owo/cloudy/internal/speech"
 )
 
 // The models of smart transitions' full tier (#394): downloaded on the

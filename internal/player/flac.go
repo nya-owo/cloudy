@@ -13,7 +13,8 @@ import (
 
 	// The library's frames, made to decode into the buffers of the frame
 	// before: its own made new ones for every frame.
-	frame "netease-music-mygo/internal/flacframe"
+
+	frame "github.com/nya-owo/cloudy/internal/flacframe"
 )
 
 // flacStream decodes a FLAC download for package audio: the lossless and

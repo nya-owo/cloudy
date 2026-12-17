@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // What a listener's membership cannot play is locked, and only once NetEase
@@ -14,7 +14,7 @@ func TestQualityLockedByMembership(t *testing.T) {
 	if a.levelLocked("exhigh") != "" || a.levelLocked("lossless") == "" || a.levelLocked("jymaster") == "" {
 		t.Error("signed out: lossy open, lossless and 超清母带 locked")
 	}
-	a.profile = &netease.Profile{UserID: 1}
+	a.profile = &music.Account{ID: "1"}
 	a.vipKnown = false
 	if a.levelLocked("jymaster") != "" {
 		t.Error("locked before NetEase said what is held")
@@ -23,15 +23,15 @@ func TestQualityLockedByMembership(t *testing.T) {
 	if a.levelLocked("hires") == "" || a.levelLocked("higher") != "" {
 		t.Error("no membership: Hi-Res open or 较高 locked")
 	}
-	a.vip = []netease.Membership{{Name: "黑胶VIP"}}
+	a.vip = []music.MemberPlan{{Name: "黑胶VIP"}}
 	if a.levelLocked("lossless") != "" || a.levelLocked("jymaster") == "" {
 		t.Error("黑胶VIP: lossless locked or 超清母带 open")
 	}
-	a.vip = []netease.Membership{{Name: "黑胶SVIP"}}
+	a.vip = []music.MemberPlan{{Name: "黑胶SVIP"}}
 	if a.levelLocked("jymaster") != "" || a.levelLocked("hires") != "" {
 		t.Error("黑胶SVIP: something locked")
 	}
-	a.vip = []netease.Membership{{Name: "音乐包"}}
+	a.vip = []music.MemberPlan{{Name: "音乐包"}}
 	if a.levelLocked("lossless") == "" {
 		t.Error("音乐包 opened lossless")
 	}
@@ -47,15 +47,15 @@ func TestQualityLockedByMembership(t *testing.T) {
 // menu still does.
 func TestCloudSongQualityOpen(t *testing.T) {
 	a := newTestApp()
-	a.profile = &netease.Profile{UserID: 1}
+	a.profile = &music.Account{ID: "1"}
 	a.vipKnown, a.vip = true, nil
-	cloud := &netease.Track{ID: 1, Privilege: &netease.Privilege{ID: 1, Pl: 320000, Cs: true}}
+	cloud := new(withRights(fixtureSong(1), 0, &fixturePrivilege{ID: 1, Pl: 320000, Cs: true}))
 	for _, act := range a.qualityAction(cloud).sub[0] {
 		if act.locked != "" || act.tag != "" {
 			t.Errorf("cloud song: %s locked %q, tagged %q", act.label, act.locked, act.tag)
 		}
 	}
-	other := &netease.Track{ID: 2, Privilege: &netease.Privilege{ID: 2, Pl: 320000, St: 0}}
+	other := new(withRights(fixtureSong(2), 0, &fixturePrivilege{ID: 2, Pl: 320000, St: 0}))
 	locked := 0
 	for _, act := range a.qualityAction(other).sub[0] {
 		if act.locked != "" {

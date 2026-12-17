@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 type fakeFinder struct{ closed bool }

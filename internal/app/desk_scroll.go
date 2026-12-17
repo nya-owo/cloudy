@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // A line too long for the desktop lyrics' room, even smaller, slides along

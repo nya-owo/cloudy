@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The pages of the home page's calendar beyond the daily card and 风格推荐:
@@ -116,11 +116,13 @@ func (a *app) deckSetOrder(order []deckPage) {
 func (a *app) deckHas(pg deckPage) bool {
 	switch pg {
 	case deckDaily:
-		return len(a.daily) > 0
+		return accountExtensions().Discover != nil && len(a.daily) > 0
 	case deckStyle:
-		return a.styleCardShown()
-	case deckFM, deckRadar:
-		return a.profile != nil
+		return a.profile != nil && accountExtensions().Discover != nil && a.styleCardShown()
+	case deckFM:
+		return a.profile != nil && accountExtensions().Radio != nil
+	case deckRadar:
+		return a.profile != nil && accountExtensions().Discover != nil && hasRadars()
 	case deckWeek:
 		if a.profile == nil {
 			return false
@@ -136,20 +138,19 @@ func (a *app) deckCover(pg deckPage) string {
 	switch pg {
 	case deckDaily:
 		if len(a.daily) > 0 {
-			return a.daily[0].Album.PicURL
+			return a.daily[0].Album.ImageURL
 		}
 	case deckStyle:
-		return styleCover(a.style.songs.Songs)
+		return styleCover(a.style.songs.Tracks)
 	case deckFM:
 		if tr := a.fmPlaying(); tr != nil {
-			return tr.Album.PicURL
+			return tr.Album.ImageURL
 		}
 	case deckRadar:
-		pl := a.radar.lists[radars[0].id]
-		return pl.Cover()
+		return a.radarCover(radars[0])
 	case deckWeek:
 		if r, _ := a.deckWeekReport(time.Now()); len(r.songs) > 0 {
-			return r.songs[0].Track.Album.PicURL
+			return r.songs[0].Track.Album.ImageURL
 		}
 	}
 	return ""
@@ -159,7 +160,7 @@ func (a *app) deckCover(pg deckPage) string {
 func (a *app) deckTint(pg deckPage) ui.Color {
 	var art *artwork
 	if url := a.deckCover(pg); url != "" {
-		art = a.art.get(netease.Sized(url, 600), true)
+		art = a.art.get(sizedImage(url, 600), true)
 	}
 	_, rich, _ := deckColors(art, a.pageTone())
 	return rich
@@ -187,7 +188,7 @@ func (a *app) deckSheet(c *ui.Context, pg deckPage, back bool, cover string, ope
 	}
 	var art *artwork
 	if cover != "" {
-		art = a.art.get(netease.Sized(cover, 600), true)
+		art = a.art.get(sizedImage(cover, 600), true)
 	}
 	still := c.Preferences().ReduceMotion
 	card := ui.ButtonBase(c.Key(deckID(pg))).Height(dailyHeight).Radius(dailyRadius).FocusRing(false).Label(deckName(pg)).TextColor(white)
@@ -256,7 +257,7 @@ func (a *app) deckCoverArt(c *ui.Context, key, url string, icon *ui.SVG, hovered
 }
 
 // fmPlaying is the song the personal FM plays, if it plays.
-func (a *app) fmPlaying() *netease.Track {
+func (a *app) fmPlaying() *music.Track {
 	radio := a.pl.Radio()
 	if strings.HasPrefix(radio, "fm:") || isRoam(radio) {
 		return a.pl.Current()
@@ -271,7 +272,7 @@ func (a *app) fmSheet(c *ui.Context, back bool) {
 	tr := a.fmPlaying()
 	cover := ""
 	if tr != nil {
-		cover = tr.Album.PicURL
+		cover = tr.Album.ImageURL
 	}
 	wide := a.deckInner(c) >= 620
 	a.deckSheet(c, deckFM, back, cover, func() { a.open(route{page: pageFM}) }, func() {
@@ -322,9 +323,9 @@ func (a *app) fmSheet(c *ui.Context, back bool) {
 // opening its playlist. The rest of it opens 私人雷达's playlist.
 func (a *app) radarSheet(c *ui.Context, back bool) {
 	r := radars[0]
-	pl := a.radar.lists[r.id]
+	pl, ref, cover := a.radar.lists[r.id], accountRef(r.id), a.radarCover(r)
 	inner := a.deckInner(c)
-	a.deckSheet(c, deckRadar, back, pl.Cover(), func() { a.open(route{page: pagePlaylist, id: r.id}) }, func() {
+	a.deckSheet(c, deckRadar, back, cover, func() { a.open(route{page: pagePlaylist, ref: ref}) }, func() {
 		deckLabel(c, iconRadar, "私人雷达 · 每天更新")
 		title, sub := radarTitle(r, pl), r.desc
 		if title == sub {
@@ -334,19 +335,18 @@ func (a *app) radarSheet(c *ui.Context, back bool) {
 		ui.Text(c, sub).FontSize(13).TextColor(white.Alpha(0.8)).MaxLines(1)
 		ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Children(func() {
 			if pillButton(c.Key("play"), iconPlay, "播放", white, ui.Hex("#1d1d1f")).Clicked() {
-				a.loadPlaylist(r.id, true)
+				a.loadPlaylist(ref, true)
 			}
 		})
 	}, func(hovered bool) {
 		if inner >= 1040 {
 			ui.Row(c.Key("more")).Gap(14).Shrink(0).Children(func() {
 				for _, o := range radars[1:5] {
-					opl := a.radar.lists[o.id]
 					b := ui.ButtonBase(c.Key(o.id)).Column().Width(72).Gap(6).AlignItems(ui.Center).FocusRing(false).Label(o.name)
 					up := b.AnimateTo("up", b2f(b.Hovered()), ui.Snappy)
 					b.Children(func() {
 						ui.Box(c).Size(72, 72).Radius(14).Shadow(0, 8, 18, -6, ui.RGBA(0, 0, 0, 0.4)).Translate(0, -3*up).Children(func() {
-							if url := opl.Cover(); url != "" {
+							if url := a.radarCover(o); url != "" {
 								a.coverFill(c, url, 200, 14)
 							} else {
 								ui.Box(c).Fill().Radius(14).Background(white.Alpha(0.12))
@@ -355,16 +355,16 @@ func (a *app) radarSheet(c *ui.Context, back bool) {
 						ui.Text(c, strings.TrimSuffix(o.name, "雷达")+"雷达").FontSize(11.5).FontWeight(600).TextColor(white.Alpha(0.7 + 0.3*up)).SingleLine()
 					})
 					if b.Clicked() {
-						a.open(route{page: pagePlaylist, id: o.id})
+						a.open(route{page: pagePlaylist, ref: accountRef(o.id)})
 					}
 				}
 			})
 		}
 		switch {
 		case inner >= 620:
-			a.deckCoverArt(c, "radar-cover", pl.Cover(), iconRadar, hovered, 150)
+			a.deckCoverArt(c, "radar-cover", cover, iconRadar, hovered, 150)
 		case inner >= deckSmallMin:
-			a.deckCoverArt(c, "radar-cover", pl.Cover(), iconRadar, hovered, deckSmallCover)
+			a.deckCoverArt(c, "radar-cover", cover, iconRadar, hovered, deckSmallCover)
 		}
 	})
 }

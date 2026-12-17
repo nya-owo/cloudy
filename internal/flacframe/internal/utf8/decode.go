@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"netease-music-mygo/internal/flacframe/internal/ioutilx"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/ioutilx"
 )
 
 const (

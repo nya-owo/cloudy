@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"time"
 
-	"netease-music-mygo/internal/onnx"
+	"github.com/nya-owo/cloudy/internal/onnx"
 )
 
 // The helper is Cloudy itself started with HelperFlag: it reads requests

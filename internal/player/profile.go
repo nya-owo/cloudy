@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"netease-music-mygo/internal/automix"
-	"netease-music-mygo/internal/beat"
+	"github.com/nya-owo/cloudy/internal/automix"
+	"github.com/nya-owo/cloudy/internal/beat"
 )
 
 // What a smart transition knows of the two songs it joins, beyond where

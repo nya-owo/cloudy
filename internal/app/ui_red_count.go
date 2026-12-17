@@ -1,42 +1,57 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"netease-music-mygo/internal/netease"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
-var fetchRedCount = netease.SongRedCount
+// fetchRedCount asks the song's source how many like it; tests replace it.
+var fetchRedCount = func(ref music.Ref) (music.RedCount, error) {
+	info := sourceExtensions(ref).SongInfo
+	if info == nil {
+		return music.RedCount{}, music.ErrUnsupported
+	}
+	ctx, cancel := sourceContext()
+	defer cancel()
+	n, err := info.RedCount(ctx, ref.ID)
+	if err != nil || n == nil {
+		return music.RedCount{}, cmp.Or(err, music.ErrUnavailable)
+	}
+	return *n, nil
+}
 
 type redCountState struct {
-	value       netease.RedCount
+	value       music.RedCount
 	known, busy bool
 	failed      bool
 	at          time.Time
 }
 
 // Refresh a count without removing its last successful value from the UI.
-func (a *app) redCountChanged(id int64) {
-	if s := a.redCounts[id]; s != nil {
+func (a *app) redCountChanged(ref music.Ref) {
+	if s := a.redCounts[ref]; s != nil {
 		s.at = time.Time{}
 	}
 }
 
 // askRedCount shares the current song's count between the bar and playback
 // page. Ordinary list rows do not fetch counts.
-func (a *app) askRedCount(id int64) *redCountState {
+func (a *app) askRedCount(ref music.Ref) *redCountState {
 	if a.redCounts == nil {
-		a.redCounts = map[int64]*redCountState{}
+		a.redCounts = map[music.Ref]*redCountState{}
 	}
-	s := a.redCounts[id]
+	s := a.redCounts[ref]
 	if s == nil {
 		if len(a.redCounts) >= 128 {
 			clear(a.redCounts)
 		}
 		s = &redCountState{}
-		a.redCounts[id] = s
+		a.redCounts[ref] = s
 	}
 	gap := time.Minute
 	if s.known && !s.failed {
@@ -48,19 +63,19 @@ func (a *app) askRedCount(id int64) *redCountState {
 	s.busy, s.at = true, time.Now()
 	gen := a.accountGen
 	go func() {
-		value, err := fetchRedCount(id)
+		value, err := fetchRedCount(ref)
 		a.post(func() {
-			if gen != a.accountGen || a.redCounts[id] != s {
+			if gen != a.accountGen || a.redCounts[ref] != s {
 				return
 			}
-			a.redCountAnswered(id, s, value, err)
+			a.redCountAnswered(ref, s, value, err)
 		})
 	}()
 	return s
 }
 
-func (a *app) redCountAnswered(id int64, s *redCountState, value netease.RedCount, err error) {
-	if a.redCounts[id] != s {
+func (a *app) redCountAnswered(ref music.Ref, s *redCountState, value music.RedCount, err error) {
+	if a.redCounts[ref] != s {
 		return
 	}
 	s.busy = false
@@ -70,19 +85,19 @@ func (a *app) redCountAnswered(id int64, s *redCountState, value netease.RedCoun
 	}
 }
 
-func (a *app) likeCountButton(c *ui.Context, tr *netease.Track, size float32, color ui.Color) ui.Element {
+func (a *app) likeCountButton(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
 	return a.countedHeart(c, tr, size, color, true)
 }
 
 // countedHeart can put the count in its tooltip only, without reserving
 // empty space for it in a narrow player bar.
-func (a *app) countedHeart(c *ui.Context, tr *netease.Track, size float32, color ui.Color, showCount bool) ui.Element {
+func (a *app) countedHeart(c *ui.Context, tr *music.Track, size float32, color ui.Color, showCount bool) ui.Element {
 	// A downloaded song, or a file found on NetEase, counts as NetEase's
 	// song does: its count is the song's.
-	if heartless(tr) || tr.ProgramID != 0 {
+	if heartless(tr) || tr.IsEpisode() {
 		return a.likeButton(c, tr, size, color)
 	}
-	s := a.askRedCount(tr.ID)
+	s := a.askRedCount(tr.Ref())
 	red := a.heartRed()
 	shade := color
 	if a.isLiked(tr) {

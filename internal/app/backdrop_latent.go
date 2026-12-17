@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // 隐现 (latent) is a scene of the living backdrop after Folia's of that

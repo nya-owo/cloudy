@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"github.com/nya-owo/cloudy/internal/plugin"
 )
 
 // The update check and the install, which tests swap: they need a build
@@ -66,12 +68,15 @@ func updateSources() []struct{ source, label string } {
 func (a *app) applyUpdateSource() {
 	switch src := a.settings.UpdateSource; {
 	case src == "github":
+		plugin.SetMirrors()
 		mygo.Updater.SetMirrors()
 		mygo.Updater.SetMirrorsOnly(false)
 	case src != "" && slices.Contains(updateMirrors, src):
+		plugin.SetMirrors(src)
 		mygo.Updater.SetMirrors(src)
 		mygo.Updater.SetMirrorsOnly(true)
 	default:
+		plugin.SetMirrors(updateMirrors...)
 		mygo.Updater.SetMirrors(updateMirrors...)
 		mygo.Updater.SetMirrorsOnly(false)
 	}
@@ -226,10 +231,6 @@ func (a *app) autoCheckUpdates() {
 	// Let the app open, and the first page load, before asking GitHub.
 	time.Sleep(12 * time.Second)
 	a.post(func() {
-		// Not while the listener is asked which channel to look on: the
-		// next launch does.
-		if !a.channel.asking {
-			a.startCheck(true)
-		}
+		a.startCheck(true)
 	})
 }

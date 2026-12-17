@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"netease-music-mygo/internal/onnx"
+	"github.com/nya-owo/cloudy/internal/onnx"
 )
 
 // beatModel runs Beat This!.

@@ -22,8 +22,8 @@ import (
 	"github.com/egoist/mygo/audio"
 	gomp3 "github.com/hajimehoshi/go-mp3"
 
-	"netease-music-mygo/internal/beat"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/beat"
+	"github.com/nya-owo/cloudy/internal/diag"
 )
 
 // A download fetches a song as it plays: readers wait for the bytes they
@@ -69,6 +69,7 @@ type download struct {
 	// song, and jumpFails counts the connections ahead that failed.
 	base      context.Context
 	url       string
+	headers   map[string]string // the source asks the song to be fetched with
 	ahead     *fetcher
 	a0, a1    int64
 	noJump    bool
@@ -123,12 +124,13 @@ const (
 	slowMax     = 4
 )
 
-// startDownload fetches url, of size bytes if known, into part, a file
-// that keep keeps once it has all come in: or into memory, without one.
-func startDownload(url string, size int64, part *os.File,
+// startDownload fetches url, with headers, of size bytes if known, into
+// part, a file that keep keeps once it has all come in: or into memory,
+// without one.
+func startDownload(url string, headers map[string]string, size int64, part *os.File,
 	keep func(string, int64) (string, bool), settle func(string)) *download {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &download{size: size, cancel: cancel, users: 2, base: ctx, url: url}
+	d := &download{size: size, cancel: cancel, users: 2, base: ctx, url: url, headers: headers}
 	d.cond.L = &d.mu
 	switch {
 	case part != nil:
@@ -312,7 +314,9 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 			finish(err)
 			return
 		}
-		req.Header.Set("User-Agent", netease.UserAgent)
+		for k, v := range d.headers {
+			req.Header.Set(k, v)
+		}
 		want := http.StatusOK
 		if at > 0 {
 			req.Header.Set("Range", "bytes="+strconv.FormatInt(at, 10)+"-")
@@ -997,7 +1001,7 @@ func (d *download) starved(pos int64) {
 	if d.slowCuts >= slowMax || (f == d.head && n > 0 && d.noJump) {
 		if !d.slowGivenUp {
 			d.slowGivenUp = true
-			netease.DiagNote("STREAM slow: %.0f KB/s for a song of %.0f KB/s at %d/%d bytes, host=%s; not reconnecting again", rate/1024, need/1024, pos, d.size, urlHost(d.url))
+			diag.Note("STREAM slow: %.0f KB/s for a song of %.0f KB/s at %d/%d bytes, host=%s; not reconnecting again", rate/1024, need/1024, pos, d.size, urlHost(d.url))
 		}
 		return
 	}
@@ -1011,7 +1015,7 @@ func (d *download) starved(pos int64) {
 	if f != d.head {
 		which = "ahead"
 	}
-	netease.DiagNote("STREAM slow: %.0f KB/s for a song of %.0f KB/s, %d starves in %.1fs at %d/%d bytes, host=%s; reconnecting %s (%d/%d)",
+	diag.Note("STREAM slow: %.0f KB/s for a song of %.0f KB/s, %d starves in %.1fs at %d/%d bytes, host=%s; reconnecting %s (%d/%d)",
 		rate/1024, need/1024, slowStarves, took, pos, d.size, urlHost(d.url), which, d.slowCuts, slowMax)
 	f.req(errSlowConnection)
 }

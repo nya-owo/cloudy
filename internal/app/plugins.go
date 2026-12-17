@@ -1,0 +1,341 @@
+package app
+
+import (
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo"
+
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/plugin"
+)
+
+// All methods below are called on the UI thread. Only the worker touches disk.
+type installedPlugin struct {
+	Info                     music.Info
+	Manifest                 plugin.Manifest
+	Permissions              plugin.Permissions
+	Granted, Active, Checked bool
+	Update                   *plugin.Release
+}
+
+func (a *app) pluginList() []installedPlugin {
+	var list []installedPlugin
+	for id, p := range a.plugins.installed {
+		rel, checked := a.plugins.updates[id]
+		list = append(list, installedPlugin{p.Info(), p.Manifest(), p.Permissions(), p.Granted(), pluginActive(p), checked, rel})
+	}
+	slices.SortFunc(list, func(a, b installedPlugin) int { return strings.Compare(a.Info.ID, b.Info.ID) })
+	return list
+}
+
+var errPluginBusy = errors.New("插件管理正在忙或尚未就绪")
+var errReservedSource = errors.New("只有认领网易云的官方插件可以使用 netease 标识")
+
+// Return a closure for changes to the app, including recovery after a failed swap.
+func (a *app) pluginJob(work func() (func(), error)) error {
+	m := &a.plugins
+	if m.busy || m.installed == nil {
+		return errPluginBusy
+	}
+	m.busy, m.err = true, nil
+	go func() {
+		finish, err := work()
+		a.post(func() {
+			m.busy, m.err = false, err
+			if finish != nil {
+				finish()
+				a.refreshPluginPlayer()
+			}
+			a.consumePluginLink()
+			a.tryOfficialUpdate()
+		})
+	}()
+	return nil
+}
+
+func (a *app) pluginLink(link string) {
+	if isolatedProfile {
+		return
+	}
+	repo, err := plugin.ParseInstallLink(link)
+	if err != nil {
+		return
+	}
+	m := &a.plugins
+	if m.pending != nil || m.link != "" || (m.busy && m.installed != nil) {
+		return
+	}
+	m.link = repo
+	a.consumePluginLink()
+}
+
+func (a *app) consumePluginLink() {
+	m := &a.plugins
+	if m.link == "" || m.busy || m.installed == nil || m.pending != nil {
+		return
+	}
+	repo := m.link
+	m.link = ""
+	if err := a.preparePluginRepo(repo); err != nil {
+		m.err = err
+	}
+}
+
+func (a *app) preparePluginRepo(input string) error {
+	repo, err := plugin.ParseRepo(input)
+	if err != nil {
+		return err
+	}
+	return a.preparePlugin("", func(dir string) (*plugin.Pending, error) { return plugin.Fetch(repo, dir) })
+}
+
+func (a *app) preparePluginPath(path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("请选择插件目录或 zip 文件")
+	}
+	return a.preparePlugin("", func(dir string) (*plugin.Pending, error) { return plugin.Open(path, dir) })
+}
+
+func (a *app) preparePluginUpdate(id string) error {
+	rel := a.plugins.updates[id]
+	if rel == nil {
+		return errors.New("没有可用更新")
+	}
+	return a.preparePlugin(id, func(dir string) (*plugin.Pending, error) { return plugin.FetchRelease(rel, dir) })
+}
+
+func (a *app) preparePlugin(expected string, fetch func(string) (*plugin.Pending, error)) error {
+	m := &a.plugins
+	if m.pending != nil {
+		return errPluginBusy
+	}
+	return a.pluginJob(func() (func(), error) {
+		p, err := fetch(m.dir)
+		if err != nil {
+			return nil, err
+		}
+		id := p.Manifest.ID
+		switch {
+		case expected != "" && expected != id:
+			err = errors.New("更新的插件标识与已装版本不一致")
+		case id == accountSource && (!p.Official || p.Manifest.Cloudy.Claims != accountSource):
+			err = errReservedSource
+		case m.installed[id] != nil && filepath.Clean(m.installed[id].Dir()) != filepath.Join(m.dir, id):
+			err = errors.New("已装插件的目录名与标识不一致")
+		case m.installed[id] != nil && m.installed[id].Info().Official && !p.Official:
+			err = errors.New("不能用未签名的版本替换官方插件")
+		default:
+			err = p.Check(m.dir)
+		}
+		if err != nil {
+			p.Discard()
+			return nil, err
+		}
+		return func() {
+			m.pending = p
+			if expected == accountSource && p.Official && p.Repo == netEaseRepo && officialOrigin(m.installed[id]) {
+				m.autoUpdate = false
+				if err := a.confirmPlugin(p, true); err != nil {
+					m.err = err
+				}
+			}
+		}, nil
+	})
+}
+
+// Only the exact proposal the listener saw can be accepted.
+func (a *app) confirmPlugin(p *plugin.Pending, accept bool) error {
+	m := &a.plugins
+	if m.busy || m.installed == nil || p == nil || m.pending != p {
+		return errPluginBusy
+	}
+	m.pending = nil
+	if !accept {
+		go p.Discard()
+		a.consumePluginLink()
+		a.tryOfficialUpdate()
+		return nil
+	}
+	id := p.Manifest.ID
+	old := m.installed[id]
+	return a.pluginJob(func() (func(), error) {
+		if old != nil {
+			old.StopAndWait()
+		}
+		err := p.Install(m.dir)
+		if err != nil && old == nil {
+			return nil, err
+		}
+		// Install rolls back on failure. Reload even then: old is already closed.
+		return a.reloadPlugin(id, filepath.Join(m.dir, id), err)
+	})
+}
+
+func (a *app) reloadPlugin(id, path string, prior error) (func(), error) {
+	m := &a.plugins
+	next, err := plugin.Load(path, m.data, m.host)
+	return func() {
+		delete(m.updates, id)
+		if err == nil {
+			m.installed[id] = next
+		} else {
+			delete(m.installed, id)
+		}
+		a.refreshPluginPages(id)
+		if id == accountSource {
+			if _, missing := sources.Of(accountRef("")); missing != nil {
+				a.signedIn(nil)
+			} else if a.profile == nil {
+				// Installed just now: sign in with the login it took
+				// over, and load the home page from it.
+				a.boot()
+			}
+		}
+	}, errors.Join(prior, err)
+}
+
+func (a *app) removePlugin(id string, clearLogin bool) error {
+	m := &a.plugins
+	if m.pending != nil {
+		return errPluginBusy
+	}
+	p := m.installed[id]
+	if p == nil {
+		return music.ErrNoSource
+	}
+	active := pluginActive(p)
+	return a.pluginJob(func() (func(), error) {
+		if err := p.Remove(mygo.Shell.TrashItem); err != nil {
+			return a.reloadPlugin(id, p.Dir(), err)
+		}
+		var cleanup error
+		if clearLogin {
+			cleanup = p.ClearData()
+		}
+		return func() {
+			if a.pluginUI.detail == id {
+				a.pluginUI.detail = ""
+			}
+			delete(m.installed, id)
+			delete(m.updates, id)
+			a.refreshPluginPages(id)
+			if active && id == accountSource {
+				a.signedIn(nil)
+			}
+		}, cleanup
+	})
+}
+
+func (a *app) checkPluginUpdate(id string) error {
+	m := &a.plugins
+	p := m.installed[id]
+	if p == nil {
+		return music.ErrNoSource
+	}
+	return a.pluginJob(func() (func(), error) {
+		rel, err := p.CheckUpdate()
+		if err != nil {
+			return nil, err
+		}
+		return func() { a.pluginChecked(id, p, rel) }, nil
+	})
+}
+
+func (a *app) grantPlugin(id string, on bool) error {
+	p := a.plugins.installed[id]
+	if p == nil {
+		return music.ErrNoSource
+	}
+	return a.pluginJob(func() (func(), error) { return nil, p.Grant(on) })
+}
+
+func (a *app) pluginSetting(id, key string) string {
+	if p := a.plugins.installed[id]; p != nil {
+		return p.Setting(key)
+	}
+	return ""
+}
+
+func (a *app) setPluginSetting(id, key, value string) error {
+	p := a.plugins.installed[id]
+	if p == nil || !pluginActive(p) {
+		return music.ErrNoSource
+	}
+	return a.pluginJob(func() (func(), error) { return nil, p.SetSetting(key, value) })
+}
+
+// Checking releases must not block adding or removing plugins.
+func (a *app) checkInstalledPlugins() {
+	for id, p := range a.plugins.installed {
+		if p.Repository() == "" {
+			continue
+		}
+		go func() {
+			rel, err := p.CheckUpdate()
+			if err == nil {
+				a.post(func() { a.pluginChecked(id, p, rel) })
+			}
+		}()
+	}
+}
+
+func officialOrigin(p *plugin.Plugin) bool {
+	return p != nil && p.Repository() == netEaseRepo && claimsNetEase(p.Info(), p.Manifest())
+}
+
+func (a *app) pluginChecked(id string, p *plugin.Plugin, rel *plugin.Release) {
+	m := &a.plugins
+	if m.installed[id] != p {
+		return
+	}
+	m.updates[id] = rel
+	if id == accountSource {
+		m.autoUpdate = rel != nil && rel.Repo == netEaseRepo && officialOrigin(p)
+		a.tryOfficialUpdate()
+	}
+}
+
+func (a *app) tryOfficialUpdate() {
+	m := &a.plugins
+	if !m.autoUpdate || m.busy || m.pending != nil {
+		return
+	}
+	m.autoUpdate = false
+	if officialOrigin(m.installed[accountSource]) && m.updates[accountSource] != nil {
+		if err := a.preparePluginUpdate(accountSource); err != nil {
+			m.err = err
+		}
+	}
+}
+
+// Public page caches contain opaque IDs that cannot follow a different provider.
+func (a *app) refreshPluginPages(id string) {
+	if a.comments.source == id {
+		a.comments = commentState{}
+	}
+	if a.more.social.cs.source == id {
+		a.more.social.cs = commentState{}
+	}
+	if id == accountSource && (a.profile == nil || !installedSource(id)) {
+		return
+	}
+	a.podcastTab = &podcastTab{}
+	if a.route.page == pagePodcasts {
+		a.loadPodcastTab()
+	}
+	if id == accountSource || publicSource("charts") != accountSource {
+		a.charts = nil
+		a.loadHome()
+	}
+	for r := range a.searches {
+		if r.searchSource() == id {
+			delete(a.searches, r)
+		}
+	}
+	if a.route.page == pageSearch && a.route.searchSource() == id && installedSource(id) {
+		a.loadSearch(a.route, true)
+	}
+}

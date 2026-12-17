@@ -302,21 +302,23 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 		k.row("整行亮起", "打开后当前这一行整行一起亮起；关闭时跟唱高亮，唱到哪里亮到哪里（逐字）", func() {
 			k.toggle("np-words", "整行亮起", &s.NpWholeLines, false, nil)
 		})
-		k.row("其他来源逐字歌词", "网易云只有逐行歌词时，从 AMLL 歌词库或酷狗找逐字歌词", func() {
+		k.row("其他来源逐字歌词", "音源只有逐行歌词时，从 AMLL 歌词库或酷狗找逐字歌词", func() {
 			k.toggle("more-words", "其他来源逐字歌词", &s.MoreWords, false, func() { moreWordsOn.Store(s.MoreWords) })
 		})
 		k.row("隐藏制作信息", "不显示作词、作曲、编曲等行", func() {
 			k.toggle("hide-credits", "隐藏制作信息", &s.HideCredits, false, nil)
 		})
-		k.row("热评模式", "歌词处换成这首歌的热门评论，一条接一条地轮换", func() {
-			// Turned on, it shows them all along; those who had them in
-			// the quiet parts only keep that.
-			k.toggle("hot-comments", "热评模式", &s.HotComments, false, func() { s.HotAll = s.HotComments })
-		})
-		k.sub("仅在间奏时显示热评", "只在前奏、间奏与尾奏时显示热评，有歌词的地方照常显示歌词", s.HotComments, func() {
-			quiet := !s.HotAll
-			k.toggle("hot-quiet", "仅在间奏时显示热评", &quiet, false, func() { s.HotAll = !quiet })
-		})
+		if accountExtensions().Threads != nil {
+			k.row("热评模式", "歌词处换成这首歌的热门评论，一条接一条地轮换", func() {
+				// Turned on, it shows them all along; those who had them in
+				// the quiet parts only keep that.
+				k.toggle("hot-comments", "热评模式", &s.HotComments, false, func() { s.HotAll = s.HotComments })
+			})
+			k.sub("仅在间奏时显示热评", "只在前奏、间奏与尾奏时显示热评，有歌词的地方照常显示歌词", s.HotComments, func() {
+				quiet := !s.HotAll
+				k.toggle("hot-quiet", "仅在间奏时显示热评", &quiet, false, func() { s.HotAll = !quiet })
+			})
+		}
 		k.row("高清动态文字", "提升流光、云阶歌词放大和旋转时的清晰度，可能略微增加资源占用", func() {
 			k.toggle("stage-hires", "高清动态文字", &s.StageHiRes, false, nil)
 		})
@@ -667,7 +669,9 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 
 func (a *app) settingsHomePage(k *settingsKit) {
 	s := &a.settings
-	a.deckSettings(k)
+	if accountExtensions().Discover != nil {
+		a.deckSettings(k)
+	}
 	k.group("侧边栏", func() {
 		a.sideSettings(k)
 		k.rowOf(settingRow{label: "侧边栏大小", desc: "歌单、专辑的封面和文字大小",
@@ -685,12 +689,14 @@ func (a *app) settingsHomePage(k *settingsKit) {
 				a.changed()
 			}
 		})
-		k.row("列出全部歌单", "关闭时每组只列出前 8 个，其余在「我的主页」里", func() {
-			k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, func() { a.mineSidebar.expanded = nil })
-		})
-		k.row("歌单按最近播放排序", "「我喜欢的音乐」固定在最前，其余按在这台电脑上最近播放的先后排列；打开时不能拖动调整顺序", func() {
-			k.toggle("sidebar-recent", "侧边栏歌单按最近播放排序", &s.SidebarRecent, false, nil)
-		})
+		if accountExtensions().Library != nil {
+			k.row("列出全部歌单", "关闭时每组只列出前 8 个，其余在「我的主页」里", func() {
+				k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, func() { a.mineSidebar.expanded = nil })
+			})
+			k.row("歌单按最近播放排序", "「我喜欢的音乐」固定在最前，其余按在这台电脑上最近播放的先后排列；打开时不能拖动调整顺序", func() {
+				k.toggle("sidebar-recent", "侧边栏歌单按最近播放排序", &s.SidebarRecent, false, nil)
+			})
+		}
 	})
 }
 

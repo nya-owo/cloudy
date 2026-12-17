@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"netease-music-mygo/internal/speech"
+	"github.com/nya-owo/cloudy/internal/speech"
 )
 
 // The models download from a release of the app, gzipped, as the

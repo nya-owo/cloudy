@@ -3,7 +3,7 @@
 ## Code map
 
 - `main.go` starts `internal/app`. The UI is MyGo, an immediate-mode GPU framework: every frame is built again from the app's state.
-- `internal/netease`: the NetEase Cloud Music API (eapi encryption, login, playlists, song URLs, cloud drive). Pure Go but for `auth.go` (the keyring) and `eapi.go` (the device ID).
+- `internal/music`: what Cloudy knows of music whichever source it came from (Track, Ref{Source, ID}, Stream, Lyrics…), what a source does (`source.go`) and Cloudy's extensions (`ext.go`); `docs/plugins.md` is the contract plugins follow. Cloudy has no source of its own: `internal/plugin` runs source plugins, NetEase's being the official one (nya-owo/cloudy-netease).
 - `internal/lyrics`: parsing LRC and word-by-word lyrics, merging translations. `internal/local`: reading audio files' tags. `internal/download`: downloading a song with its tags, cover and lyrics.
 - `internal/player`: playback, the queue, streaming and the cache, fades, loudness, the system's media controls.
 - `internal/speech`: podcast captions, through sherpa-onnx loaded with purego. The C structs in `sherpa.go` mirror sherpa-onnx's layout: keep fields even when they look unused.
@@ -86,7 +86,7 @@ Cloudy can be operated by Claude Code and Codex through the `cloudy-dev` MCP ser
 
 **Keep the MCP in step with the app, which mostly takes nothing.** `ui_inspect`, `ui_input` and `ui_capture` reach every page, button and dialog by its label, so most changes need no MCP work at all. Only:
 
-- A command for what the interface does poorly or not at all (playback while the window is hidden, say): handle it in `automationAction` and list it in `automationActions` (`automation_actions.go`) with what it takes and what it does outside the window (sound, windows on the desktop, recording, the account). What it takes beyond the existing fields comes in `args`. A new page goes in `automationPages`, state worth reading back in `automationState`. The server learns commands and pages from hello: no server change, no rebuild. `TestAutomationActionsListed` keeps the list and the switch together.
+- A command for what the interface does poorly or not at all (playback while the window is hidden, say): handle it in `automationAction` and list it in `automationActions` (`automation_actions.go`) with what it takes and what it does outside the window (sound, windows on the desktop, recording, the account). What it takes beyond the existing fields comes in `args`. A new page goes in `automationPages`, state worth reading back in `automationState`. A command or page only some sources can do says what a source needs in `automationNeeds`: hello offers it with those sources alone, and the request is checked again before it acts. Things go by `source` and a string `id`, never a number. The server learns commands, pages and sources from hello: no server change, no rebuild. `TestAutomationActionsListed` keeps the list and the switch together.
 - Extend `mcp/verify-live.mjs` for a new command, page, window or dialog, and run it (it uses an isolated, signed-out Cloudy).
 - Bump `automationProtocol` on both sides only for a change an older server or app would misread: a field renamed, removed or changing meaning. Adding never bumps it.
 - Change `mcp/` only for the server's own tools and behaviour; then `node mcp/install.mjs` builds, installs and runs verify-live in one go. When the work moves to another worktree, point `-root` and `-gowork` of the registrations (Claude Code's user scope, `~/.codex/config.toml`) at it.

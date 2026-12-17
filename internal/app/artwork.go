@@ -17,8 +17,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/scene"
+	"github.com/nya-owo/cloudy/internal/scene"
 )
 
 // artwork is a cover, decoded and ready to draw, with what the player
@@ -232,7 +231,7 @@ func loadArtVia(disk *artDisk, url string, backdrop, sticker, animate bool) (*ar
 	b, kept := disk.read(url)
 	if !kept {
 		var err error
-		if b, err = netease.FetchLimited(url, limit); err != nil {
+		if b, err = fetchPictureLimited(url, limit); err != nil {
 			return nil, err
 		}
 	}
@@ -251,7 +250,7 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 	if sticker && isWebPSticker(b) {
 		return decodeWebPStickerFrames(b, 1)
 	}
-	if _, n := netease.LocalSize(url); n > 0 {
+	if _, n := pictureSize(url); n > 0 {
 		b = thumbnail(b, n)
 	}
 	bmp, img, err := decodeArt(b)
@@ -314,7 +313,7 @@ func decodeArt(b []byte) (*ui.Bitmap, image.Image, error) {
 }
 
 func fetchImage(url string) (image.Image, error) {
-	b, err := netease.Fetch(url)
+	b, err := fetchPicture(url)
 	if err != nil {
 		return nil, err
 	}

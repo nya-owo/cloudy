@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The comments of Now Playing have no tab of their own: the comments
@@ -28,7 +28,7 @@ func npDrawerWidth(w float32) float32 {
 
 // commentDrawer is the drawer of tr's comments, as far out as a.npDrawer
 // says, in a view w wide.
-func (a *app) commentDrawer(c *ui.Context, tr *netease.Track, w float32) {
+func (a *app) commentDrawer(c *ui.Context, tr *music.Track, w float32) {
 	if a.npDrawer <= 0.001 {
 		return
 	}

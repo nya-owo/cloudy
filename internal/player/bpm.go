@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"netease-music-mygo/internal/beat"
+	"github.com/nya-owo/cloudy/internal/beat"
 )
 
 // The tempo of what plays, heard by the beat follower of internal/beat: the

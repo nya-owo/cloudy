@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Panes are what floats over the app: menus, popovers, dialogs, toasts and
@@ -493,8 +495,8 @@ type menuRepeat struct {
 	n     int
 }
 
-// menuPlaylist keys a row that names the listener's playlist of that ID.
-type menuPlaylist int64
+// menuPlaylist keys a row that names the listener's playlist of that ref.
+type menuPlaylist music.Ref
 
 // How wide the icons of a menu's rows are: icons, and covers. A page of
 // covers puts the icons of its other rows in the middle of as wide a room,

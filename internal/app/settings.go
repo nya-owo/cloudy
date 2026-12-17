@@ -5,10 +5,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/egoist/mygo"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // settings are the listener's choices, kept in settings.json in the user
@@ -36,6 +39,9 @@ type settings struct {
 	// Quality is the level of the streams: standard, higher, exhigh,
 	// lossless or hires.
 	Quality string `json:"quality"`
+	// SourceQuality is the level of each other source's songs, by the
+	// source's own name for it: Quality is the account source's.
+	SourceQuality map[string]string `json:"sourceQuality,omitempty"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// Font is the font of the app's text (uiFonts): empty for the default.
@@ -163,6 +169,9 @@ type settings struct {
 	// GroupNoticed is set once the listener was told, at the first launch
 	// after an update, of the QQ group.
 	GroupNoticed bool `json:"groupNoticed,omitempty"`
+	// SourcesCalled is set once the board asked, at the first launch after
+	// an update, for help with sources.
+	SourcesCalled bool `json:"sourcesCalled,omitempty"`
 	// WallHall is the hall of the thanks wall the support page last showed;
 	// a later one, opened since, is shown arriving once.
 	WallHall int `json:"wallHall,omitempty"`
@@ -195,15 +204,15 @@ type settings struct {
 	// Zero is meaningful for both sliders, so keep it when saving.
 	LyricTilt   float64 `json:"lyricTilt"`
 	LyricBounce float64 `json:"lyricBounce"`
-	// LyricShift is how many milliseconds a song's lyrics run early, by its
-	// ID, where they don't keep time with it.
-	LyricShift map[int64]int `json:"lyricShift,omitempty"`
+	// LyricShift is how many milliseconds a song's lyrics run early, where
+	// they don't keep time with it.
+	LyricShift savedMap[int] `json:"lyricShift,omitempty"`
 	// SceneSong and SceneArtist are the group of sets 换景 sets a song in,
-	// as the listener chose it for the song or for its first artist, by
-	// their IDs: 0 安静, 1 复古纸感, 2 几何科技, 3 流行高能. A song's own
-	// comes first.
-	SceneSong   map[int64]int `json:"sceneSong,omitempty"`
-	SceneArtist map[int64]int `json:"sceneArtist,omitempty"`
+	// as the listener chose it for the song or for its first artist (by the
+	// song's source and the artist's ID): 0 安静, 1 复古纸感, 2 几何科技,
+	// 3 流行高能. A song's own comes first.
+	SceneSong   savedMap[int] `json:"sceneSong,omitempty"`
+	SceneArtist savedMap[int] `json:"sceneArtist,omitempty"`
 	// DeskLyrics shows the lyrics in a window of their own, over the others,
 	// at DeskX and DeskY, or at the foot of the screen, DeskScale of their
 	// size as designed. DeskLock lets the pointer through them.
@@ -433,6 +442,8 @@ type settings struct {
 	SidebarAll bool `json:"sidebarAll,omitempty"`
 	// SidebarPlaylistOrder keeps the order of created playlists by account.
 	SidebarPlaylistOrder map[int64][]int64 `json:"sidebarPlaylistOrder,omitempty"`
+	// Keep orders belonging to other sources when editing this account.
+	otherOrders map[music.Ref][]music.Ref
 	// SidebarRecent lists the listener's own playlists in the sidebar by
 	// when they were last played on this computer, the latest first, 我喜欢的
 	// 音乐 still at the top, rather than in SidebarPlaylistOrder (#195).
@@ -448,6 +459,9 @@ type settings struct {
 	// "custom" once a band moved.
 	Effects       player.Effects `json:"effects"`
 	EffectsPreset string         `json:"effectsPreset,omitempty"`
+	// NetEaseOffered is that the listener of 1.x was offered the official
+	// NetEase plugin, once; the home page offers it after.
+	NetEaseOffered bool `json:"netEaseOffered,omitempty"`
 	// PowerSaver has the effects that cost power turned off, SaverBefore
 	// keeping how they were, to put back as it is turned off again.
 	PowerSaver  bool          `json:"powerSaver,omitempty"`
@@ -674,10 +688,32 @@ func loadSettings() settings {
 // the next save, of the defaults, does not lose what it held for good.
 func loadSettingsFrom(path string) settings {
 	s := defaultSettings()
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, &s); err != nil {
+	dest := store.Path(path)
+	if b, err := os.ReadFile(dest); err == nil {
+		var loadErr error
+		if dest == path {
+			loadErr = json.Unmarshal(b, &s)
+		} else {
+			v := settingsRecord{settings: &s}
+			loadErr = json.Unmarshal(b, &v)
+			s.LyricShift, s.SceneSong, s.SceneArtist = v.LyricShift, v.SceneSong, v.SceneArtist
+			s.SidebarPlaylistOrder = make(map[int64][]int64)
+			s.otherOrders = v.SidebarPlaylistOrder
+			for user, lists := range v.SidebarPlaylistOrder {
+				if user.Source == music.NetEase {
+					uid := neteaseNum(user.ID)
+					s.SidebarPlaylistOrder[uid] = nil
+					for _, list := range lists {
+						if list.Source == music.NetEase {
+							s.SidebarPlaylistOrder[uid] = append(s.SidebarPlaylistOrder[uid], neteaseNum(list.ID))
+						}
+					}
+				}
+			}
+		}
+		if err := loadErr; err != nil {
 			log.Println("settings:", err)
-			os.Rename(path, path+".bad")
+			os.Rename(dest, dest+".bad")
 			s = defaultSettings()
 		} else {
 			s.loaded = true
@@ -693,6 +729,26 @@ func (s settings) save() error {
 	path := s.path
 	if path == "" {
 		return s.pathErr
+	}
+	if store.Path(path) != path {
+		orders := make(map[music.Ref][]music.Ref)
+		for user, lists := range s.otherOrders {
+			if user.Source != music.NetEase {
+				orders[user] = lists
+			}
+		}
+		for uid, lists := range s.SidebarPlaylistOrder {
+			user := neteaseRef(uid)
+			for _, id := range lists {
+				orders[user] = append(orders[user], neteaseRef(id))
+			}
+			for _, list := range s.otherOrders[user] {
+				if list.Source != music.NetEase {
+					orders[user] = append(orders[user], list)
+				}
+			}
+		}
+		return store.Save(path, settingsRecord{&s, s.LyricShift, s.SceneSong, s.SceneArtist, orders}, s)
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -737,4 +793,53 @@ var cacheLimits = []struct {
 	{2048, "2 GB"},
 	{5120, "5 GB"},
 	{10240, "10 GB"},
+}
+
+// savedMap is what the app keeps of songs or artists in its files. The
+// files keep it by NetEase's number, or a file's negative one, as 1.5 did,
+// so they keep only those of NetEase and of files.
+type savedMap[V any] map[music.Ref]V
+
+// keepsSetting reports whether ref is one the files can keep.
+func keepsSetting(ref music.Ref) bool {
+	return (ref.Source == music.NetEase || ref.Source == music.Local) && ref.ID != ""
+}
+
+func (m savedMap[V]) MarshalJSON() ([]byte, error) {
+	out := make(map[string]V, len(m))
+	for ref, v := range m {
+		if keepsSetting(ref) {
+			out[ref.ID] = v
+		}
+	}
+	return json.Marshal(out)
+}
+
+func (m *savedMap[V]) UnmarshalJSON(b []byte) error {
+	var in map[int64]V
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*m = make(savedMap[V], len(in))
+	for id, v := range in {
+		ref := music.Ref{Source: music.NetEase, ID: strconv.FormatInt(id, 10)}
+		if id < 0 {
+			ref.Source = music.Local
+		}
+		(*m)[ref] = v
+	}
+	return nil
+}
+
+// The four reference fields shadow their numeric counterparts in settings.
+type settingsRecord struct {
+	*settings
+	LyricShift           map[music.Ref]int         `json:"lyricShift,omitempty"`
+	SceneSong            map[music.Ref]int         `json:"sceneSong,omitempty"`
+	SceneArtist          map[music.Ref]int         `json:"sceneArtist,omitempty"`
+	SidebarPlaylistOrder map[music.Ref][]music.Ref `json:"sidebarPlaylistOrder,omitempty"`
+}
+
+func (s *settings) keeps(ref music.Ref) bool {
+	return keepsSetting(ref) || !ref.IsZero() && store.Path(s.path) != s.path
 }

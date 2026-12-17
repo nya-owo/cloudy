@@ -1,10 +1,11 @@
-module netease-music-mygo
+module github.com/nya-owo/cloudy
 
 go 1.27.3
 
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
+	github.com/MoeForge/moejs v0.1.0-alpha.11
 	github.com/XiaoMengXinX/NeteaseCloudMusic-Audio-Recognize-Reverse v0.0.0-20261102202333-5d7f00f8e902
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.7.1-0.20261027023711-da3657e7f86a

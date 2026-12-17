@@ -10,8 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // 跟唱高亮 (#354): the line sung lights from left to right as it is sung,
@@ -381,7 +382,7 @@ var sweepShaderAlways bool
 type lyricClock struct {
 	at     time.Time
 	shown  time.Duration
-	of     int64 // the song
+	of     music.TrackKey // the song
 	before time.Duration
 }
 
@@ -395,7 +396,7 @@ const lyricClockCatch = 80 * time.Millisecond
 
 // read returns where the music is at now, shift added, as the player is at
 // pos.
-func (k *lyricClock) read(now time.Time, pos time.Duration, song int64, playing bool, speed float64) time.Duration {
+func (k *lyricClock) read(now time.Time, pos time.Duration, song music.TrackKey, playing bool, speed float64) time.Duration {
 	if now.Equal(k.at) && song == k.of {
 		return k.shown
 	}
@@ -431,10 +432,10 @@ func (a *app) lyricNowOn(k *lyricClock, now time.Time, pl *player.Player) time.D
 		return a.sweepPosFixed // in tests
 	}
 	pos := pl.Position()
-	var id int64
+	var id music.TrackKey
 	if tr := pl.Current(); tr != nil {
-		id = tr.ID
-		pos += a.lyricShift(id)
+		id = tr.Key()
+		pos += a.lyricShift(tr.Ref())
 	}
 	return k.read(now, pos, id, pl.Playing(), pl.Speed())
 }

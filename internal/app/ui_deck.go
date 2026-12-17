@@ -132,7 +132,7 @@ func (a *app) deckPages() []deckPage {
 		d.chosen = true
 		d.front = pages[0]
 		switch {
-		case slices.Contains(pages, deckStyle) && a.queueIs(a.style.songs.Songs):
+		case slices.Contains(pages, deckStyle) && a.queueIs(a.style.songs.Tracks):
 			d.front = deckStyle
 		case slices.Contains(pages, deckFM) && a.fmPlaying() != nil:
 			d.front = deckFM

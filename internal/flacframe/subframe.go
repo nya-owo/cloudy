@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"netease-music-mygo/internal/flacframe/internal/bits"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/bits"
 )
 
 // A Subframe contains the encoded audio samples from one channel of an audio

@@ -3,7 +3,7 @@ package app
 import (
 	"strings"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // shownCache is the song's lyrics without their credits, kept while the

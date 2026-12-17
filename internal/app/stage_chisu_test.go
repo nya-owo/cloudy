@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // chisuLines is a song of mixed lines: Chinese, English with spaces, a

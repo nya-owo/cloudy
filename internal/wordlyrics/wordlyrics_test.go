@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 func TestPick(t *testing.T) {

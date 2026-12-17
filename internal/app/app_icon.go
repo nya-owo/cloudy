@@ -20,7 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/cloudmark"
+	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
 // The app's icon as it runs (2026-12-09): the gradient C of the release,

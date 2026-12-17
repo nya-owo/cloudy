@@ -27,7 +27,7 @@ import (
 	"os"
 	"strconv"
 
-	"netease-music-mygo/internal/cloudmark"
+	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
 func must(err error) {

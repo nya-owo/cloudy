@@ -1,14 +1,35 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
+
+// searchSuggest asks the source searches go to what a query may be after;
+// tests replace it.
+var searchSuggest = sourceSuggestions
+
+// sourceSuggestions are the suggestions of the account's source, none
+// where it suggests nothing.
+func sourceSuggestions(q string) (music.Suggestions, error) {
+	d := accountExtensions().Discover
+	if d == nil {
+		return music.Suggestions{}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := d.Suggestions(ctx, q)
+	if err != nil || res == nil {
+		return music.Suggestions{}, err
+	}
+	return *res, nil
+}
 
 // suggestDelay is how long typing pauses before suggestions are asked for.
 const suggestDelay = 220 * time.Millisecond
@@ -47,7 +68,7 @@ func (a *app) suggest(q string) {
 	})
 }
 
-func (s *suggestState) receive(gen uint64, res netease.Suggestions, err error) {
+func (s *suggestState) receive(gen uint64, res music.Suggestions, err error) {
 	if gen != s.gen {
 		return
 	}
@@ -64,27 +85,27 @@ func (a *app) dismissSuggestions() {
 }
 
 // suggestionList is the first ten suggestions, the kinds in the order
-// chosen for them.
-func suggestionList(res netease.Suggestions) []suggestion {
+// chosen for them. They are of the account's source, where searches go.
+func suggestionList(res music.Suggestions) []suggestion {
 	byKind := map[string][]suggestion{}
-	for _, t := range res.Songs {
-		byKind["songs"] = append(byKind["songs"], suggestion{fmt.Sprint("song:", t.ID), t.Name, t.ArtistNames(), "单曲",
-			route{page: pageSearch, query: t.Name, kind: netease.SearchSongs}})
+	for _, t := range res.Tracks {
+		byKind["tracks"] = append(byKind["tracks"], suggestion{fmt.Sprint("song:", t.ID), t.Name, t.ArtistNames(), "单曲",
+			route{page: pageSearch, query: t.Name, kind: music.SearchTracks}})
 	}
 	for _, ar := range res.Artists {
 		byKind["artists"] = append(byKind["artists"], suggestion{fmt.Sprint("artist:", ar.ID), ar.Name, "", "歌手",
-			route{page: pageArtist, id: ar.ID}})
+			route{page: pageArtist, ref: accountRef(ar.ID)}})
 	}
 	for _, al := range res.Albums {
-		byKind["albums"] = append(byKind["albums"], suggestion{fmt.Sprint("album:", al.ID), al.Name, al.ArtistNames(), "专辑",
-			route{page: pageAlbum, id: al.ID}})
+		byKind["albums"] = append(byKind["albums"], suggestion{fmt.Sprint("album:", al.ID), al.Name, music.Track{Artists: al.Artists}.ArtistNames(), "专辑",
+			route{page: pageAlbum, ref: accountRef(al.ID)}})
 	}
 	for _, pl := range res.Playlists {
-		byKind["playlists"] = append(byKind["playlists"], suggestion{fmt.Sprint("playlist:", pl.ID), pl.Name, pl.Creator.Nickname, "歌单",
-			route{page: pagePlaylist, id: pl.ID}})
+		byKind["playlists"] = append(byKind["playlists"], suggestion{fmt.Sprint("playlist:", pl.ID), pl.Name, pl.Owner, "歌单",
+			route{page: pagePlaylist, ref: accountRef(pl.ID)}})
 	}
 	var out []suggestion
-	for _, kind := range append(res.Order, "songs", "artists", "albums", "playlists") {
+	for _, kind := range append(res.Order, "tracks", "artists", "albums", "playlists") {
 		out = append(out, byKind[kind]...)
 		delete(byKind, kind) // listed once, if also in the order
 	}

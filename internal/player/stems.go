@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 // Where the models are installed, a join hands over voice by voice (#395):

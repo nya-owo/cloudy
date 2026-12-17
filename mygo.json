@@ -4,6 +4,7 @@
   "slug": "cloudy",
   "version": "1.5.2",
   "out": "build",
+  "urlSchemes": ["cloudy"],
   "fileAssociations": [
     { "ext": ["mp3"], "name": "MP3 音频", "mimeType": "audio/mpeg", "role": "Viewer" },
     { "ext": ["flac"], "name": "FLAC 音频", "mimeType": "audio/flac", "role": "Viewer" }

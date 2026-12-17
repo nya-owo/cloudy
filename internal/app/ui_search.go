@@ -1,40 +1,62 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// searchResults and searchSuggest search NetEase; tests replace them.
-var (
-	searchResults = netease.SearchPage
-	searchSuggest = netease.SearchSuggest
-)
+// Tests replace the search request.
+var searchResults = sourceSearch
+
+func (r route) searchSource() string {
+	if r.ref.Source != "" {
+		return r.ref.Source
+	}
+	return accountSource
+}
+
+func sourceSearch(r route, limit, offset int) (music.SearchResult, error) {
+	id := r.searchSource()
+	src, err := sources.Of(music.Ref{Source: id})
+	if err != nil {
+		return music.SearchResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := src.Search(ctx, r.query, r.kind, limit, offset)
+	if err != nil {
+		return music.SearchResult{}, err
+	}
+	music.FromSource(id, res.Tracks)
+	return *res, nil
+}
 
 // searchLimit is how many results load at a time.
 const searchLimit = 60
 
 // searchKinds are the kinds of search, as their tabs show them.
 var searchKinds = []struct {
-	kind        netease.SearchType
+	kind        music.SearchKind
 	label, unit string
 }{
-	{netease.SearchSongs, "单曲", "首单曲"},
-	{netease.SearchArtists, "歌手", "位歌手"},
-	{netease.SearchAlbums, "专辑", "张专辑"},
-	{netease.SearchPlaylists, "歌单", "个歌单"},
-	{netease.SearchUsers, "用户", "位用户"},
-	{netease.SearchPodcasts, "播客", "个播客"},
+	{music.SearchTracks, "单曲", "首单曲"},
+	{music.SearchArtists, "歌手", "位歌手"},
+	{music.SearchAlbums, "专辑", "张专辑"},
+	{music.SearchPlaylists, "歌单", "个歌单"},
+	{music.SearchUsers, "用户", "位用户"},
+	{music.SearchShows, "播客", "个播客"},
 }
 
 // searchData is what a search found, as far as its pages have loaded.
 type searchData struct {
-	res  netease.SearchResult
+	res  music.SearchResult
 	page paged
 	// extra is how many more results res holds than the search's pages
 	// brought, which the next page starts after: the original, added,
@@ -42,7 +64,7 @@ type searchData struct {
 	extra int
 	// original is the song most of a song search's covers are of, put
 	// first and marked 原唱.
-	original int64
+	original music.Ref
 }
 
 // search searches for q, of the kind last searched for.
@@ -52,10 +74,17 @@ func (a *app) search(q string) {
 		return
 	}
 	kind := a.searched.kind
-	if kind == 0 {
-		kind = netease.SearchSongs
+	if kind == "" {
+		kind = music.SearchTracks
 	}
-	a.searchFor(route{page: pageSearch, query: q, kind: kind})
+	ref := a.searched.ref
+	if ref.Source == "" || !installedSource(ref.Source) {
+		ref = music.Ref{}
+		if id := publicSource("search"); id != accountSource {
+			ref.Source = id
+		}
+	}
+	a.searchFor(route{page: pageSearch, ref: ref, query: q, kind: kind})
 }
 
 // searchFor opens the page of a search, remembering its query. Searched
@@ -90,11 +119,11 @@ func (a *app) moreResults(r route, d *searchData) {
 	d.page.loading, d.page.err = true, ""
 	offset := d.res.Len() - d.extra
 	go func() {
-		res, err := searchResults(r.query, r.kind, searchLimit, offset)
+		res, err := searchResults(r, searchLimit, offset)
 		n := res.Len()
-		var original int64
-		if err == nil && offset == 0 && r.kind == netease.SearchSongs {
-			res.Songs, original = originalFirst(res.Songs)
+		var original music.Ref
+		if err == nil && offset == 0 && r.kind == music.SearchTracks {
+			res.Tracks, original = originalFirst(res.Tracks)
 		}
 		a.post(func() {
 			d.page.loading = false
@@ -104,13 +133,23 @@ func (a *app) moreResults(r route, d *searchData) {
 			}
 			if offset == 0 {
 				d.original = original
-			} else if d.original != 0 {
-				res.Songs = slices.DeleteFunc(res.Songs, func(t netease.Track) bool { return t.ID == d.original })
+			} else if !d.original.IsZero() {
+				res.Tracks = slices.DeleteFunc(res.Tracks, func(t music.Track) bool { return t.Ref() == d.original })
 			}
 			d.extra += res.Len() - n
-			d.res.Append(res)
+			if offset == 0 {
+				d.res = res
+			} else {
+				d.res.Tracks = append(d.res.Tracks, res.Tracks...)
+				d.res.Artists = append(d.res.Artists, res.Artists...)
+				d.res.Albums = append(d.res.Albums, res.Albums...)
+				d.res.Playlists = append(d.res.Playlists, res.Playlists...)
+				d.res.Users = append(d.res.Users, res.Users...)
+				d.res.Shows = append(d.res.Shows, res.Shows...)
+				d.res.Total = res.Total
+			}
 			// A server can claim more while sending none.
-			d.page.loaded, d.page.more = true, n > 0 && d.res.Len()-d.extra < d.res.Total
+			d.page.loaded, d.page.more = true, n > 0 && res.More
 		})
 	}()
 }
@@ -121,39 +160,45 @@ func (a *app) moreResults(r route, d *searchData) {
 // that fill the search. Not among those found, as his isn't to the signed
 // out, it is added, unless it can't be had. It says which song it put
 // first, if any.
-func originalFirst(songs []netease.Track) (_ []netease.Track, original int64) {
-	covers := map[int64]int{}
+func originalFirst(songs []music.Track) (_ []music.Track, original music.Ref) {
+	covers := map[music.Ref]int{}
 	for _, tr := range songs {
-		if tr.Origin == nil || tr.Origin.ID == 0 {
+		if tr.CoverOf == nil || tr.CoverOf.IsZero() || tr.CoverOf.Source != tr.Source {
 			continue
 		}
-		id := tr.Origin.ID
+		id := *tr.CoverOf
 		covers[id]++
 		if covers[id] > covers[original] {
 			original = id
 		}
 	}
-	if original == 0 {
-		return songs, 0
+	if original.IsZero() {
+		return songs, music.Ref{}
 	}
-	if i := slices.IndexFunc(songs, func(t netease.Track) bool { return t.ID == original }); i >= 0 {
+	if i := slices.IndexFunc(songs, func(t music.Track) bool { return t.Ref() == original }); i >= 0 {
 		tr := songs[i]
 		copy(songs[1:i+1], songs[:i])
 		songs[0] = tr
 		return songs, original
 	}
-	found, err := trackDetails([]int64{original})
-	if err != nil || len(found) == 0 {
-		return songs, 0
+	lib := sourceExtensions(original).Library
+	if lib != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		found, err := lib.Details(ctx, []string{original.ID})
+		if err == nil && len(found) > 0 && found[0].ID == original.ID {
+			music.FromSource(original.Source, found)
+			return append(found[:1], songs...), original
+		}
 	}
-	return append(found[:1], songs...), original
+	return songs, music.Ref{}
 }
 
 // isSearchOriginal reports whether tr is the original a song search put
 // first.
-func (a *app) isSearchOriginal(tr *netease.Track) bool {
+func (a *app) isSearchOriginal(tr *music.Track) bool {
 	d := a.searches[a.route]
-	return d != nil && d.original != 0 && tr.ID == d.original
+	return d != nil && !d.original.IsZero() && tr.Ref() == d.original
 }
 
 // searchHistoryLimit is how many searches the history keeps.
@@ -181,12 +226,12 @@ func (a *app) searchPage(c *ui.Context) {
 	d := a.searches[r]
 	header := func(c *ui.Context) { a.searchHeader(c, d) }
 	more := func() { a.moreResults(r, d) }
-	if r.kind == netease.SearchSongs {
+	if r.kind == music.SearchTracks {
 		if !d.page.loaded && d.page.loading {
 			a.trackSkeleton(c, a.pageShimmer(c), true, header)
 			return
 		}
-		a.trackRows(c, d.res.Songs, true, header, func(c *ui.Context) {
+		a.trackRows(c, d.res.Tracks, true, header, func(c *ui.Context) {
 			a.pageFoot(c, &d.page, more)
 			a.searchEmpty(c, d)
 		})
@@ -195,28 +240,37 @@ func (a *app) searchPage(c *ui.Context) {
 	a.scrollPage(c, func() {
 		header(c)
 		res := &d.res
+		ref := func(id string) music.Ref { return music.Ref{Source: r.searchSource(), ID: id} }
 		switch r.kind {
-		case netease.SearchArtists:
+		case music.SearchArtists:
 			ui.Grid(c).Columns(a.columns(c, 132)).GapX(20).GapY(28).Children(func() {
 				for i := range res.Artists {
-					a.artistCard(c.Key(res.Artists[i].ID), &res.Artists[i])
+					ar := &res.Artists[i]
+					a.artistTile(c.Key(ar.ID), ref(ar.ID), ar.Name, ar.ImageURL)
 				}
 			})
-		case netease.SearchAlbums:
-			a.albumGrid(c, res.Albums)
-		case netease.SearchPlaylists:
+		case music.SearchAlbums:
+			ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+				for i := range res.Albums {
+					al := &res.Albums[i]
+					a.albumTile(c.Key(al.ID), ref(al.ID), al.Name, al.ImageURL, music.Track{Artists: al.Artists}.ArtistNames(), al.ReleasedAt, al.Explicit)
+				}
+			})
+		case music.SearchPlaylists:
 			ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
 				for i := range res.Playlists {
-					a.foundPlaylistCard(c.Key(res.Playlists[i].ID), &res.Playlists[i])
+					a.foundPlaylistCard(c.Key(res.Playlists[i].ID), ref(res.Playlists[i].ID), &res.Playlists[i])
 				}
 			})
-		case netease.SearchUsers:
+		case music.SearchUsers:
 			for i := range res.Users {
-				a.userRow(c.Key(res.Users[i].UserID), &res.Users[i])
+				u := &res.Users[i]
+				a.userTile(c.Key(u.ID), ref(u.ID), u.Name, u.ImageURL, u.Signature)
 			}
-		case netease.SearchPodcasts:
-			for i := range res.Podcasts {
-				a.podcastRow(c.Key(res.Podcasts[i].ID), &res.Podcasts[i])
+		case music.SearchShows:
+			for i := range res.Shows {
+				p := &res.Shows[i]
+				a.showTile(c.Key(p.ID), ref(p.ID), p.Name, p.ImageURL, p.Publisher, p.Description, p.EpisodeCount)
 			}
 		}
 		if !d.page.loaded && d.page.loading {
@@ -258,23 +312,18 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 			r.kind = searchKinds[at].kind
 			a.show(r)
 		}
-		if r.kind == netease.SearchSongs && len(d.res.Songs) > 0 {
+		if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {
 			ui.Spacer(c)
 			a.batchEntry(c)
 		}
 	})
 }
 
-// artistCard is an artist's round photo over their name, opening their page.
-func (a *app) artistCard(c *ui.Context, ar *netease.ArtistProfile) {
+func (a *app) artistTile(c *ui.Context, ref music.Ref, name, photo string) {
 	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(ar.Name)
+	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(name)
 	hovered := card.Hovered()
 	card.Children(func() {
-		photo := ar.Avatar
-		if photo == "" {
-			photo = ar.PicURL
-		}
 		art := ui.Box(c).AspectRatio(1).Radius(999)
 		if hovered {
 			art.Shadow(0, 12, 28, -6, p.cardShade)
@@ -282,22 +331,22 @@ func (a *app) artistCard(c *ui.Context, ar *netease.ArtistProfile) {
 			art.Shadow(0, 2, 8, -2, p.cardShade)
 		}
 		art.Children(func() { a.coverFill(c, photo, 400, 999) })
-		ui.Text(c, ar.Name).FontSize(13).FontWeight(500).SingleLine().AlignSelf(ui.Center)
+		ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine().AlignSelf(ui.Center)
 	})
 	if card.Clicked() {
-		a.open(route{page: pageArtist, id: ar.ID})
+		a.open(route{page: pageArtist, ref: ref})
 	}
 }
 
 // foundPlaylistCard is a playlist a search found: its card, with how many
 // songs it has and who made it under its name, as strangers' playlists
 // are told apart by their makers.
-func (a *app) foundPlaylistCard(c *ui.Context, pl *netease.Playlist) {
+func (a *app) foundPlaylistCard(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 	sub := fmt.Sprintf("%d 首", pl.TrackCount)
-	if pl.Creator.Nickname != "" {
-		sub += " · " + pl.Creator.Nickname
+	if pl.Owner != "" {
+		sub += " · " + pl.Owner
 	}
-	if a.coverCard(c, pl.Name, pl.Cover(), pl.PlayCount, sub, func() { a.loadPlaylist(pl.ID, true) }) {
-		a.open(route{page: pagePlaylist, id: pl.ID})
+	if a.coverCard(c, pl.Name, a.playlistCover(ref, pl), pl.PlayCount, sub, func() { a.loadPlaylist(ref, true) }) {
+		a.open(route{page: pagePlaylist, ref: ref})
 	}
 }

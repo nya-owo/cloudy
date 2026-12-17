@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"netease-music-mygo/internal/onnx"
+	"github.com/nya-owo/cloudy/internal/onnx"
 )
 
 // HTDemucs parts a stretch of a song into its drums, bass, other and
