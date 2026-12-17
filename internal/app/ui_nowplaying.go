@@ -1119,8 +1119,7 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				if st.blur && cur >= 0 && !on && !hovered && !line.FocusVisible() {
 					distance := abs32(float32(i - cur))
 					alpha *= 1 - 0.5*clamp01((distance-1)/4)
-					k := 2 * st.blurLevel
-					blur = min(4*k, 0.9*distance*k)
+					blur = npLineBlur(distance, st.blurLevel, a.npK >= 1)
 				}
 				if st.quiet {
 					// Nearly gone under a hot comment.
@@ -1437,6 +1436,20 @@ func (a *app) queuePane(c *ui.Context) {
 // npLineRest is how large Now Playing's lines are drawn beside the line
 // sung, which is at its size.
 const npLineRest = 0.8
+
+// npLineBlur is how blurred a line of the lyrics distance lines from the
+// one sung is, at the listener's level: none while Now Playing opens or
+// closes, settled false. Each blurred line is a layer of its own, blurred
+// every frame of the motion, which grows with the window: maximized on a
+// large screen, opening Now Playing dropped frames (#293). The lines come
+// into focus as it lands, in the depth's own 300 ms.
+func npLineBlur(distance, level float32, settled bool) float32 {
+	if !settled {
+		return 0
+	}
+	k := 2 * level
+	return min(4*k, 0.9*distance*k)
+}
 
 // npLineMotion is how a line grows as it is sung and shrinks back after: a
 // spring with motion full, a short ease without one lite, at once off.
