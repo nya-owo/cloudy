@@ -139,18 +139,33 @@ func (p *Player) level(t music.Track) string {
 
 // A lyricsLoad is a track's lyrics on their way, in lines once done closes.
 type lyricsLoad struct {
-	done  chan struct{}
-	lines []lyrics.Line
+	done   chan struct{}
+	lines  []lyrics.Line
+	failed bool // none, as the source could not be reached: not none it has
 }
 
 func (p *Player) startLyrics(t music.Track) *lyricsLoad {
 	l := &lyricsLoad{done: make(chan struct{})}
 	go func() {
 		defer close(l.done)
-		l.lines = p.fetchLyrics(t)
+		// A failed fetch is asked again a few times before it is given up
+		// on, and then it says so: never 纯音乐 for a song that has words
+		// (#545).
+		var err error
+		for i := 0; ; i++ {
+			l.lines, err = p.fetchLyrics(t)
+			if err == nil || len(l.lines) > 0 || i == len(lyricsRetry) {
+				break
+			}
+			time.Sleep(lyricsRetry[i])
+		}
+		l.failed = err != nil && len(l.lines) == 0
 	}()
 	return l
 }
+
+// lyricsRetry are the waits before a failed lyrics fetch is tried again.
+var lyricsRetry = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 // showLyrics shows the lyrics of t, what plays, as from has them, then ones
 // sung word by word in their place if another source has them: unless t
@@ -158,12 +173,12 @@ func (p *Player) startLyrics(t music.Track) *lyricsLoad {
 func (p *Player) showLyrics(t music.Track, from *lyricsLoad) {
 	p.lyricsGen++
 	gen, load := p.gen, p.lyricsGen
-	show := func(lines []lyrics.Line, tell bool) {
+	show := func(lines []lyrics.Line, failed, tell bool) {
 		p.post(func() {
 			if gen != p.gen || load != p.lyricsGen {
 				return
 			}
-			p.lyrics, p.lyricsLoaded = lines, true
+			p.lyrics, p.lyricsLoaded, p.lyricsFailed = lines, true, failed
 			if tell && p.Changed != nil {
 				p.Changed()
 			}
@@ -174,20 +189,20 @@ func (p *Player) showLyrics(t music.Track, from *lyricsLoad) {
 	select {
 	case <-from.done:
 		// What a preload has in already shows at once.
-		p.lyrics, p.lyricsLoaded, shown = from.lines, true, true
+		p.lyrics, p.lyricsLoaded, p.lyricsFailed, shown = from.lines, true, from.failed, true
 	default:
 	}
 	go func() {
 		<-from.done
 		lines := from.lines
 		if !shown {
-			show(lines, again)
+			show(lines, from.failed, again)
 		}
 		if wantsMoreWords(t, lines) || wantsFoundLyrics(t, lines) {
 			// Lyrics found of another song or version are left out:
 			// their words and NetEase's translations would not agree (#221).
 			if more := MoreWords(t); len(more) > 0 && lyrics.Agrees(more, lines) {
-				show(lyrics.KeepTranslations(more, lines), true)
+				show(lyrics.KeepTranslations(more, lines), false, true)
 			}
 		}
 	}()
@@ -205,18 +220,17 @@ func (p *Player) ReloadLyrics(changed func(music.Track) bool) {
 	}
 }
 
-// fetchLyrics fetches a track's lyrics, or none.
-func (p *Player) fetchLyrics(t music.Track) []lyrics.Line {
+// fetchLyrics fetches a track's lyrics, or none, with the error of the
+// source when it could not say.
+func (p *Player) fetchLyrics(t music.Track) ([]lyrics.Line, error) {
 	if p.Media == nil {
-		lines, _ := FetchLyrics(t, nil)
-		return lines
+		return FetchLyrics(t, nil)
 	}
-	lines, _ := FetchLyrics(t, func(ref music.Ref) (*music.Lyrics, error) {
+	return FetchLyrics(t, func(ref music.Ref) (*music.Lyrics, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), lyricsTimeout)
 		defer cancel()
 		return p.Media.Lyrics(ctx, ref)
 	})
-	return lines
 }
 
 // lyricsTimeout is how long a source has to give a track's lyrics.
