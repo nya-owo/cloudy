@@ -17,6 +17,14 @@ func (p *Player) retryLoad(skipped, direction int, err error) bool {
 		return false
 	}
 	wait, ok := retryWait(err, p.retries)
+	var bad *corruptStream
+	if errors.As(err, &bad) {
+		if len(p.avoid) >= 2 {
+			return false
+		}
+		p.avoid = append(p.avoid, bad.host)
+		wait, ok = 0, true
+	}
 	if !ok {
 		return false
 	}

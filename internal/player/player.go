@@ -129,7 +129,8 @@ type Player struct {
 	gen        int                // counts loads, to drop the results of stale ones
 	cancelLoad context.CancelFunc // stops a load that is no longer selected
 	retryTimer *time.Timer
-	retries    int // reconnections for the current selection
+	avoid      []string // corrupt mirrors for this selection
+	retries    int      // reconnections for the current selection
 
 	skippedUnplayable bool // this selection was reached by skipping a failed load
 
@@ -1104,9 +1105,15 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 		p.fadeAway(leaving, skipFade)
 	}
 	p.retries = retries
+	if retries == 0 {
+		p.avoid = nil
+	}
 	p.crossing = overlaps
 	gen := p.gen
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if len(p.avoid) > 0 {
+		ctx = music.WithStreamAvoid(ctx, p.avoid)
+	}
 	if pre != nil {
 		stopLoad := cancel
 		cancel = func() {

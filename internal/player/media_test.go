@@ -31,7 +31,7 @@ func (testMedia) Stream(ctx context.Context, ref music.Ref, quality string) (*mu
 	if err != nil {
 		return nil, err
 	}
-	return &music.Stream{URL: st.URL, Headers: st.Headers, Size: st.Size, Type: st.Type, Quality: st.Level, Gain: st.Gain, Peak: st.Peak}, nil
+	return &music.Stream{URL: st.URL, MD5: st.MD5, Headers: st.Headers, Size: st.Size, Type: st.Type, Quality: st.Level, Gain: st.Gain, Peak: st.Peak}, nil
 }
 
 func (testMedia) Lyrics(ctx context.Context, ref music.Ref) (*music.Lyrics, error) {

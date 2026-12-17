@@ -3,10 +3,14 @@ package player
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -313,5 +317,97 @@ func TestRetryDownloadServiceErrorRecovers(t *testing.T) {
 	finishNavigation(t, p, ch)
 	if requests != 2 || !p.Ready() || !p.Playing() || p.Current().ID != "2" {
 		t.Fatalf("CDN failure did not reconnect: requests=%v ready=%v playing=%v id=%v", requests, p.Ready(), p.Playing(), p.Current().ID)
+	}
+}
+
+// Same-length corrupt copies must never reach the cache or loop past two replacements.
+func TestRetryCorruptMirrors(t *testing.T) {
+	good, err := os.ReadFile("testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recoverable := range []bool{true, false} {
+		t.Run(fmt.Sprint(recoverable), func(t *testing.T) {
+			quietNavigation(t)
+			p, ch := navigationPlayer(t, []music.Track{{Source: "netease", ID: "1"}})
+			p.Cache = NewCache(t.TempDir(), 1<<30)
+			hosts := []string{"bad.test", "second.test", "last.test"}
+			calls := 0
+			songURL = func(ctx context.Context, id int64, level string) (*Stream, error) {
+				if calls >= len(hosts) {
+					t.Error("too many attempts")
+					return nil, music.ErrUnavailable
+				}
+				if !slices.Equal(music.StreamAvoid(ctx), hosts[:calls]) || p.Cache.Size() != 0 {
+					t.Errorf("attempt %d: avoid=%v cache=%d", calls, music.StreamAvoid(ctx), p.Cache.Size())
+				}
+				addr := "https://" + hosts[calls] + "/song"
+				calls++
+				return &Stream{URL: addr, Level: "exhigh", Type: "mp3", Size: int64(len(good)), MD5: fmt.Sprintf("%x", md5.Sum(good))}, nil
+			}
+			old := http.DefaultTransport
+			defer func() { http.DefaultTransport = old }()
+			http.DefaultTransport = navigationTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Range") != "" {
+					t.Error("resumed corrupt copy")
+				}
+				b := make([]byte, len(good))
+				if recoverable && r.URL.Hostname() == hosts[2] {
+					b = good
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), ContentLength: int64(len(b)), Request: r}, nil
+			})
+			p.Jump(0)
+			finishNavigation(t, p, ch)
+			if calls != 3 {
+				t.Fatalf("attempts=%d, err=%s", calls, p.err)
+			}
+			if !recoverable {
+				if p.err != "音频文件已损坏，请稍后再试" || p.Cache.Size() != 0 {
+					t.Fatalf("err=%s cache=%d", p.err, p.Cache.Size())
+				}
+				return
+			}
+			if !p.Ready() {
+				t.Fatal(p.err)
+			}
+			dl, _ := p.stream.source()
+			dl.waitFor(1 << 40)
+			p.stream.Close()
+			path := filepath.Join(p.Cache.Dir(), "1-exhigh.mp3")
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, good) {
+				t.Fatalf("cache mismatch: %v", err)
+			}
+			hit, st, ok := p.Cache.lookup("1", "exhigh")
+			if !ok || st.MD5 == "" {
+				t.Fatal("missing cached checksum")
+			}
+			hit.Close()
+			if err := os.WriteFile(path, make([]byte, len(good)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			stamp := time.Unix(100, 0)
+			if err := os.Chtimes(path, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, ok := p.Cache.lookup("1", "exhigh"); ok || p.Cache.Size() != 0 {
+				t.Fatal("accepted damaged cache")
+			}
+		})
+	}
+}
+
+// A FLAC decoder can reach a zeroed frame before the full download is available.
+func TestCorruptBeforeDownloadEnds(t *testing.T) {
+	dl := &download{url: "https://m701.music.126.net/song", checksum: "fe37cccd207d9c8803af6e5b823b02ca"}
+	s := &checkedStream{stream: &flacStream{dl: dl}, err: errors.New("frame.Subframe.parseHeader: non-zero padding")}
+	if bad, ok := s.Err().(*corruptStream); !ok || bad.host != "m701.music.126.net" {
+		t.Fatal(s.Err())
+	}
+	dl.done = true
+	dl.err = &corruptStream{host: "m801.music.126.net"}
+	if s.Err() != dl.err {
+		t.Fatal("decoder masked checksum failure")
 	}
 }

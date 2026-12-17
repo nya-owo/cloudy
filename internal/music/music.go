@@ -356,6 +356,7 @@ type CommentPage struct {
 
 // Stream is audio the app plays itself.
 type Stream struct {
+	MD5     string            `json:"md5,omitempty"`
 	URL     string            `json:"url"`
 	Type    string            `json:"type"` // mp3, flac, ogg, wav, m4a or aac
 	Quality string            `json:"quality,omitempty"`

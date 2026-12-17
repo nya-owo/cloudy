@@ -11,19 +11,25 @@ import (
 	"time"
 )
 
+type verifiedSong struct {
+	info os.FileInfo
+	sum  string
+}
+
 // Cache keeps the songs played on disk, so that they play again at once,
 // and without the network: each as <id>-<level>.mp3 or .flac, with what
 // its stream was beside it in <id>-<level>.json. Once they take more than
 // the limit, those played longest ago go first.
 type Cache struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	dir     string // where the songs are, which the listener may move
-	limit   int64  // in bytes; 0 keeps nothing
-	fresh   map[string]int
-	dirty   bool
-	waiting int
-	running bool
+	verified sync.Map // path to verifiedSong
+	mu       sync.Mutex
+	cond     *sync.Cond
+	dir      string // where the songs are, which the listener may move
+	limit    int64  // in bytes; 0 keeps nothing
+	fresh    map[string]int
+	dirty    bool
+	waiting  int
+	running  bool
 }
 
 // pruneHook, when set, runs at the start of a prune. Tests hold it to
@@ -117,13 +123,30 @@ func (c *Cache) lookup(name, level string) (*download, *Stream, bool) {
 		if err != nil {
 			continue
 		}
-		if info, err := f.Stat(); err != nil || info.Size() != st.Size {
+		info, err := f.Stat()
+		if err != nil || info.Size() != st.Size {
 			f.Close()
 			continue
+		}
+		if st.MD5 != "" {
+			v, _ := c.verified.Load(path)
+			last, _ := v.(verifiedSong)
+			if last.sum != st.MD5 || !os.SameFile(info, last.info) || !info.ModTime().Equal(last.info.ModTime()) {
+				if !matchesMD5(f, nil, st.Size, st.MD5) {
+					f.Close()
+					c.remove(path)
+					continue
+				}
+			}
 		}
 		// Played now: the last to go.
 		now := time.Now()
 		os.Chtimes(path, now, now)
+		if st.MD5 != "" {
+			if touched, err := f.Stat(); err == nil {
+				c.verified.Store(path, verifiedSong{touched, st.MD5})
+			}
+		}
 		return opened(f, st.Size), &st, true
 	}
 	return nil, nil, false
@@ -135,10 +158,10 @@ func (c *Cache) download(name string, st *Stream) *download {
 	part := c.part(st)
 	if part == nil {
 		part, _ = os.CreateTemp("", streamSpools)
-		return startDownload(st.URL, st.Headers, st.Size, part, nil, nil)
+		return startDownloadMD5(st.URL, st.Headers, st.Size, part, nil, nil, st.MD5)
 	}
 	keep, settle := c.keeper(name, st)
-	return startDownload(st.URL, st.Headers, st.Size, part, keep, settle)
+	return startDownloadMD5(st.URL, st.Headers, st.Size, part, keep, settle, st.MD5)
 }
 
 // part makes a file for a song of the stream st to come into, or returns
@@ -258,6 +281,7 @@ func songsIn(dir string) []cachedSong {
 }
 
 func (c *Cache) remove(path string) {
+	c.verified.Delete(path)
 	os.Remove(path)
 	os.Remove(strings.TrimSuffix(path, filepath.Ext(path)) + ".json")
 }

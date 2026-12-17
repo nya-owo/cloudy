@@ -4,14 +4,17 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/md5"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"math"
 	"math/cmplx"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -33,6 +36,7 @@ import (
 // app's memory, as much again as the song. Uncached songs use temporary
 // files; only a failure to create or write one falls back to bounded memory.
 type download struct {
+	checksum string
 	// A shared decoder has its own cancellable view of the same bytes.
 	// Cancelling it wakes only that reader, leaving playback's download alive.
 	parent   *download
@@ -129,8 +133,30 @@ const (
 // without one.
 func startDownload(url string, headers map[string]string, size int64, part *os.File,
 	keep func(string, int64) (string, bool), settle func(string)) *download {
+	return startDownloadMD5(url, headers, size, part, keep, settle, "")
+}
+
+type corruptStream struct{ host string }
+
+func (*corruptStream) Error() string { return "音频文件已损坏，请稍后再试" }
+
+// Hash in file order, including bytes delivered by a Range request.
+func matchesMD5(file *os.File, data []byte, n int64, want string) bool {
+	h := md5.New()
+	if file != nil {
+		if got, err := io.Copy(h, io.NewSectionReader(file, 0, n)); err != nil || got != n {
+			return false
+		}
+	} else {
+		h.Write(data)
+	}
+	return strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want)
+}
+
+func startDownloadMD5(url string, headers map[string]string, size int64, part *os.File,
+	keep func(string, int64) (string, bool), settle func(string), sum string) *download {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &download{size: size, cancel: cancel, users: 2, base: ctx, url: url, headers: headers}
+	d := &download{checksum: sum, size: size, cancel: cancel, users: 2, base: ctx, url: url, headers: headers}
 	d.cond.L = &d.mu
 	switch {
 	case part != nil:
@@ -256,8 +282,17 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 	// it is as long as promised.
 	whole := func() {
 		d.mu.Lock()
-		keepable := d.keep != nil && d.part != "" && (d.size <= 0 || d.n == d.size)
+		d.waitWriters()
+		file, data, n, addr := d.file, d.data, d.n, d.url
+		keepable := d.keep != nil && d.part != "" && (d.size <= 0 || n == d.size)
 		d.mu.Unlock()
+		if d.checksum != "" {
+			if !matchesMD5(file, data, n, d.checksum) {
+				u, _ := url.Parse(addr)
+				finish(&corruptStream{host: u.Hostname()})
+				return
+			}
+		}
 		if keepable {
 			d.hand()
 		}
@@ -1049,6 +1084,11 @@ type checkedStream struct {
 }
 
 func (s *checkedStream) Read(dst []float32) (int, error) {
+	if dl, _ := s.source(); dl != nil && dl.checksum != "" {
+		if bad, ok := dl.errSnapshot().(*corruptStream); ok {
+			return 0, bad
+		}
+	}
 	n, err := s.stream.Read(dst)
 	if err != nil && err != io.EOF {
 		s.mu.Lock()
@@ -1110,13 +1150,23 @@ func (s *checkedStream) Err() error {
 	s.mu.Lock()
 	err := s.err
 	s.mu.Unlock()
-	if err != nil {
+	dl, _ := s.source()
+	if dl == nil {
 		return err
 	}
-	dl, _ := s.source()
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	return dl.err
+	if _, bad := dl.err.(*corruptStream); bad || err == nil {
+		return dl.err
+	}
+	// A slow download can reach the damaged FLAC frame before the hash
+	// is available. Avoid that mirror on the decoder's retry too.
+	if !dl.done && dl.checksum != "" && strings.Contains(err.Error(), "non-zero padding") {
+		if u, e := url.Parse(dl.url); e == nil {
+			return &corruptStream{host: u.Hostname()}
+		}
+	}
+	return err
 }
 
 // openStream opens the song dl fetches, MP3, FLAC, WAV or another, as its
