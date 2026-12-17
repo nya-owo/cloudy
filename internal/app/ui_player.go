@@ -542,7 +542,7 @@ func (a *app) transportRow(c *ui.Context, color, dim, on ui.Color, size float32,
 		}
 		if !noMode {
 			if iconButton(c.Key("mode"), modeIcon(mode), size*0.62, tint, mode.Name()).Clicked() {
-				a.say("mode", pl.CycleMode().Name())
+				a.cyclePlayMode()
 			}
 		}
 		if iconButton(c.Key("prev"), iconPrev, size*0.85, color, "上一首").Clicked() {

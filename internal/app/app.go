@@ -387,10 +387,11 @@ type app struct {
 	ownCovers ownCovers
 	opened    *openedFiles // the songs opened with Cloudy, coming in
 
-	restored     bool        // playback picked up where it was left
-	savedSession string      // the session as last kept
-	sessionDue   bool        // a save of the session is due
-	resume       resumeState // where playlists were left (#145)
+	restored         bool        // playback picked up where it was left
+	modeChosenAtBoot bool        // an explicit choice before the old queue came back
+	savedSession     string      // the session as last kept
+	sessionDue       bool        // a save of the session is due
+	resume           resumeState // where playlists were left (#145)
 
 	style         styleState   // the day's songs in the styles picked
 	deck          deckState    // the home page's calendar of the daily and style cards
@@ -548,6 +549,7 @@ func Run() error {
 			a.art.disk = newArtDisk(dir, int64(a.settings.OtherCacheMB)<<20)
 		}
 		a.pl = player.New(a.post)
+		a.applyKeptPlayMode()
 		a.pl.PodcastSpeed = a.settings.PodcastSpeed
 		a.pl.SetEffects(a.currentEffects(), false)
 		a.pl.Quality = func() string { return a.settings.Quality }

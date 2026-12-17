@@ -220,7 +220,7 @@ func (a *app) compactPlayerActions(tr *netease.Track) []menuAction {
 	var modes []menuAction
 	for _, mode := range []player.PlayMode{player.ModeOrder, player.ModeLoop, player.ModeOne, player.ModeShuffle} {
 		modes = append(modes, menuAction{label: mode.Name(), icon: modeIcon(mode), checked: a.pl.Mode() == mode, do: func() {
-			a.pl.SetMode(mode)
+			a.choosePlayMode(mode)
 			a.say("mode", mode.Name())
 		}})
 	}
