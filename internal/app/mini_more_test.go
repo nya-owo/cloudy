@@ -123,7 +123,7 @@ func TestMiniSpins(t *testing.T) {
 // the foot of the screen, over it; and on the screen always.
 func TestMiniMoreSpot(t *testing.T) {
 	wa := mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040}
-	w, h := miniMoreW+2*deskMoreEdge, miniMoreH+2*deskMoreEdge
+	w, h := miniMoreW+2*deskMoreEdge, miniMoreH+miniMoreMoreH+2*deskMoreEdge
 	mini := mygo.Rectangle{X: 1200, Y: 100, Width: miniW, Height: miniH}
 	x, y := miniMoreSpot(mini, wa, w, h)
 	if y < mini.Y+mini.Height-deskMoreEdge || x+w-deskMoreEdge != mini.X+mini.Width {
@@ -141,24 +141,57 @@ func TestMiniMoreSpot(t *testing.T) {
 	}
 }
 
-// The panel turns 固定在桌面 and the record's turning on and off, and lists
-// the queue: a click on a song plays it (#205).
+// The panel lays the mini window out as 面板布局 says, paints it as 视觉设计
+// says, and puts both back on 恢复默认; 更多设置 turns 固定在桌面 and the
+// record's turning on and off, and lists the queue, which a click plays (#205).
 func TestMiniMorePanel(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.pl.Cue([]netease.Track{{ID: 7, Name: "宝船", Duration: 200000}, {ID: 8, Name: "别回头", Duration: 190000}})
-	tt := ui.NewTester(a.miniMoreView, miniMoreW+2*deskMoreEdge, miniMoreH+2*deskMoreEdge)
+	tt := ui.NewTester(a.miniMoreView, miniMoreW+2*deskMoreEdge, miniMoreH+miniMoreMoreH+2*deskMoreEdge)
 	tt.Advance(time.Second)
 	tt.Frame()
+
+	if err := tt.Click("宽幅封面"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.MiniShape != "wide" {
+		t.Errorf("宽幅封面 left the layout %q", a.settings.MiniShape)
+	}
+	if err := tt.Click("水纹"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.MiniLook != "caustics" {
+		t.Errorf("水纹 left the look %q", a.settings.MiniLook)
+	}
+	if err := tt.Click("柔和配色"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.settings.MiniSoft {
+		t.Error("柔和配色 did not tone the colors down")
+	}
+	if err := tt.Click("固定卡片"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.settings.MiniLocked {
+		t.Error("固定卡片 did not hold it")
+	}
+
+	if err := tt.Click("更多设置"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
 	if err := tt.Click("固定在桌面"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	if !a.settings.MiniDesk {
 		t.Error("固定在桌面 did not keep it on the desktop")
 	}
 	if err := tt.Click("唱片转动"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	if !a.settings.MiniStill {
 		t.Error("唱片转动 off did not keep it still")
 	}
@@ -168,8 +201,17 @@ func TestMiniMorePanel(t *testing.T) {
 	if err := tt.Click("别回头"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
 	if cur := a.pl.Current(); cur == nil || cur.ID != 8 {
 		t.Errorf("a click on the next song plays %v", cur)
+	}
+
+	if err := tt.Click("恢复默认"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.MiniShape != "" || a.settings.MiniLook != "" || a.settings.MiniSoft || a.settings.MiniLocked {
+		t.Errorf("恢复默认 left shape %q look %q soft %v locked %v",
+			a.settings.MiniShape, a.settings.MiniLook, a.settings.MiniSoft, a.settings.MiniLocked)
 	}
 }
 
@@ -216,6 +258,6 @@ func TestMiniMoreFrames(t *testing.T) {
 			save(name, tt)
 		}
 	}
-	tt := ui.NewTester(a.miniMoreView, miniMoreW+2*deskMoreEdge, miniMoreH+2*deskMoreEdge)
+	tt := ui.NewTester(a.miniMoreView, miniMoreW+2*deskMoreEdge, miniMoreH+miniMoreMoreH+2*deskMoreEdge)
 	save("mini-panel", tt)
 }

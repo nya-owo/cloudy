@@ -201,6 +201,37 @@ func TestSettingsEveryCategory(t *testing.T) {
 	}
 }
 
+// 任务栏 is a category of its own, and its 贴到任务栏 puts the mini window's
+// capsule in the bar (mini_capsule.go).
+func TestSettingsTaskbarTurnsTheCapsuleOn(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settingsView.open, a.updates = true, true
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if err := tt.Click("设置分类：任务栏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settingsView.tab != settingsTaskbar {
+		t.Fatalf("任务栏 opened category %d", a.settingsView.tab)
+	}
+	title, ok := tt.Find("贴到任务栏")
+	if !ok {
+		t.Fatalf("no 贴到任务栏 row: %q", tt.Texts())
+	}
+	pane, ok := tt.Find("任务栏设置项")
+	if !ok {
+		t.Fatal("no 任务栏 pane")
+	}
+	tt.ClickAt(pane.X+pane.W-30-14-22, title.Y+title.H/2)
+	tt.Frame()
+	if !a.settings.MiniBar {
+		t.Error("贴到任务栏 did not put the capsule in the bar")
+	}
+}
+
 // The search finds settings in any category, by their words or their
 // group's, and says so when nothing matches.
 func TestSettingsSearch(t *testing.T) {

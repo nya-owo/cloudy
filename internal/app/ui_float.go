@@ -40,14 +40,19 @@ func spot(x, y, w, h, foot int) (int, int) {
 	return wa.X + (wa.Width-w)/2, wa.Y + wa.Height - h - foot
 }
 
-// miniSpot returns where the mini window goes: where it was left, on the
-// screen the main window is on, or else in that screen's corner, clear of
-// the lyrics.
+// miniSpot returns where the mini window goes: in the taskbar, where the
+// capsule goes there (mini_capsule.go); else where it was left, on the screen
+// the main window is on, or else in that screen's corner, clear of the lyrics.
 func (a *app) miniSpot(x, y int) (int, int) {
+	w, h := a.miniSize()
+	if a.settings.MiniBar {
+		if band, free, ok := a.capsuleBand(); ok {
+			return capsuleSpot(band, free, w, h)
+		}
+	}
 	if !mygo.App.IsReady() {
 		return x, y // no screens to ask about (tests)
 	}
-	w, h := a.miniSize()
 	wa := a.mainWorkArea()
 	areas := []mygo.Rectangle{wa}
 	if a.win == nil || !a.win.IsVisible() {
@@ -1162,11 +1167,15 @@ func (a *app) deskToolsBar(c *ui.Context, look deskLook, side deskSide, on bool,
 	})
 }
 
-// miniSurface is what the mini window is made of: dark, in the cover's color.
+// miniSurface is what the mini window is made of: dark, in the cover's color,
+// or muted as 柔和配色 asks.
 func (a *app) miniSurface() ui.Color {
 	tint := ui.RGB(70, 70, 78)
 	if art := a.npArt; art != nil && !art.failed {
 		tint = art.tint
+	}
+	if a.settings.MiniSoft {
+		tint = softColors(tint)
 	}
 	return ui.Hex("#141418").Mix(tint, 0.3)
 }
@@ -1384,6 +1393,13 @@ func (a *app) morphView(c *ui.Context) {
 func (a *app) placeMini() {
 	s := &a.settings
 	a.makeMini()
+	if a.miniBar() {
+		// Docked directly as a WS_CHILD of the taskbar: skip SetOpacity(0)
+		// (which would add WS_EX_LAYERED on a DirectComposition child) and
+		// skip screen-coordinate SetBounds before docking.
+		a.fitMiniBar()
+		return
+	}
 	x, y := a.miniSpot(s.MiniX, s.MiniY)
 	w, h := a.miniSize()
 	a.miniWin.SetOpacity(0)
@@ -1407,11 +1423,14 @@ func (a *app) makeMini() {
 		x, y := a.miniSpot(s.MiniX, s.MiniY)
 		w, h := a.miniSize()
 		a.miniWin = a.floatWindow(" 迷你窗口", x, y, w, h, a.miniView, a.closeMini)
+		showAtOnce(a.miniWin.NativeHandle())
 		// Kept on the desktop, it goes back under the others once used.
 		a.miniWin.OnFocus(func() { a.post(a.sinkMini) })
 		a.miniWin.OnBlur(func() { a.post(a.sinkMini) })
 		a.miniWin.OnMove(func() {
-			if a.miniWin != nil && a.miniWin.IsVisible() {
+			// In the taskbar it goes where the bar puts it, not where the
+			// listener left it, so that spot is kept for when it comes out.
+			if a.miniWin != nil && a.miniWin.IsVisible() && !a.settings.MiniBar {
 				b := a.miniWin.Bounds()
 				s.MiniX, s.MiniY = b.X, b.Y
 			}
@@ -1438,6 +1457,11 @@ func (a *app) showMini() {
 	if a.win == nil || a.morph.win != nil {
 		return
 	}
+	if a.miniBar() {
+		a.placeMini()
+		a.hideMain()
+		return
+	}
 	s := &a.settings
 	x, y := a.miniSpot(s.MiniX, s.MiniY)
 	if !a.startMorph(x, y, true) {
@@ -1455,13 +1479,19 @@ func (a *app) closeMini() {
 	if a.morph.win != nil {
 		return
 	}
+	a.stopCapsuleWatch()
+	a.closeCapsuleCard()
 	a.closeMiniMore()
+	wasDocked := a.more.caps.dockedBar != 0
+	if wasDocked {
+		a.undockCapsule()
+	}
 	var x, y int
 	if a.miniWin != nil {
 		b := a.miniWin.Bounds()
 		x, y = b.X, b.Y
 	}
-	if a.miniWin != nil && a.startMorph(x, y, false) {
+	if !wasDocked && !a.miniBar() && a.miniWin != nil && a.startMorph(x, y, false) {
 		a.win.SetOpacity(0)
 	} else if a.miniWin != nil {
 		a.dropFloat(&a.miniWin)

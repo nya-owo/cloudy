@@ -17,17 +17,33 @@ import (
 // #205): the mini window itself has no room for them.
 
 const (
-	miniMoreW, miniMoreH = 300, 452
-	miniMoreGap          = 10 // between it and the mini window
+	miniMoreW, miniMoreH = 396, 364 // 面板设置 as it stands, 更多设置 shut
+	miniMoreMoreH        = 270      // what 更多设置 adds under it
+	miniMoreGap          = 10       // between it and the mini window
+	miniQueueH           = 140      // the room the queue is given
 )
 
+// miniMoreBox is the panel's size, with room for its shadow: as tall as what it
+// holds, no taller than the screen it is on.
+func (a *app) miniMoreBox() (int, int) {
+	h := miniMoreH
+	if a.more.miniMore.more {
+		h += miniMoreMoreH
+	}
+	if mygo.App.IsReady() {
+		h = min(h, a.mainWorkArea().Height-24)
+	}
+	return miniMoreW + 2*deskMoreEdge, h + 2*deskMoreEdge
+}
 // miniMore is the panel's own state.
 type miniMore struct {
 	win    *mygo.Window
-	shut   time.Time // when it last closed
+	done   chan struct{} // stops watchFloatDismiss for non-activating docked panel
+	shut   time.Time     // when it last closed
 	frames int
 	list   ui.ListState
-	at     int // the queue's row brought into view, -1 as it opens
+	at     int  // the queue's row brought into view, -1 as it opens
+	more   bool // 更多设置 is open
 }
 
 // toggleMiniMore opens the panel, or closes it.
@@ -45,17 +61,28 @@ func (a *app) toggleMiniMore() {
 	a.openMiniMore()
 }
 
-// openMiniMore opens the panel beside the mini window: a flyout of the
-// tray's icon where there is one, which closes as a menu does, on a press
-// outside it or Escape.
+// openMiniMore opens the panel beside the mini window (or beside the capsule's
+// floating lyric card when open): a flyout of the tray's icon where there is
+// one, which closes as a menu does, on a press outside it or Escape.
 func (a *app) openMiniMore() {
 	if a.miniWin == nil {
 		return
 	}
-	w, h := miniMoreW+2*deskMoreEdge, miniMoreH+2*deskMoreEdge
+	w, h := a.miniMoreBox()
+	m := &a.more.miniMore
+	// When docked in the taskbar, activating a window (SetForegroundWindow)
+	// makes Windows lift Shell_TrayWnd above the capsule until the next watch
+	// tick puts it back, causing a visible flash on every right-click. Use a
+	// non-activating DirectComposition flyout (Focusable: false) — just like
+	// the tray overflow menu — placed before Show so neither the capsule nor
+	// the panel ever flashes or steals focus.
+	docked := a.settings.MiniBar && a.miniWin.IsVisible()
 	var win *mygo.Window
 	if a.tray != nil {
-		win = mygo.NewFlyout(mygo.FlyoutOptions{Tray: a.tray, Hidden: true, Focusable: true, Width: w, Height: h, Content: ui.View(a.miniMoreView)})
+		win = mygo.NewFlyout(mygo.FlyoutOptions{
+			Tray: a.tray, Hidden: true, Focusable: !docked,
+			Width: w, Height: h, Content: ui.View(a.miniMoreView),
+		})
 	} else {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title: mygo.App.Name() + " 迷你窗口设置", Panel: true, Hidden: true, Frameless: true, Transparent: true,
@@ -63,40 +90,110 @@ func (a *app) openMiniMore() {
 			Width: w, Height: h, Content: ui.View(a.miniMoreView),
 		})
 	}
+	showAtOnce(win.NativeHandle())
 	win.OnClose(func(e *mygo.CloseEvent) {
 		if !a.quitting {
 			e.PreventDefault()
 			a.closeMiniMore()
 		}
 	})
-	m := &a.more.miniMore
 	m.win, m.frames, m.at = win, 0, -1
-	// A flyout goes back by its anchor as the app's windows move: put
-	// back beside the mini window then.
-	win.OnMove(func() {
-		if m.win == win {
-			a.post(a.placeMiniMore)
-		}
-	})
-	win.Show()
+	if !docked {
+		// A focusable flyout can re-anchor to the tray when app windows move.
+		win.OnMove(func() {
+			if m.win == win {
+				a.post(a.placeMiniMore)
+			}
+		})
+	}
+	// Place before showing so the panel appears directly in its final spot
+	// instead of flashing at the tray anchor or (0,0) first.
 	a.placeMiniMore()
-	win.SetAlwaysOnTop(true)
+	win.Show()
+	if docked {
+		// Keep the capsule visible inside/above the taskbar and the panel above
+		// the taskbar (and lyric card, when open) without activating either.
+		a.keepCapsuleVisible()
+		keepOverTaskbar(win.NativeHandle())
+		if a.more.caps.dockedBar == 0 {
+			keepAboveWindow(win.NativeHandle(), a.miniWin.NativeHandle())
+		}
+		if a.more.caps.card.win != nil {
+			keepAboveWindow(win.NativeHandle(), a.more.caps.card.win.NativeHandle())
+		}
+		done := make(chan struct{})
+		m.done = done
+		watchFloatDismiss(func() []uintptr {
+			out := []uintptr{win.NativeHandle()}
+			if a.miniWin != nil {
+				out = append(out, a.miniWin.NativeHandle())
+			}
+			if a.more.caps.card.win != nil {
+				out = append(out, a.more.caps.card.win.NativeHandle())
+			}
+			return out
+		}, done, func() {
+			win.Update(func() {
+				if m.win == win {
+					a.closeMiniMore()
+				}
+			})
+		})
+	} else {
+		win.SetAlwaysOnTop(true)
+	}
 }
 
-// placeMiniMore puts the panel beside the mini window: under it, over it,
-// to its right or its left, the first where it is on the screen whole.
+// placeMiniMore puts the panel beside the floating lyric card (when open) or
+// beside the mini window: under it, over it, to its right or its left, the
+// first where it is on the screen whole.
 func (a *app) placeMiniMore() {
 	win := a.more.miniMore.win
 	if win == nil || a.miniWin == nil {
 		return
 	}
-	b := a.miniWin.Bounds()
-	w, h := miniMoreW+2*deskMoreEdge, miniMoreH+2*deskMoreEdge
-	wa := mygo.Screen.DisplayNearestPoint(mygo.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}).WorkArea
-	x, y := miniMoreSpot(b, wa, w, h)
-	if cur := win.Bounds(); cur.X != x || cur.Y != y {
-		win.SetPosition(x, y)
+	w, h := a.miniMoreBox()
+	var x, y int
+	if cw := a.more.caps.card.win; cw != nil && cw.IsVisible() {
+		cb := cw.Bounds()
+		// Inner card rectangle (excluding its shadow margin).
+		card := mygo.Rectangle{
+			X: cb.X + deskMoreEdge, Y: cb.Y + deskMoreEdge,
+			Width: cb.Width - 2*deskMoreEdge, Height: cb.Height - 2*deskMoreEdge,
+		}
+		wa := mygo.Screen.DisplayNearestPoint(mygo.Point{X: card.X + card.Width/2, Y: card.Y + card.Height/2}).WorkArea
+		x, y = miniMoreBesideCard(card, wa, w, h)
+	} else {
+		b := a.miniWin.Bounds()
+		wa := mygo.Screen.DisplayNearestPoint(mygo.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}).WorkArea
+		x, y = miniMoreSpot(b, wa, w, h)
 	}
+	if cur := win.Bounds(); cur.X != x || cur.Y != y || cur.Width != w || cur.Height != h {
+		win.SetBounds(mygo.Rectangle{X: x, Y: y, Width: w, Height: h})
+	}
+}
+
+// miniMoreBesideCard places the preferences panel w by h right beside the
+// floating lyric card (to its right, or to its left when near the right edge),
+// clamped cleanly inside work area wa.
+func miniMoreBesideCard(card, wa mygo.Rectangle, w, h int) (int, int) {
+	e, gap := deskMoreEdge, miniMoreGap
+	// Align tops of the visible cards (accounting for transparent shadow margin e).
+	alignY := card.Y - e
+	spots := [][2]int{
+		{card.X + card.Width + gap - e, alignY},
+		{card.X - gap - w + e, alignY},
+		{card.X + card.Width - w + e, card.Y - gap - h + e},
+	}
+	clampX := func(x int) int { return max(wa.X, min(x, wa.X+wa.Width-w)) }
+	clampY := func(y int) int { return max(wa.Y, min(y, wa.Y+wa.Height-h)) }
+	for _, s := range spots {
+		x, y := s[0], clampY(s[1])
+		if x >= wa.X && x+w <= wa.X+wa.Width {
+			return x, y
+		}
+	}
+	return clampX(spots[0][0]), clampY(alignY)
 }
 
 // miniMoreSpot is where a panel w by h goes beside the mini window b, on a
@@ -130,32 +227,51 @@ func miniMoreSpot(b, wa mygo.Rectangle, w, h int) (int, int) {
 // closeMiniMore closes the panel, if open.
 func (a *app) closeMiniMore() {
 	m := &a.more.miniMore
+	if m.done != nil {
+		close(m.done)
+		m.done = nil
+	}
 	if m.win == nil {
 		return
 	}
 	m.shut = time.Now()
 	a.dropFloat(&m.win)
 	if a.miniWin != nil {
+		a.keepCapsuleVisible()
 		a.miniWin.Invalidate()
+	}
+	if cw := a.more.caps.card.win; cw != nil {
+		cw.Invalidate()
 	}
 }
 
-// miniMoreSet saves a change from the panel and shows it on the mini window.
+// miniMoreSet saves a change from the panel and shows it on the mini window
+// and floating lyric card without churning the taskbar capsule's Z-order.
 func (a *app) miniMoreSet() {
 	a.settings.save()
-	a.applyMiniLayer()
+	needLayer := !a.settings.MiniBar || a.settings.MiniDesk || a.more.caps.stop == nil
+	if needLayer {
+		a.applyMiniLayer()
+	}
+	if !a.settings.MiniBar {
+		a.closeCapsuleCard()
+	} else if a.more.caps.card.win != nil {
+		a.fitCapsuleCard()
+		a.placeMiniMore()
+	}
 	if a.miniWin != nil {
 		a.miniWin.Invalidate()
 	}
+	if a.more.miniMore.win != nil {
+		a.more.miniMore.win.Invalidate()
+	}
 }
 
-// miniMoreView is the panel: its head, what the mini window is, and the
-// queue under it, which takes the room left.
+// miniMoreView is 面板设置 (mini_panel.go), coming in from a little lower and
+// smaller, once.
 func (a *app) miniMoreView(c *ui.Context) {
 	a.floatTheme(c)
-	s, m := &a.settings, &a.more.miniMore
-	lamp := a.pal.accent
-	// It comes in from a little lower and smaller, once.
+	m := &a.more.miniMore
 	m.frames++
 	pose := ui.Pose{}
 	if m.frames <= 1 && a.motion != motionOff {
@@ -165,40 +281,10 @@ func (a *app) miniMoreView(c *ui.Context) {
 		}
 		c.AnimationFrame()
 	}
-	ui.Box(c.Key("edge")).Fill().Padding(deskMoreEdge).Children(func() {
-		card := ui.Column(c.Key("card")).Fill().Radius(26).Background(a.miniSurface().Alpha(0.97)).
-			Border(1, white.Alpha(0.12)).Shadow(0, 12, 32, -10, ui.RGBA(0, 0, 0, 0.6)).Clip()
-		card.AnimatePose(pose, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.14}})
-		card.Children(func() {
-			a.miniMoreHead(c)
-			ui.Column(c.Key("body")).Grow(1).MinHeight(0).Padding(0, 14, 14, 14).Children(func() {
-				a.deskGroup(c, "窗口", func(rule func()) {
-					a.miniToggle(c, "desk", "固定在桌面", &s.MiniDesk, false, lamp)
-					rule()
-					a.miniToggle(c, "spin", "唱片转动", &s.MiniStill, true, lamp)
-				})
-				a.miniQueue(c, lamp)
-			})
-		})
-	})
-}
-
-// miniMoreHead is the panel's head: what it is, and a button that closes it.
-func (a *app) miniMoreHead(c *ui.Context) {
-	fade := ui.Animation{Duration: 140 * time.Millisecond}
-	ui.Row(c.Key("head")).Padding(16, 14, 6, 18).Gap(11).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "迷你窗口").FontSize(15).FontWeight(700).TextColor(white).Grow(1)
-		b := ui.ButtonBase(c.Key("close")).Size(28, 28).Radius(14).Center().FocusRing(false).Label("关闭")
-		bg, fg := white.Alpha(0.06), white.Alpha(0.7)
-		if b.Hovered() {
-			bg, fg = white.Alpha(0.14), white
-		}
-		b.Background(b.AnimateColor("bg", bg, fade)).TextColor(b.AnimateColor("fg", fg, fade)).Children(func() {
-			ui.Icon(c, iconX).Size(11, 11)
-		})
-		if b.Clicked() {
-			a.post(a.closeMiniMore)
-		}
+	edge := ui.Box(c.Key("edge")).Fill().Padding(deskMoreEdge)
+	edge.AnimatePose(pose, ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.14}})
+	edge.Children(func() {
+		a.miniPanelView(c)
 	})
 }
 
@@ -296,5 +382,18 @@ func (a *app) miniQueueRow(c *ui.Context, tr *netease.Track, i int, playing bool
 		} else {
 			a.playGrey([]netease.Track{*tr}, 0, func() { a.pl.Jump(i) })
 		}
+	}
+}
+
+// miniBarToggle is the row that keeps the mini window in the taskbar, as the
+// capsule. It goes over the bar, so it is not kept on the desktop along with it:
+// that would put it under the bar, where it does not show.
+func (a *app) miniBarToggle(c *ui.Context, lamp ui.Color) {
+	s := &a.settings
+	was := s.MiniBar
+	a.miniToggle(c, "bar", "贴到任务栏", &s.MiniBar, false, lamp)
+	if s.MiniBar && !was {
+		s.MiniDesk = false
+		a.miniMoreSet()
 	}
 }

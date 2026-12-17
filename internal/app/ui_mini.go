@@ -36,8 +36,24 @@ const (
 	miniStrip miniLayout = iota
 	miniStandard
 	miniCard
+	miniWide
 	miniSquare
+	// miniCapsule is the mini window in the taskbar (mini_capsule.go).
+	miniCapsule
 )
+
+// layoutOfShape is the layout 面板设置 chose (miniShapes), for a window w by h.
+func layoutOfShape(id string, w, h float32) miniLayout {
+	switch id {
+	case "card":
+		return miniCard
+	case "wide":
+		return miniWide
+	case "square":
+		return miniSquare
+	}
+	return miniLayoutOf(w, h)
+}
 
 // miniLayoutOf is the layout of a mini window w by h.
 func miniLayoutOf(w, h float32) miniLayout {
@@ -52,8 +68,15 @@ func miniLayoutOf(w, h float32) miniLayout {
 	return miniSquare
 }
 
-// miniSize is the mini window's size, as it was left, within the range.
+// miniSize is the mini window's size, as it was left, within the range: in the
+// taskbar, the capsule's, which the bar sets (mini_capsule.go).
 func (a *app) miniSize() (int, int) {
+	if a.settings.MiniBar {
+		if band, _, ok := a.capsuleBand(); ok {
+			return capsuleSize(float32(band.Height))
+		}
+		return capsuleSize(48)
+	}
 	w, h := a.settings.MiniW, a.settings.MiniH
 	if w == 0 || h == 0 {
 		return miniW, miniH
@@ -249,14 +272,31 @@ func (a *app) miniView(c *ui.Context) {
 	pl := a.pl
 	tr := pl.Current()
 	w, h := c.Size()
-	layout := miniLayoutOf(w, h)
-	root := ui.Box(c.Key("mini")).Fill().Radius(miniRadius(layout, h)).TextColor(white).
-		Background(a.miniSurface()).Border(1, white.Alpha(0.14))
-	locked := a.settings.MiniLocked
+	layout := layoutOfShape(a.settings.MiniShape, w, h)
+	if a.settings.MiniBar {
+		layout = miniCapsule
+	}
+	root := ui.Box(c.Key("mini")).Fill().Radius(miniRadius(layout, h)).TextColor(white)
+	over := root.Hovered()
+	if layout != miniCapsule {
+		root.Background(a.miniSurface()).Border(1, white.Alpha(0.14))
+		// What 视觉设计 lays over its colors, as over the capsule's.
+		if a.settings.MiniLook != "" {
+			rRad := miniRadius(layout, h)
+			root.Draw(func(p *ui.Painter, r ui.Rect) { a.capsuleLook(p, r, a.capsuleTint(), rRad) })
+		}
+	} else {
+		hoverK := root.AnimateTo("cap-hover", b2f(over), motionHover)
+		// Under what it holds, which absolute elements are over: the shell of
+		// the capsule, in the song's colors (mini_capsule.go).
+		root.Draw(func(p *ui.Painter, r ui.Rect) { a.drawCapsuleShell(p, r, a.capsuleTint(), hoverK) })
+	}
+	// In the taskbar it stays where the bar is: no drag moves it, no edge
+	// resizes it, until it is taken out of the bar.
+	locked := a.settings.MiniLocked || layout == miniCapsule
 	if !locked {
 		root.DragWindow()
 	}
-	over := root.Hovered()
 	root.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
 			// Its panel, from anywhere on it: a narrow strip has no room
@@ -267,6 +307,15 @@ func (a *app) miniView(c *ui.Context) {
 		}
 		if a.scrollVolume(ev) {
 			a.more.miniVolumeAt = c.Now()
+			if layout == miniCapsule {
+				dir := 0
+				if ev.DY < 0 {
+					dir = 1
+				} else if ev.DY > 0 {
+					dir = -1
+				}
+				a.more.caps.water.trigger(a.volume, dir, c.Now(), a.motion == motionOff)
+			}
 			return true
 		}
 		return false
@@ -279,6 +328,10 @@ func (a *app) miniView(c *ui.Context) {
 			a.miniStandardView(c, tr, w, over)
 		case miniCard:
 			a.miniCardView(c, tr, w, h, over)
+		case miniWide:
+			a.miniWideView(c, tr, w, h, over)
+		case miniCapsule:
+			a.miniCapsuleView(c, tr, w, h)
 		default:
 			a.miniSquareView(c, tr, w, h, over)
 		}
@@ -297,7 +350,7 @@ func (a *app) miniView(c *ui.Context) {
 }
 
 func miniRadius(l miniLayout, h float32) float32 {
-	if l == miniStrip {
+	if l == miniStrip || l == miniCapsule {
 		return min(26, h/2)
 	}
 	return 26
@@ -563,6 +616,46 @@ func (a *app) miniCardView(c *ui.Context, tr *netease.Track, w, h float32, over 
 	})
 }
 
+// miniWideView is 宽幅封面: the cover across the top of the window, its foot
+// shaded into the window's own surface, with the title, the line sung and the
+// controls under it.
+func (a *app) miniWideView(c *ui.Context, tr *netease.Track, w, h float32, over bool) {
+	art := min(h*0.62, w/2.2)
+	scale := min(1.2, max(1, h/240))
+	ui.Column(c.Key("wide")).Fill().Children(func() {
+		ui.Box(c.Key("wide-art")).Height(art).Shrink(0).Clip().Children(func() {
+			if tr != nil {
+				a.coverFill(c, tr.Album.PicURL, miniArtPx(w, art), 0)
+			} else {
+				ui.Box(c).Fill().Background(white.Alpha(0.06))
+			}
+			// Its foot, into the window's own color, so the words read on it.
+			ui.Box(c.Key("wide-shade")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+						{Color: ui.RGBA(0, 0, 0, 0), At: 0.1},
+						{Color: a.miniSurface().Alpha(0.92), At: 1},
+					}}, 0)
+				})
+		})
+		ui.Column(c.Key("wide-words")).Grow(1).MinHeight(0).Padding(0, 14, 8, 14).Gap(0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
+				a.miniTitle(c, tr, 14*scale, false)
+				a.miniBack(c, over, true, true)
+			})
+			ui.Spacer(c)
+			a.miniLyric(c, tr, 13*scale, false)
+			ui.Spacer(c)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+					a.miniControls(c, tr, scale, false)
+				})
+				a.miniScrubber(c).Grow(1)
+			})
+		})
+	})
+}
+
 // miniSquareView is the square: the cover filling it, the rest over its
 // foot, on a shade that keeps it legible. A moment after the pointer leaves
 // it, all but the lyrics fade away and the lyrics settle, larger and in the
@@ -665,11 +758,17 @@ func miniArtPx(w, h float32) int {
 }
 
 // applyMiniLayer keeps the mini window over the other windows, or, kept on
-// the desktop, under them.
+// the desktop, under them. When docked in the taskbar, fitMiniBar manages the
+// child window's styles and placement directly without setting WS_EX_TOPMOST.
 func (a *app) applyMiniLayer() {
 	if a.miniWin == nil {
 		return
 	}
+	if a.miniBar() {
+		a.fitMiniBar()
+		return
+	}
+	a.fitMiniBar()
 	a.miniWin.SetAlwaysOnTop(!a.settings.MiniDesk)
 	a.sinkMini()
 }
