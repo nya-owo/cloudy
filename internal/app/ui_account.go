@@ -176,6 +176,9 @@ func (a *app) openLogin() {
 				a.closeLoginSoon(gen)
 			case l.code == nil:
 				l.err = "无法获取二维码，请检查网络"
+				if why := cmp.Or(refusal(err), netTrouble(err)); why != "" {
+					l.err += "（" + why + "）"
+				}
 			default:
 				l.err = cmp.Or(refusal(err), "登录失败，请稍后再试")
 			}
