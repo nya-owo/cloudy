@@ -1,6 +1,7 @@
 package netease
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 )
@@ -85,5 +86,28 @@ func TestAllPlaylistPagesHasALimit(t *testing.T) {
 	})
 	if calls != playlistPages {
 		t.Fatalf("asked %d times, want %d", calls, playlistPages)
+	}
+}
+
+// SharedWith distinguishes playlists the listener collaborates on from public
+// collaborative playlists (specialType 300) they only saved.
+func TestPlaylistSharedWith(t *testing.T) {
+	var collab Playlist
+	if err := json.Unmarshal([]byte(`{"id":1,"specialType":300,"subscribed":true,"sharedUsers":[{"userId":42},{"userId":99}]}`), &collab); err != nil {
+		t.Fatal(err)
+	}
+	if !collab.SharedWith(42) || !collab.SharedWith(99) {
+		t.Errorf("collaborators should match SharedWith: %+v", collab.SharedUsers)
+	}
+	if collab.SharedWith(7) || collab.SharedWith(0) || collab.SharedWith(-1) {
+		t.Error("non-collaborator or invalid uid matched SharedWith")
+	}
+
+	var savedOnly Playlist
+	if err := json.Unmarshal([]byte(`{"id":2,"specialType":300,"subscribed":true,"sharedUsers":null}`), &savedOnly); err != nil {
+		t.Fatal(err)
+	}
+	if savedOnly.SharedWith(42) {
+		t.Error("playlist with null sharedUsers matched SharedWith")
 	}
 }

@@ -28,6 +28,13 @@ func (a *app) playlistDetailsMenu(pl *netease.Playlist) [][]menuAction {
 	if mine != nil {
 		return append([][]menuAction{songs}, a.playlistMenu(mine)...)
 	}
+	if shared := a.sharedEditable(pl.ID); shared != nil {
+		return [][]menuAction{
+			songs,
+			{{label: "重命名…", icon: iconRename, do: func() { a.startRename(shared) }}},
+			{a.shareAction(pl)},
+		}
+	}
 	return [][]menuAction{songs, {a.shareAction(pl)}}
 }
 
