@@ -350,9 +350,17 @@ func drawSmoke(p *ui.Painter, x, y float32, now time.Time, loud float32, color u
 // the time left where what remains does (#602). Redrawn at whole seconds,
 // a redraw between them, as the pointer moved, showed the next second half
 // a second early, and the one after a second and a half later.
-func (a *app) tickTimes(c *ui.Context) {
+//
+// left says the view shows the time left too; without it, as on the
+// player bar, its turns are no cause to redraw, and the view redraws once a
+// second rather than twice.
+func (a *app) tickTimes(c *ui.Context, left bool) {
 	if a.pl.Playing() && a.pl.Ready() {
-		c.After(nextTimeTick(a.pl.Position(), a.pl.Duration(), a.pl.Speed()))
+		var dur time.Duration
+		if left {
+			dur = a.pl.Duration()
+		}
+		c.After(nextTimeTick(a.pl.Position(), dur, a.pl.Speed()))
 	}
 }
 
@@ -625,7 +633,7 @@ func (a *app) playerBar(c *ui.Context, foreground float32) {
 	p := a.pal
 	pl := a.pl
 	tr := pl.Current()
-	a.tickTimes(c)
+	a.tickTimes(c, false)
 	if !a.picked.song.IsZero() && (tr == nil || tr.Ref() != a.picked.song || pl.Playing()) {
 		// Played, or gone: it says what it is again.
 		a.picked = pickedUp{}
