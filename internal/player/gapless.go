@@ -159,6 +159,16 @@ func (l *lyricsLoad) abandon() {
 	}
 }
 
+// abandoned reports whether no one waits for the lyrics any more.
+func (l *lyricsLoad) abandoned() bool {
+	select {
+	case <-l.stop:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Player) startLyrics(t music.Track) *lyricsLoad {
 	l := &lyricsLoad{done: make(chan struct{}), stop: make(chan struct{})}
 	go func() {
@@ -230,6 +240,9 @@ func (p *Player) showLyrics(t music.Track, from *lyricsLoad) {
 		if !shown {
 			show(lines, from.failed, again)
 		}
+		if from.abandoned() {
+			return // skipped meanwhile: no words to look for elsewhere
+		}
 		if wantsMoreWords(t, lines) || wantsFoundLyrics(t, lines) {
 			// Lyrics found of another song or version are left out:
 			// their words and NetEase's translations would not agree (#221).
@@ -245,6 +258,7 @@ func (p *Player) showLyrics(t music.Track, from *lyricsLoad) {
 // their own for it or put them away.
 func (p *Player) ReloadLyrics(changed func(music.Track) bool) {
 	if n := p.pre; n != nil && changed(n.track) {
+		n.words.abandon()
 		n.words = p.startLyrics(n.track)
 	}
 	if p.track != nil && changed(*p.track) {
