@@ -279,6 +279,39 @@ func (p *Player) keepTimeline() {
 	tick()
 }
 
+// coverCame shows the cover of t, loaded as gen, once it has come; one that
+// would not come is asked for again after each wait of retry: fetched
+// once, a moment the network dropped left the media controls without one
+// for the whole song (#446).
+func (p *Player) coverCame(gen int, t music.Track, cover []byte, err error, retry []time.Duration) {
+	if err != nil {
+		if len(retry) > 0 {
+			// Asked again only of what still plays: one skipped meanwhile
+			// is no cause for a request.
+			time.AfterFunc(retry[0], func() {
+				p.post(func() {
+					if gen != p.gen {
+						return
+					}
+					go func() {
+						cover, err := p.fetchCover(t)
+						p.coverCame(gen, t, cover, err, retry[1:])
+					}()
+				})
+			})
+		}
+		return
+	}
+	p.post(func() {
+		if gen == p.gen {
+			p.announce(&t, cover)
+			if p.Changed != nil {
+				p.Changed()
+			}
+		}
+	})
+}
+
 // announce shows the system the track, and its cover once loaded.
 func (p *Player) announce(t *music.Track, artwork []byte) {
 	p.cover, p.coverOf = artwork, t.Ref()
@@ -1146,16 +1179,7 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 			} else {
 				cover, err = p.fetchCover(t)
 			}
-			if err == nil {
-				p.post(func() {
-					if gen == p.gen {
-						p.announce(&t, cover)
-						if p.Changed != nil {
-							p.Changed()
-						}
-					}
-				})
-			}
+			p.coverCame(gen, t, cover, err, coverRetry)
 		}()
 	}
 	var words *lyricsLoad

@@ -318,6 +318,10 @@ func (p *Player) fetchCover(t music.Track) ([]byte, error) {
 	return fetchCover(t)
 }
 
+// coverRetry is how long after a cover would not come it is asked for
+// again, each time.
+var coverRetry = []time.Duration{2 * time.Second, 5 * time.Second}
+
 // fetchCover fetches a track's cover; tests keep it off the network.
 var fetchCover = func(t music.Track) ([]byte, error) {
 	return picture.Fetch(coverURL(t))
