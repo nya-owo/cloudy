@@ -294,7 +294,7 @@ func (a *app) miniQueueRow(c *ui.Context, tr *music.Track, i int, playing bool, 
 		if !tr.Unavailable {
 			a.pl.Jump(i)
 		} else {
-			a.playGrey([]music.Track{*tr}, 0, func(music.Track) { a.pl.Jump(i) })
+			a.playGrey([]music.Track{*tr}, 0, func(now music.Track) { a.jumpQueued(i, now) })
 		}
 	}
 }
