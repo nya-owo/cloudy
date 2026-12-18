@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -191,5 +192,17 @@ func TestFolderAlbumsKeepApart(t *testing.T) {
 	}
 	if g := sortedAlbums(two); len(g) != 3 {
 		t.Errorf("two album artists named made %+v", g)
+	}
+}
+
+// The folder's name keeps its case where file names do (review).
+func TestFileFolderCase(t *testing.T) {
+	dir, ok := fileFolder(`C:\Music\ABC\01.flac`)
+	want := `c:\music\abc`
+	if runtime.GOOS == "linux" {
+		want = `C:\Music\ABC`
+	}
+	if !ok || dir != want {
+		t.Fatalf("folder %q, want %q", dir, want)
 	}
 }

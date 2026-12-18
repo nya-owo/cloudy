@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -98,12 +99,17 @@ func folderAlbumLead(tracks []music.Track, songs []int) string {
 	return lead
 }
 
-// fileFolder is the folder of a file at path, in any case, with either
-// slash; ok is false for a song that is no file.
+// fileFolder is the folder of a file at path, with either slash, in any
+// case where the system's file names are (Windows, macOS), not on Linux,
+// where /Music/ABC and /Music/abc are two; ok is false for a song that is
+// no file.
 func fileFolder(path string) (dir string, ok bool) {
 	i := strings.LastIndexAny(path, `/\`)
 	if i < 0 {
 		return "", false
+	}
+	if runtime.GOOS == "linux" {
+		return path[:i], true
 	}
 	return strings.ToLower(path[:i]), true
 }
