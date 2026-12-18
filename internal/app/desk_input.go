@@ -15,7 +15,12 @@ type deskInput struct {
 
 func (a *app) updateDeskInput(pill bool) {
 	d := &a.desk
-	in := deskInput{body: d.bodyAt, tools: d.toolsAt}
+	in := deskInput{body: d.bodyAt}
+	if d.over {
+		// The tools take the pointer only while they show: kept, their
+		// size places them the next time (deskToolsSize).
+		in.tools = d.toolsAt
+	}
 	if pill {
 		in.radius = 26
 		if d.vertical {

@@ -508,9 +508,6 @@ func (a *app) deskView(c *ui.Context) {
 	root := ui.Column(c.Key("desk")).Fill().AlignItems(align).Padding(top, 24, 0, 24)
 	// Letting the pointer through, the window may hear of it leaving late.
 	over := root.Hovered() && !a.desk.through && !s.DeskLock
-	if !over {
-		a.desk.toolsAt = ui.Rect{}
-	}
 	a.desk.over = over
 	if over {
 		root.Cursor(ui.CursorGrab)

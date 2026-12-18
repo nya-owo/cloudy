@@ -251,7 +251,9 @@ func TestDeskToolsHoverAgain(t *testing.T) {
 		if tt.Image().RGBAAt(x, y) == painted {
 			t.Fatal("hover did not paint the toolbar over the empty margin")
 		}
-		if a.desk.over || a.desk.toolsAt.W != 0 {
+		// Left, the tools take no pointer (the input shape has them only
+		// while over); their size stays, to place them the next time.
+		if a.desk.over {
 			t.Fatalf("tools still live after leave: %+v", a.desk.toolsAt)
 		}
 	}
