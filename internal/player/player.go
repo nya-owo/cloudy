@@ -286,9 +286,18 @@ func (p *Player) keepTimeline() {
 func (p *Player) coverCame(gen int, t music.Track, cover []byte, err error, retry []time.Duration) {
 	if err != nil {
 		if len(retry) > 0 {
+			// Asked again only of what still plays: one skipped meanwhile
+			// is no cause for a request.
 			time.AfterFunc(retry[0], func() {
-				cover, err := p.fetchCover(t)
-				p.coverCame(gen, t, cover, err, retry[1:])
+				p.post(func() {
+					if gen != p.gen {
+						return
+					}
+					go func() {
+						cover, err := p.fetchCover(t)
+						p.coverCame(gen, t, cover, err, retry[1:])
+					}()
+				})
 			})
 		}
 		return

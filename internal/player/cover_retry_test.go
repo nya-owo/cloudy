@@ -43,3 +43,21 @@ func TestCoverAskedForAgainAfterAFailure(t *testing.T) {
 		t.Fatalf("after a failed fetch the cover is %q, asked %d times", p.cover, asked.Load())
 	}
 }
+
+// A song skipped while its cover waits to be asked again is not asked of
+// (review).
+func TestCoverNotAskedAgainOfASongGone(t *testing.T) {
+	oldCover := fetchCover
+	t.Cleanup(func() { fetchCover = oldCover })
+	var asked atomic.Int32
+	fetchCover = func(music.Track) ([]byte, error) {
+		asked.Add(1)
+		return nil, errors.New("the network dropped")
+	}
+	p := &Player{post: func(f func()) { f() }, gen: 2}
+	p.coverCame(1, music.Track{Source: "netease", ID: "1"}, nil, errors.New("the network dropped"), []time.Duration{time.Millisecond})
+	time.Sleep(100 * time.Millisecond)
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("asked %d times of a song no longer playing", n)
+	}
+}
