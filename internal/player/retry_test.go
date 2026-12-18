@@ -395,9 +395,48 @@ func TestCorruptBeforeDownloadEnds(t *testing.T) {
 	if bad, ok := s.Err().(*corruptStream); !ok || bad.host != "m701.music.126.net" {
 		t.Fatal(s.Err())
 	}
-	dl.done = true
-	dl.err = &corruptStream{host: "m801.music.126.net"}
-	if s.Err() != dl.err {
-		t.Fatal("decoder masked checksum failure")
+	dl.done, dl.corrupt = true, "m801.music.126.net"
+	if bad, ok := s.Err().(*corruptStream); !ok || bad.host != "m801.music.126.net" {
+		t.Fatal("decoder masked checksum failure", s.Err())
+	}
+	dl.corrupt = ""
+	if _, ok := s.Err().(*corruptStream); ok {
+		t.Fatal("a copy that matched, the decoder's own error, avoided its host")
+	}
+}
+
+// A copy that plays but does not match its checksum plays on, and is not
+// kept: a checksum wrong itself must not cut songs off (review).
+func TestMismatchedCopyPlaysOnUnkept(t *testing.T) {
+	good, err := os.ReadFile("testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quietNavigation(t)
+	p, ch := navigationPlayer(t, []music.Track{{Source: "netease", ID: "1"}})
+	p.Cache = NewCache(t.TempDir(), 1<<30)
+	calls := 0
+	songURL = func(ctx context.Context, id int64, level string) (*Stream, error) {
+		calls++
+		return &Stream{URL: "https://m701.test/song", Level: "exhigh", Type: "mp3", Size: int64(len(good)), MD5: fmt.Sprintf("%x", md5.Sum([]byte("another file")))}, nil
+	}
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	http.DefaultTransport = navigationTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(good)), ContentLength: int64(len(good)), Request: r}, nil
+	})
+	p.Jump(0)
+	finishNavigation(t, p, ch)
+	if !p.Ready() || calls != 1 {
+		t.Fatalf("ready %v after %d asks: %s", p.Ready(), calls, p.err)
+	}
+	dl, _ := p.stream.source()
+	dl.waitFor(1 << 40)
+	if bad := dl.errSnapshot(); bad != nil || p.err != "" {
+		t.Fatalf("a copy that plays stopped: %v %s", bad, p.err)
+	}
+	p.stream.Close()
+	if p.Cache.Size() != 0 {
+		t.Fatalf("a mismatched copy was kept: %d bytes", p.Cache.Size())
 	}
 }

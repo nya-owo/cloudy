@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1421,6 +1422,13 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 		dl.mu.Lock()
 		if dl.err != nil {
 			err = dl.err
+		} else if dl.checksum != "" {
+			// Fetched whole or not, a copy the source vouched for with a
+			// checksum that will not open is a bad one: another host's
+			// is asked for.
+			if u, e := url.Parse(dl.url); e == nil {
+				err = &corruptStream{host: u.Hostname()}
+			}
 		}
 		dl.mu.Unlock()
 		dl.Close()
