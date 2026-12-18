@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,7 +130,8 @@ type Player struct {
 	gen        int                // counts loads, to drop the results of stale ones
 	cancelLoad context.CancelFunc // stops a load that is no longer selected
 	retryTimer *time.Timer
-	retries    int // reconnections for the current selection
+	avoid      []string // corrupt mirrors for this selection
+	retries    int      // reconnections for the current selection
 
 	skippedUnplayable bool // this selection was reached by skipping a failed load
 
@@ -1104,9 +1106,15 @@ func (p *Player) loadAttempt(at, skipped int, play bool, from time.Duration, dir
 		p.fadeAway(leaving, skipFade)
 	}
 	p.retries = retries
+	if retries == 0 {
+		p.avoid = nil
+	}
 	p.crossing = overlaps
 	gen := p.gen
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if len(p.avoid) > 0 {
+		ctx = music.WithStreamAvoid(ctx, p.avoid)
+	}
 	if pre != nil {
 		stopLoad := cancel
 		cancel = func() {
@@ -1411,15 +1419,31 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 		return nil, nil, ctx.Err()
 	}
 	if err != nil {
-		dl.mu.Lock()
-		if dl.err != nil {
-			err = dl.err
-		}
-		dl.mu.Unlock()
+		err = openFailure(dl, err)
 		dl.Close()
 		return nil, nil, err
 	}
 	return info, s, nil
+}
+
+// openFailure is what kept dl's song from opening, the decoder saying err:
+// the download's own failure if it had one. A copy the source vouched for
+// with a checksum that will not open is a bad one, and another host's is
+// asked for; a format this system cannot play is no fault of the copy, and
+// is skipped as before.
+func openFailure(dl *download, err error) error {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if dl.err != nil {
+		return dl.err
+	}
+	var unsupported *UnsupportedError
+	if dl.checksum != "" && !errors.As(err, &unsupported) {
+		if u, e := url.Parse(dl.url); e == nil {
+			return &corruptStream{host: u.Hostname()}
+		}
+	}
+	return err
 }
 
 // Session is where playback was left, to pick up again.

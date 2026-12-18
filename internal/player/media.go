@@ -23,6 +23,7 @@ type Media interface {
 // it is asked for with, or a file. The cache keeps it beside a song, as
 // Cloudy 1.5 did: never its address or headers, which expire.
 type Stream struct {
+	MD5     string            `json:"md5,omitempty"`
 	URL     string            `json:"-"`
 	Headers map[string]string `json:"-"`
 	// Path is the file the song plays from, a downloaded or the
@@ -41,7 +42,7 @@ type Stream struct {
 }
 
 func streamOf(s *music.Stream) *Stream {
-	return &Stream{URL: s.URL, Headers: s.Headers, Size: s.Size, Type: s.Type, Level: s.Quality, Gain: s.Gain, Peak: s.Peak}
+	return &Stream{URL: s.URL, MD5: s.MD5, Headers: s.Headers, Size: s.Size, Type: s.Type, Level: s.Quality, Gain: s.Gain, Peak: s.Peak}
 }
 
 // online reports whether t plays from a source rather than a file of the

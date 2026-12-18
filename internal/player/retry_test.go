@@ -3,10 +3,14 @@ package player
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -313,5 +317,140 @@ func TestRetryDownloadServiceErrorRecovers(t *testing.T) {
 	finishNavigation(t, p, ch)
 	if requests != 2 || !p.Ready() || !p.Playing() || p.Current().ID != "2" {
 		t.Fatalf("CDN failure did not reconnect: requests=%v ready=%v playing=%v id=%v", requests, p.Ready(), p.Playing(), p.Current().ID)
+	}
+}
+
+// Same-length corrupt copies must never reach the cache or loop past two replacements.
+func TestRetryCorruptMirrors(t *testing.T) {
+	good, err := os.ReadFile("testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recoverable := range []bool{true, false} {
+		t.Run(fmt.Sprint(recoverable), func(t *testing.T) {
+			quietNavigation(t)
+			p, ch := navigationPlayer(t, []music.Track{{Source: "netease", ID: "1"}})
+			p.Cache = NewCache(t.TempDir(), 1<<30)
+			hosts := []string{"bad.test", "second.test", "last.test"}
+			calls := 0
+			songURL = func(ctx context.Context, id int64, level string) (*Stream, error) {
+				if calls >= len(hosts) {
+					t.Error("too many attempts")
+					return nil, music.ErrUnavailable
+				}
+				if !slices.Equal(music.StreamAvoid(ctx), hosts[:calls]) || p.Cache.Size() != 0 {
+					t.Errorf("attempt %d: avoid=%v cache=%d", calls, music.StreamAvoid(ctx), p.Cache.Size())
+				}
+				addr := "https://" + hosts[calls] + "/song"
+				calls++
+				return &Stream{URL: addr, Level: "exhigh", Type: "mp3", Size: int64(len(good)), MD5: fmt.Sprintf("%x", md5.Sum(good))}, nil
+			}
+			old := http.DefaultTransport
+			defer func() { http.DefaultTransport = old }()
+			http.DefaultTransport = navigationTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Range") != "" {
+					t.Error("resumed corrupt copy")
+				}
+				b := make([]byte, len(good))
+				if recoverable && r.URL.Hostname() == hosts[2] {
+					b = good
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b)), ContentLength: int64(len(b)), Request: r}, nil
+			})
+			p.Jump(0)
+			finishNavigation(t, p, ch)
+			if calls != 3 {
+				t.Fatalf("attempts=%d, err=%s", calls, p.err)
+			}
+			if !recoverable {
+				if p.err != "音频文件已损坏，请稍后再试" || p.Cache.Size() != 0 {
+					t.Fatalf("err=%s cache=%d", p.err, p.Cache.Size())
+				}
+				return
+			}
+			if !p.Ready() {
+				t.Fatal(p.err)
+			}
+			dl, _ := p.stream.source()
+			dl.waitFor(1 << 40)
+			p.stream.Close()
+			path := filepath.Join(p.Cache.Dir(), "1-exhigh.mp3")
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, good) {
+				t.Fatalf("cache mismatch: %v", err)
+			}
+			hit, st, ok := p.Cache.lookup("1", "exhigh")
+			if !ok || st.MD5 == "" {
+				t.Fatal("missing cached checksum")
+			}
+			hit.Close()
+		})
+	}
+}
+
+// A FLAC decoder can reach a zeroed frame before the full download is available.
+func TestCorruptBeforeDownloadEnds(t *testing.T) {
+	dl := &download{url: "https://m701.music.126.net/song", checksum: "fe37cccd207d9c8803af6e5b823b02ca"}
+	s := &checkedStream{stream: &flacStream{dl: dl}, err: errors.New("frame.Subframe.parseHeader: non-zero padding")}
+	if bad, ok := s.Err().(*corruptStream); !ok || bad.host != "m701.music.126.net" {
+		t.Fatal(s.Err())
+	}
+	dl.done, dl.corrupt = true, "m801.music.126.net"
+	if bad, ok := s.Err().(*corruptStream); !ok || bad.host != "m801.music.126.net" {
+		t.Fatal("decoder masked checksum failure", s.Err())
+	}
+	dl.corrupt = ""
+	if _, ok := s.Err().(*corruptStream); ok {
+		t.Fatal("a copy that matched, the decoder's own error, avoided its host")
+	}
+}
+
+// A copy that plays but does not match its checksum plays on, and is not
+// kept: a checksum wrong itself must not cut songs off (review).
+func TestMismatchedCopyPlaysOnUnkept(t *testing.T) {
+	good, err := os.ReadFile("testdata/seek.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quietNavigation(t)
+	p, ch := navigationPlayer(t, []music.Track{{Source: "netease", ID: "1"}})
+	p.Cache = NewCache(t.TempDir(), 1<<30)
+	calls := 0
+	songURL = func(ctx context.Context, id int64, level string) (*Stream, error) {
+		calls++
+		return &Stream{URL: "https://m701.test/song", Level: "exhigh", Type: "mp3", Size: int64(len(good)), MD5: fmt.Sprintf("%x", md5.Sum([]byte("another file")))}, nil
+	}
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	http.DefaultTransport = navigationTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(good)), ContentLength: int64(len(good)), Request: r}, nil
+	})
+	p.Jump(0)
+	finishNavigation(t, p, ch)
+	if !p.Ready() || calls != 1 {
+		t.Fatalf("ready %v after %d asks: %s", p.Ready(), calls, p.err)
+	}
+	dl, _ := p.stream.source()
+	dl.waitFor(1 << 40)
+	if bad := dl.errSnapshot(); bad != nil || p.err != "" {
+		t.Fatalf("a copy that plays stopped: %v %s", bad, p.err)
+	}
+	p.stream.Close()
+	if p.Cache.Size() != 0 {
+		t.Fatalf("a mismatched copy was kept: %d bytes", p.Cache.Size())
+	}
+}
+
+// A format the system cannot play stays that, checksum or not: skipped,
+// not fetched again from other hosts (review).
+func TestUnsupportedFormatIsNotCorrupt(t *testing.T) {
+	dl := &download{url: "https://m701.music.126.net/song", checksum: "fe37cccd207d9c8803af6e5b823b02ca", done: true}
+	var unsupported *UnsupportedError
+	err := openFailure(dl, &UnsupportedError{Format: "m4a"})
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("an unsupported format became %v", err)
+	}
+	if _, ok := openFailure(dl, errors.New("no frames")).(*corruptStream); !ok {
+		t.Fatal("a checksummed copy that will not open did not count as bad")
 	}
 }

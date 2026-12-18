@@ -135,10 +135,10 @@ func (c *Cache) download(name string, st *Stream) *download {
 	part := c.part(st)
 	if part == nil {
 		part, _ = os.CreateTemp("", streamSpools)
-		return startDownload(st.URL, st.Headers, st.Size, part, nil, nil)
+		return startDownloadMD5(st.URL, st.Headers, st.Size, part, nil, nil, st.MD5)
 	}
 	keep, settle := c.keeper(name, st)
-	return startDownload(st.URL, st.Headers, st.Size, part, keep, settle)
+	return startDownloadMD5(st.URL, st.Headers, st.Size, part, keep, settle, st.MD5)
 }
 
 // part makes a file for a song of the stream st to come into, or returns

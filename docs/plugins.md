@@ -150,7 +150,7 @@ These are mygo-music's, with the same names and parameters.
 | `postComment` | `trackId`, `text` | `Comment` |
 | `lyrics` | `id` | `Lyrics` |
 | `played` | `id` | |
-| `stream` | `id`, `quality` | `Stream` |
+| `stream` | `id`, `quality`, optional `avoid` (array of hostnames that served corrupt copies) | `Stream`, optionally with `md5` (MD5 of the entire audio file as 32 hexadecimal digits) |
 | `home`, `browse` | `page` for browse only | `Browse` (mygo-music's; Cloudy shows its own pages for a plugin of `discover`) |
 
 Cloudy doesn't play remote sources (`playback: "remote"`, the `remote*`

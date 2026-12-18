@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 func mustURL(s string) *url.URL {
@@ -142,4 +144,16 @@ func loadTest(t *testing.T, manifest, source string) *Plugin {
 	}
 	t.Cleanup(p.Close)
 	return p
+}
+
+// The stream call carries the failed hosts to the plugin and the checksum back.
+func TestStreamIntegrity(t *testing.T) {
+	p := loadTest(t, `{"id":"x"}`, `
+ export function stream({avoid}) {
+ return {url:"https://audio.example/song",md5:avoid.join(",")==="a,b"?"fe37cccd207d9c8803af6e5b823b02ca":""};
+ }`)
+	st, err := p.Stream(music.WithStreamAvoid(t.Context(), []string{"a", "b"}), "1", "")
+	if err != nil || st.MD5 != "fe37cccd207d9c8803af6e5b823b02ca" {
+		t.Fatalf("stream %v, %v", st, err)
+	}
 }

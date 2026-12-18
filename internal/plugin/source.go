@@ -215,7 +215,11 @@ func (s *Plugin) Played(ctx context.Context, t music.Track) error {
 }
 
 func (s *Plugin) Stream(ctx context.Context, id, quality string) (*music.Stream, error) {
-	return s.stream(ctx, "stream", args{"id": id, "quality": quality})
+	params := args{"id": id, "quality": quality}
+	if hosts := music.StreamAvoid(ctx); len(hosts) > 0 {
+		params["avoid"] = hosts
+	}
+	return s.stream(ctx, "stream", params)
 }
 
 type membership struct{ *Plugin }

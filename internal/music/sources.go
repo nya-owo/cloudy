@@ -58,6 +58,18 @@ func (s *Sources) Of(ref Ref) (Source, error) {
 	return nil, ErrNoSource
 }
 
+type avoidKey struct{}
+
+// WithStreamAvoid lists hosts that served corrupt copies of this track.
+func WithStreamAvoid(ctx context.Context, hosts []string) context.Context {
+	return context.WithValue(ctx, avoidKey{}, hosts)
+}
+
+func StreamAvoid(ctx context.Context) []string {
+	hosts, _ := ctx.Value(avoidKey{}).([]string)
+	return hosts
+}
+
 // Stream asks ref's source for its stream at quality.
 func (s *Sources) Stream(ctx context.Context, ref Ref, quality string) (*Stream, error) {
 	src, err := s.Of(ref)
