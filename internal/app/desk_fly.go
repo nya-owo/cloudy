@@ -331,6 +331,8 @@ func (a *app) deskFlyView(c *ui.Context) {
 			a.deskWin.SetOpacity(1)
 			a.placeDeskMore()
 		case !opening:
+			// As on an immediate close, stop polling before releasing the window.
+			a.stopDeskWatch()
 			a.dropFloat(&a.deskWin)
 		}
 		a.redraw()

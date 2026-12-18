@@ -1,6 +1,9 @@
 package app
 
 import (
+	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -33,6 +36,7 @@ type deskState struct {
 	// over whether the pointer is over the lyrics, which shows it; through
 	// that the window lets the pointer through, being away from both.
 	toolsAt ui.Rect
+	input   deskInput
 	// place is where the tools are (desk_edge.go); turnShift is how much
 	// lower than DeskY the window goes as the lyrics turn.
 	place     deskPlace
@@ -92,6 +96,9 @@ func (a *app) deskTick() {
 		return
 	}
 	s := &a.settings
+	if !s.DeskLyrics {
+		return // closing flight owns the window until it lands
+	}
 	now := time.Now()
 	// Nothing playing a moment, not between two songs, they go.
 	switch {
@@ -119,10 +126,16 @@ func (a *app) deskTick() {
 		}
 		keepOverTaskbar(w.NativeHandle())
 	}
+	// Linux lets the pointer by with the window's input shape, not the
+	// polling hit test. Wayland has no global pointer for the unlock
+	// button either; X11 has, and keeps it.
+	if noGlobalPointer() {
+		return
+	}
 	if !w.IsVisible() || !s.DeskLock || a.deskFly.win != nil {
 		a.desk.near = false
 		a.showDeskUnlock(false)
-		if w.IsVisible() && !s.DeskLock {
+		if w.IsVisible() && !s.DeskLock && runtime.GOOS != "linux" {
 			a.deskPassAround(w)
 		}
 		return
@@ -230,4 +243,10 @@ func unionRect(a, b ui.Rect) ui.Rect {
 	x0, y0 := min(a.X, b.X), min(a.Y, b.Y)
 	x1, y1 := max(a.X+a.W, b.X+b.W), max(a.Y+a.H, b.Y+b.H)
 	return ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// noGlobalPointer reports whether the app cannot know where the pointer is
+// outside its windows: under Wayland, which GTK picks where it can.
+func noGlobalPointer() bool {
+	return runtime.GOOS == "linux" && os.Getenv("WAYLAND_DISPLAY") != "" && !strings.HasPrefix(os.Getenv("GDK_BACKEND"), "x11")
 }

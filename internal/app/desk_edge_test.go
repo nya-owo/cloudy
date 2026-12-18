@@ -212,3 +212,73 @@ func TestDeskToolsTakeTheirClicks(t *testing.T) {
 		}
 	}
 }
+
+// Leaving after a click retires the old hit area and a second hover builds working tools (#107).
+func TestDeskToolsHoverAgain(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.DeskLyrics = true
+	a.motion = motionFull
+	tt := ui.NewTester(a.deskView, deskW, a.deskLieH())
+	settle := func() {
+		for range 32 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	settle()
+	for range 2 {
+		b := a.desk.bodyAt
+		tt.Move(b.X+b.W/2, b.Y+b.H/2)
+		settle()
+		if a.desk.toolsAt.W <= 0 {
+			t.Fatal("tools missing on hover")
+		}
+		// A live button alone missed the regression: it could be clicked blind.
+		bar := a.desk.toolsAt
+		x, y := int(bar.X+bar.W/2), int(bar.Y+bar.H/2)
+		painted := tt.Image().RGBAAt(x, y)
+		before := a.settings.DeskStyle
+		if err := tt.Click("换一种样式"); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+		if a.settings.DeskStyle == before {
+			t.Fatal("style did not change")
+		}
+		tt.Move(-10, -10)
+		settle()
+		if tt.Image().RGBAAt(x, y) == painted {
+			t.Fatal("hover did not paint the toolbar over the empty margin")
+		}
+		// Left, the tools take no pointer (the input shape has them only
+		// while over); their size stays, to place them the next time.
+		if a.desk.over {
+			t.Fatalf("tools still live after leave: %+v", a.desk.toolsAt)
+		}
+	}
+}
+
+// Only the visible shapes and the crossing between them take clicks (#107).
+func TestDeskInputRegion(t *testing.T) {
+	in := deskInput{body: ui.Rect{X: 80, Y: 50, W: 100, H: 60}, radius: 26}
+	hit := func(x, y int) bool {
+		for _, r := range in.rects() {
+			if x >= r.X && y >= r.Y && x < r.X+r.Width && y < r.Y+r.Height {
+				return true
+			}
+		}
+		return false
+	}
+	if hit(80, 50) || hit(120, 20) || !hit(120, 80) {
+		t.Fatal("incorrect body region")
+	}
+	in.tools = ui.Rect{X: 40, Y: 12, W: 180, H: 30}
+	if !hit(120, 20) || !hit(120, 46) || hit(50, 46) || hit(40, 12) {
+		t.Fatal("incorrect toolbar region")
+	}
+	in.tools = ui.Rect{X: 188, Y: 20, W: 30, H: 120}
+	if !hit(184, 80) || hit(184, 30) || !hit(200, 30) {
+		t.Fatal("incorrect side toolbar region")
+	}
+}

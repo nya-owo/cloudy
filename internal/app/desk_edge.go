@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -296,6 +297,10 @@ type deskDrag struct {
 // tools' buttons too, which then could not be pressed: a press on the tools
 // is left to them.
 func (a *app) deskDraggable(e ui.Element) ui.Element {
+	if runtime.GOOS == "linux" {
+		// Let GTK start the compositor's move with the original button press.
+		return e.DragWindow()
+	}
 	at := e.LayoutBounds()
 	return e.HandleInput(func(ev ui.InputEvent) bool {
 		d := &a.desk.drag
