@@ -1419,22 +1419,31 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 		return nil, nil, ctx.Err()
 	}
 	if err != nil {
-		dl.mu.Lock()
-		if dl.err != nil {
-			err = dl.err
-		} else if dl.checksum != "" {
-			// Fetched whole or not, a copy the source vouched for with a
-			// checksum that will not open is a bad one: another host's
-			// is asked for.
-			if u, e := url.Parse(dl.url); e == nil {
-				err = &corruptStream{host: u.Hostname()}
-			}
-		}
-		dl.mu.Unlock()
+		err = openFailure(dl, err)
 		dl.Close()
 		return nil, nil, err
 	}
 	return info, s, nil
+}
+
+// openFailure is what kept dl's song from opening, the decoder saying err:
+// the download's own failure if it had one. A copy the source vouched for
+// with a checksum that will not open is a bad one, and another host's is
+// asked for; a format this system cannot play is no fault of the copy, and
+// is skipped as before.
+func openFailure(dl *download, err error) error {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if dl.err != nil {
+		return dl.err
+	}
+	var unsupported *UnsupportedError
+	if dl.checksum != "" && !errors.As(err, &unsupported) {
+		if u, e := url.Parse(dl.url); e == nil {
+			return &corruptStream{host: u.Hostname()}
+		}
+	}
+	return err
 }
 
 // Session is where playback was left, to pick up again.

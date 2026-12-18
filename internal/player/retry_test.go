@@ -440,3 +440,17 @@ func TestMismatchedCopyPlaysOnUnkept(t *testing.T) {
 		t.Fatalf("a mismatched copy was kept: %d bytes", p.Cache.Size())
 	}
 }
+
+// A format the system cannot play stays that, checksum or not: skipped,
+// not fetched again from other hosts (review).
+func TestUnsupportedFormatIsNotCorrupt(t *testing.T) {
+	dl := &download{url: "https://m701.music.126.net/song", checksum: "fe37cccd207d9c8803af6e5b823b02ca", done: true}
+	var unsupported *UnsupportedError
+	err := openFailure(dl, &UnsupportedError{Format: "m4a"})
+	if !errors.As(err, &unsupported) {
+		t.Fatalf("an unsupported format became %v", err)
+	}
+	if _, ok := openFailure(dl, errors.New("no frames")).(*corruptStream); !ok {
+		t.Fatal("a checksummed copy that will not open did not count as bad")
+	}
+}
