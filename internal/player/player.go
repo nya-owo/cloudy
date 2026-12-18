@@ -174,8 +174,9 @@ type Player struct {
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
-	lyricsFailed bool // none came, as the source could not be reached
-	lyricsGen    int  // counts loads of the lyrics, to drop what an old one gives
+	lyricsFailed bool        // none came, as the source could not be reached
+	lyricsGen    int         // counts loads of the lyrics, to drop what an old one gives
+	lyricsWait   *lyricsLoad // the load showLyrics waits on
 
 	// pending holds a seek asked for while the track loads.
 	pending time.Duration

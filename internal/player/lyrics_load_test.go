@@ -180,3 +180,38 @@ func TestFailedLyricsRetryThenSayFailed(t *testing.T) {
 		t.Fatal("lyrics that could not be fetched show as none")
 	}
 }
+
+// Lyrics a source has none to give of are not asked again, and show as
+// none, not as failed; ones no one waits for stop being asked (review).
+func TestLyricsRetryOnlyWhatMayCome(t *testing.T) {
+	p, _ := lyricsFixture(t)
+	old := lyricsRetry
+	t.Cleanup(func() { lyricsRetry = old })
+	lyricsRetry = []time.Duration{time.Millisecond, time.Millisecond}
+	tries := 0
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		tries++
+		return music.Lyrics{}, music.ErrUnsupported
+	}
+	load := p.startLyrics(*p.track)
+	<-load.done
+	if load.failed || tries != 1 {
+		t.Fatalf("unsupported: %d tries, failed %v", tries, load.failed)
+	}
+	lyricsRetry = []time.Duration{time.Hour}
+	tries = 0
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		tries++
+		return music.Lyrics{}, errors.New("connection reset")
+	}
+	load = p.startLyrics(*p.track)
+	load.abandon()
+	select {
+	case <-load.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("an abandoned load waits out its retry")
+	}
+	if tries != 1 {
+		t.Fatalf("%d tries", tries)
+	}
+}

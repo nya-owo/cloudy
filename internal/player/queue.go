@@ -197,6 +197,8 @@ func (p *Player) Clear() {
 	p.queue, p.order, p.at = nil, nil, -1
 	p.track, p.playing, p.err, p.awaiting = nil, false, "", false
 	p.lyrics, p.lyricsLoaded, p.lyricsFailed = nil, false, false
+	p.lyricsWait.abandon()
+	p.lyricsWait = nil
 	p.cover, p.coverOf = nil, music.Ref{}
 	p.sync()
 }

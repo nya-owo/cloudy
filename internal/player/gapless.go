@@ -2,9 +2,11 @@ package player
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -73,6 +75,7 @@ func (n *preload) ready() bool {
 // discard stops the preload, and closes its stream once it opened.
 func (n *preload) discard() {
 	n.cancel()
+	n.words.abandon()
 	n.stopMeasure()
 	go func() {
 		<-n.audio
@@ -142,26 +145,51 @@ type lyricsLoad struct {
 	done   chan struct{}
 	lines  []lyrics.Line
 	failed bool // none, as the source could not be reached: not none it has
+
+	stop     chan struct{} // closed once no one waits for them
+	stopOnce sync.Once
+}
+
+// abandon stops asking again for lyrics no one waits for any more: of a
+// song skipped, or of a preload dropped. Offline, skipping through songs
+// left each one's retries going for 22 s.
+func (l *lyricsLoad) abandon() {
+	if l != nil && l.stop != nil {
+		l.stopOnce.Do(func() { close(l.stop) })
+	}
 }
 
 func (p *Player) startLyrics(t music.Track) *lyricsLoad {
-	l := &lyricsLoad{done: make(chan struct{})}
+	l := &lyricsLoad{done: make(chan struct{}), stop: make(chan struct{})}
 	go func() {
 		defer close(l.done)
 		// A failed fetch is asked again a few times before it is given up
 		// on, and then it says so: never 纯音乐 for a song that has words
 		// (#545).
 		var err error
+	tries:
 		for i := 0; ; i++ {
 			l.lines, err = p.fetchLyrics(t)
-			if err == nil || len(l.lines) > 0 || i == len(lyricsRetry) {
+			if !lyricsRetryable(err) || len(l.lines) > 0 || i == len(lyricsRetry) {
 				break
 			}
-			time.Sleep(lyricsRetry[i])
+			select {
+			case <-time.After(lyricsRetry[i]):
+			case <-l.stop:
+				break tries
+			}
 		}
-		l.failed = err != nil && len(l.lines) == 0
+		l.failed = lyricsRetryable(err) && len(l.lines) == 0
 	}()
 	return l
+}
+
+// lyricsRetryable reports whether lyrics that failed with err may come if
+// asked again: not from a source that has none to give, isn't installed,
+// or wants a sign-in, whose songs show as having no words, as before.
+func lyricsRetryable(err error) bool {
+	return err != nil && !errors.Is(err, music.ErrUnsupported) && !errors.Is(err, music.ErrNoSource) &&
+		!errors.Is(err, music.ErrUnavailable) && !errors.Is(err, music.ErrSignIn)
 }
 
 // lyricsRetry are the waits before a failed lyrics fetch is tried again.
@@ -171,6 +199,10 @@ var lyricsRetry = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Se
 // sung word by word in their place if another source has them: unless t
 // plays no more, or its lyrics are asked for again meanwhile.
 func (p *Player) showLyrics(t music.Track, from *lyricsLoad) {
+	if p.lyricsWait != from {
+		p.lyricsWait.abandon()
+		p.lyricsWait = from
+	}
 	p.lyricsGen++
 	gen, load := p.gen, p.lyricsGen
 	show := func(lines []lyrics.Line, failed, tell bool) {
