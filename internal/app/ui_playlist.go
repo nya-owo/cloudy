@@ -145,6 +145,7 @@ func leadArtist(names string) string {
 // the album of songs of tracks it does know, of their name and artist: one
 // album's songs found on NetEase and those not were two albums (#347).
 func joinKnownAlbums(tracks []music.Track) {
+	joinFolderAlbums(tracks)
 	type known struct {
 		id      string
 		pic     string
