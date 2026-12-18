@@ -129,6 +129,9 @@ Cloudy 按名字调用插件导出的函数，传一个参数：由具名参数�
 | `stream` | `id`、`quality` | `Stream` |
 | `home`、`browse` | 只有 `browse` 有 `page` | `Browse`（mygo-music 的；插件有 `discover` 扩展时，Cloudy 用自己的页面） |
 
+Cloudy 的 `Playlist` 可以带可选字段 `trackAddedAt`，是与 `trackIds` 顺序一致的
+Unix 毫秒时间数组。时间未知时填 `0`。不带这个字段时 Cloudy 会忽略加入时间显示。
+
 Cloudy 不播放远程音源（`playback: "remote"` 和 `remote*` 导出）：这种插件能装上，但会提示不能播放。
 
 ### Cloudy 的扩展

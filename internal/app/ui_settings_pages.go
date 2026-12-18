@@ -652,7 +652,7 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 			k.toggle("bar-spin", "播放栏封面旋转", &s.BarSpin, false, a.leavePowerSaver)
 		})
 	})
-	k.group("文字", func() {
+	k.group("文字与列表", func() {
 		k.row("界面缩放", "也可以按 Ctrl 加 + 或 - 调整，Ctrl 加 0 恢复", func() {
 			labels, values := scaleChoices(80, 200)
 			k.choose("ui-zoom", "界面缩放", scaleLabel(s.UIZoom), labels, func(i int) {
@@ -664,6 +664,9 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 			})
 		})
 		a.fontRows(c, k)
+		k.row("歌单时间轴", "在歌单滚动条旁显示歌曲加入的年月，点击可跳转。开启后也可按加入时间排序", func() {
+			k.toggle("playlist-timeline", "歌单时间轴", &s.PlaylistTimeline, false, nil)
+		})
 	})
 }
 

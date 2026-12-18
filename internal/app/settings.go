@@ -59,6 +59,8 @@ type settings struct {
 	// AlbumGrid shows the albums of local music and downloads sorted by
 	// album as a grid of covers rather than a list (ui_album_grid.go).
 	AlbumGrid bool `json:"albumGrid,omitempty"`
+	// PlaylistTimeline shows when songs were added beside a playlist's scrollbar.
+	PlaylistTimeline bool `json:"playlistTimeline,omitempty"`
 	// LiquidGlass floats the player bar as a capsule of glass. Off is kept
 	// too, without omitempty: left out, it would load as the default.
 	LiquidGlass  bool `json:"liquidGlass"`

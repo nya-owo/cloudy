@@ -439,13 +439,32 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 	cur := a.pl.Current()
 	// A song's menu can take it out of the playlist it is listed in.
 	pid := a.openPlaylist()
-	// An album's page has no column of the album its songs are on.
-	wide := a.pageWidth(c) > 820 && a.route.page != pageAlbum
+	var playlistRef music.Ref
+	if a.route.page == pagePlaylist {
+		playlistRef = a.route.ref
+	}
 	top, bottom := a.insets(c)
 	listBottom := bottom
 	if batch {
 		listBottom += 64
 	}
+	_, h := c.Size()
+	pageWidth := a.pageWidth(c)
+	rightPad := float32(pagePad - 12)
+	var timeline []playlistMonth
+	if !playlistRef.IsZero() && a.settings.PlaylistTimeline && !a.ordering(playlistRef) &&
+		pageWidth >= 600 && h-top-listBottom >= 96 && float32(len(tracks))*songRowH+212 > h-top-listBottom {
+		if pl := a.playlists[playlistRef]; pl != nil {
+			a.plView.timeline.readDates(pl.TrackIDs, pl.TrackAddedAt)
+		}
+		timeline = a.plView.timelineMonths(tracks)
+		if len(timeline) >= 2 {
+			rightPad = playlistTimelinePadding
+			pageWidth -= rightPad - (pagePad - 12)
+		}
+	}
+	// An album's page has no column of the album its songs are on.
+	wide := pageWidth > 820 && a.route.page != pageAlbum
 	// Rows out of view are not built, their marks with them: a list
 	// scrolled away from its start or end has content under the bars.
 	a.underTop, a.underBottom = true, true
@@ -479,7 +498,6 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 		a.trackList.Fixed = func(row int) bool { return row == 0 || row > len(items) }
 	}
 	d := &a.songDrag
-	_, h := c.Size()
 	a.followSongDrag(own, tracks, h-listBottom)
 	moveRows := likedRows || own != nil
 	var positions []float32
@@ -496,7 +514,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 	// is dragged.
 	ordering := own != nil && a.ordering(a.route.ref)
 	// What can be done with a song, in its row as it is looked at (#245).
-	actsFit := !batch && !ordering && rowActsFit(a.pageWidth(c))
+	actsFit := !batch && !ordering && rowActsFit(pageWidth)
 	cells := func(c *ui.Context, row ui.Element, tr *music.Track, at int, hovered bool) {
 		id := tr.Key()
 		playing := cur != nil && cur.Ref() == tr.Ref()
@@ -764,7 +782,12 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 			}
 			a.albumGridLine(c, i-1, cols, groups, tracks)
 		})
-	}).Grow(1).Padding(top+pageGap, pagePad-12, listBottom+32, pagePad-12).ScrollbarInsets(top, 0, listBottom, 0)
+	}).Grow(1).Padding(top+pageGap, rightPad, listBottom+32, pagePad-12).ScrollbarInsets(top, 0, listBottom, 0)
+	if len(timeline) >= 2 {
+		list.Children(func() {
+			a.drawPlaylistTimeline(c, timeline, leaving, len(tracks), top, h-listBottom)
+		})
+	}
 	// Only while it glides (listFloats): kept always, the offset it wrote
 	// put the list a pixel off its rows where it was built again, as Now
 	// Playing closed over it. A glide starts from where the list shows.
@@ -772,7 +795,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 		list.TrackScroll(&a.listScroll)
 	}
 	a.listBox = list.LayoutBounds()
-	a.listFloats(c, listBottom, grid)
+	a.listFloats(c, listBottom, max(pagePad, rightPad+12), grid)
 	a.orderGlides(c, top)
 	a.songCard(c, own, tracks, top, h-listBottom, func(c *ui.Context, card ui.Element, tr *music.Track, at int, lift float32) {
 		// The row it comes to be, chosen or playing, shows as its pane goes.

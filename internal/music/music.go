@@ -189,6 +189,9 @@ type Playlist struct {
 	// TrackIDs are all its tracks, in order, where Tracks are only the
 	// first: the rest come by Details.
 	TrackIDs []string `json:"trackIds,omitempty"`
+	// TrackAddedAt holds each track's membership time, in the same order as
+	// TrackIDs, in Unix milliseconds. Zero means the source does not know it.
+	TrackAddedAt []int64 `json:"trackAddedAt,omitempty"`
 	// Preview is a chart's first lines, as a list of charts shows them.
 	Preview []ChartLine     `json:"preview,omitempty"`
 	Thread  string          `json:"thread,omitempty"`

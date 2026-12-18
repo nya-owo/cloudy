@@ -153,6 +153,10 @@ These are mygo-music's, with the same names and parameters.
 | `stream` | `id`, `quality` | `Stream` |
 | `home`, `browse` | `page` for browse only | `Browse` (mygo-music's; Cloudy shows its own pages for a plugin of `discover`) |
 
+In Cloudy, a `Playlist` may include `trackAddedAt`, an optional array of
+Unix-millisecond membership times in the same order as `trackIds`. Use `0`
+where a time is unknown. Cloudy ignores this field when it is absent.
+
 Cloudy doesn't play remote sources (`playback: "remote"`, the `remote*`
 exports): such a plugin installs, and says it can't play.
 
