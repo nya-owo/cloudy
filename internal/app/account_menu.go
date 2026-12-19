@@ -76,7 +76,7 @@ func (a *app) accountMenu(c *ui.Context, row ui.Element, k float32) {
 		return
 	}
 	p := a.pal
-	prof := a.profile
+	prof := a.activeProfile()
 	open := a.accountOpen
 	h := a.accountMenuH
 	if h <= 0 {

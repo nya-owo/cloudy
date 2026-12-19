@@ -116,11 +116,11 @@ func (a *app) deckSetOrder(order []deckPage) {
 func (a *app) deckHas(pg deckPage) bool {
 	switch pg {
 	case deckDaily:
-		return accountExtensions().Discover != nil && len(a.daily) > 0
+		return len(a.daily) > 0 && a.dailyAvailable()
 	case deckStyle:
-		return a.profile != nil && accountExtensions().Discover != nil && a.styleCardShown()
+		return a.styleCardShown() && a.personalDiscovery(pageStyle)
 	case deckFM:
-		return a.profile != nil && accountExtensions().Radio != nil
+		return a.activeProfile() != nil && a.sideAvailable("fm")
 	case deckRadar:
 		return a.profile != nil && accountExtensions().Discover != nil && hasRadars()
 	case deckWeek:
@@ -259,7 +259,12 @@ func (a *app) deckCoverArt(c *ui.Context, key, url string, icon *ui.SVG, hovered
 // fmPlaying is the song the personal FM plays, if it plays.
 func (a *app) fmPlaying() *music.Track {
 	radio := a.pl.Radio()
-	if strings.HasPrefix(radio, "fm:") || isRoam(radio) {
+	if station, ok := strings.CutPrefix(radio, stationPrefix); ok {
+		id, _, _ := strings.Cut(station, ":")
+		if id == a.activeSource() {
+			return a.pl.Current()
+		}
+	} else if a.activeSource() == accountSource && (strings.HasPrefix(radio, "fm:") || isRoam(radio)) {
 		return a.pl.Current()
 	}
 	return nil
@@ -786,14 +791,10 @@ func (a *app) deckEditPane(c *ui.Context, from ui.Element) {
 // the FM plays tunes it anew; else the next start plays it. While a style
 // roams in its place, none is lit.
 func (a *app) fmModeRow(c *ui.Context) {
-	chosen := a.radioStarting
-	if chosen == "" {
-		chosen = a.pl.Radio()
-	}
-	for i, m := range fmModes {
-		if chosen == fmRadio(m.mode) {
-			a.fmMode = i
-		}
+	modes, selected, chosen := a.shownFM()
+	if len(modes) < 2 {
+		deckLabel(c, iconRadio, "私人 FM")
+		return
 	}
 	roaming := isRoam(chosen)
 	ui.Row(c.Key("fm-modes")).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -802,8 +803,8 @@ func (a *app) fmModeRow(c *ui.Context) {
 			ui.Text(c, "私人 FM").FontSize(12).FontWeight(600).LetterSpacing(0.3).SingleLine()
 		})
 		ui.Row(c).Height(24).Padding(2, 2, 2, 2).Gap(2).Radius(999).Background(white.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
-			for i, m := range fmModes {
-				on := i == a.fmMode && !roaming
+			for i, m := range modes {
+				on := i == selected && !roaming
 				b := ui.ButtonBase(c.Key(m.mode)).Height(20).PaddingX(10).Radius(999).Center().FocusRing(false).
 					Role(ui.RoleRadio).Label("私人 FM " + m.label).Checked(on)
 				fill := white.Alpha(0)

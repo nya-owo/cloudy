@@ -45,6 +45,9 @@ func (a *app) loadAlbum(ref music.Ref) {
 				return
 			}
 			d.album = al
+			if ref.Source != music.NetEase && a.route.page == pageAlbum && a.route.ref == ref && a.albums[ref] == d {
+				a.loadAlbumCounts(ref)
+			}
 		})
 	}()
 }
@@ -101,14 +104,15 @@ func (a *app) albumHeader(c *ui.Context, d *albumData) {
 				if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 					a.playList(d.album.Tracks, false)
 				}
-				if ref.Source != music.NetEase {
-					return
+				if ref.Source == a.activeSource() && a.libraryAction("saveAlbum") && a.savePill(c, a.albumSaved(ref), d.counts.Saved, fit).Clicked() {
+					a.toggleAlbum(ref, *al)
 				}
-				if a.savePill(c, a.albumSaved(ref), d.counts.Saved, fit).Clicked() {
-					a.toggleAlbum(*al)
+				if a.pageThread() != "" {
+					a.commentPill(c, d.counts.Comments, fit)
 				}
-				a.commentPill(c, d.counts.Comments, fit)
-				a.sharePill(c, "专辑", al.Name, al.URL, d.counts.Shares, fit)
+				if ref.Source == music.NetEase || al.URL != "" {
+					a.sharePill(c, "专辑", al.Name, al.URL, d.counts.Shares, fit)
+				}
 				if sourceExtensions(ref).Download == nil {
 					return
 				}
@@ -145,7 +149,7 @@ func (a *app) albumGrid(c *ui.Context, source string, albums []music.Album) {
 // and the year it came out. It returns the card, for a menu of its own.
 // al is of the account's source, as the listener's saved albums are.
 func (a *app) albumCard(c *ui.Context, al *music.Album) ui.Element {
-	return a.albumTile(c, accountRef(al.ID), al.Name, al.ImageURL, albumArtists(al), al.ReleasedAt, al.Explicit)
+	return a.albumTile(c, music.Ref{Source: a.activeSource(), ID: al.ID}, al.Name, al.ImageURL, albumArtists(al), al.ReleasedAt, al.Explicit)
 }
 
 func (a *app) albumTile(c *ui.Context, ref music.Ref, name, image, artists string, released int64, explicit bool) ui.Element {

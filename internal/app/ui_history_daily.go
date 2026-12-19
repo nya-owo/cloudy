@@ -9,17 +9,17 @@ import (
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// The listener's past daily recommendations: the days NetEase still keeps,
+// The listener's past daily recommendations: the days the source still keeps,
 // and the songs of the day picked among them.
 
 // historyDaily is what the page has of them: the days, the one picked, and
 // the songs of the days fetched while the page was open.
 type historyDaily struct {
-	forUser int64 // the account the days are of
-	asked   bool  // the days were asked for
+	forUser music.Ref // the account the days are of
+	asked   bool      // the days were asked for
 
 	days    []string // newest first, YYYY-MM-DD
-	note    string   // NetEase's words: how many it keeps, or why there are none
+	note    string   // how many the source keeps, or why there are none
 	daysErr string
 
 	date    string // the day picked
@@ -33,8 +33,8 @@ type historyDaily struct {
 
 // The account's source's, through variables so tests answer without it.
 var (
-	historyDates = func() (*music.HistoryDays, error) {
-		d := accountExtensions().Discover
+	historyDates = func(source string) (*music.HistoryDays, error) {
+		d := sourceExtensions(music.Ref{Source: source}).Discover
 		if d == nil {
 			return nil, music.ErrUnsupported
 		}
@@ -42,39 +42,40 @@ var (
 		defer cancel()
 		return d.HistoryDates(ctx)
 	}
-	historySongs = func(date string) ([]music.Track, error) {
-		d := accountExtensions().Discover
+	historySongs = func(source, date string) ([]music.Track, error) {
+		d := sourceExtensions(music.Ref{Source: source}).Discover
 		if d == nil {
 			return nil, music.ErrUnsupported
 		}
 		ctx, cancel := sourceContext()
 		defer cancel()
 		songs, err := d.HistoryDaily(ctx, date)
-		music.FromSource(accountSource, songs)
+		music.FromSource(source, songs)
 		return songs, err
 	}
 )
 
-// loadHistoryDays asks for the days NetEase keeps of the listener's daily
+// loadHistoryDays asks for the days the source keeps of the listener's daily
 // recommendations, and then for the newest of them, once per account.
 func (a *app) loadHistoryDays() {
-	if a.profile == nil {
+	user := a.ownRef()
+	if user.IsZero() {
 		a.hist = historyDaily{}
 		return
 	}
-	if a.hist.asked && a.hist.forUser == a.uid() {
+	if a.hist.asked && a.hist.forUser == user {
 		return
 	}
 	h := &a.hist
-	*h = historyDaily{forUser: a.uid(), asked: true}
+	*h = historyDaily{forUser: user, asked: true}
 	gen := a.accountGen
 	go func() {
-		days, err := historyDates()
+		days, err := historyDates(user.Source)
 		a.post(func() {
-			if gen != a.accountGen || h.forUser == 0 {
+			if gen != a.accountGen || h.forUser != user {
 				return
 			}
-			if err != nil {
+			if err != nil || days == nil {
 				h.daysErr = "历史日推加载失败"
 				return
 			}
@@ -87,7 +88,7 @@ func (a *app) loadHistoryDays() {
 	}()
 }
 
-// pickHistoryDay shows the songs NetEase recommended on date, from the cache
+// pickHistoryDay shows the songs the source recommended on date, from the cache
 // if the page has them, or asks for them. The songs of the day before stay
 // until these come.
 func (a *app) pickHistoryDay(date string) {
@@ -100,11 +101,11 @@ func (a *app) pickHistoryDay(date string) {
 		return
 	}
 	h.loading = true
-	accountGen := a.accountGen
+	accountGen, user := a.accountGen, h.forUser
 	go func() {
-		songs, err := historySongs(date)
+		songs, err := historySongs(user.Source, date)
 		a.post(func() {
-			if gen != h.gen || accountGen != a.accountGen {
+			if gen != h.gen || accountGen != a.accountGen || h.forUser != user {
 				return
 			}
 			h.loading = false
@@ -145,10 +146,10 @@ func (a *app) playHistory(songs []music.Track, shuffled bool) {
 	a.playList(playable, shuffled)
 }
 
-// historyPage shows the days NetEase keeps of the past daily
+// historyPage shows the days the source keeps of the past daily
 // recommendations, and the songs of the one picked.
 func (a *app) historyPage(c *ui.Context) {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.centered(c, "登录后才能查看历史日推", nil)
 		return
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -71,20 +70,32 @@ func sideOrderPrint(lists []music.Playlist) uint64 {
 	return h
 }
 
+// A list from the sidebar always belongs to the active account.
+// Its ID may also name an unrelated playlist at another source.
+func (a *app) personalListRef(pl *music.Playlist) music.Ref {
+	return music.Ref{Source: a.activeSource(), ID: pl.ID}
+}
+
 // orderedMine keeps the sidebar's local order independent of the main page.
 func (a *app) orderedMine(lists []music.Playlist) []music.Playlist {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		return lists
 	}
 	if a.settings.SidebarRecent {
 		return a.recentMine(lists)
 	}
-	order := a.settings.SidebarPlaylistOrder[a.uid()]
+	user := a.ownRef()
+	order := a.settings.otherOrders[user]
+	if user.Source == accountSource {
+		ids := a.settings.SidebarPlaylistOrder[a.uid()]
+		order = make([]music.Ref, len(ids))
+		for i, id := range ids {
+			order[i] = neteaseRef(id)
+		}
+	}
 	if len(order) == 0 {
 		return lists
 	}
-	// The settings keep the order by NetEase's numbers, as they did
-	// before there were other sources.
 	byID := make(map[string]music.Playlist, len(lists))
 	out := make([]music.Playlist, 0, len(lists))
 	for _, pl := range lists {
@@ -94,8 +105,11 @@ func (a *app) orderedMine(lists []music.Playlist) []music.Playlist {
 			byID[pl.ID] = pl
 		}
 	}
-	for _, n := range order {
-		id := strconv.FormatInt(n, 10)
+	for _, ref := range order {
+		if ref.Source != user.Source {
+			continue
+		}
+		id := ref.ID
 		if pl, ok := byID[id]; ok {
 			out = append(out, pl)
 			delete(byID, id)
@@ -130,7 +144,7 @@ func (a *app) minePlaylistRows(c *ui.Context, rows ui.Element, lists []music.Pla
 	step := a.side().row + sidePlaylistGap
 	from, dy := -1, float32(0)
 	d.to = -1
-	if d.drag != "" && a.profile != nil && shown-first > 1 {
+	if d.drag != "" && a.activeProfile() != nil && shown-first > 1 {
 		from = slices.IndexFunc(lists[:shown], func(pl music.Playlist) bool { return pl.ID == d.drag })
 	}
 	if from >= first {
@@ -140,7 +154,7 @@ func (a *app) minePlaylistRows(c *ui.Context, rows ui.Element, lists []music.Pla
 	}
 	order := sideOrderPrint(lists[:shown])
 	for i := range shown {
-		sortable := a.profile != nil && shown-first > 1 && !lists[i].Fixed && !a.settings.SidebarRecent
+		sortable := a.activeProfile() != nil && shown-first > 1 && !lists[i].Fixed && !a.settings.SidebarRecent
 		if i == from {
 			// Its room, where it lifted off.
 			ui.Box(c.Key("lifted-room")).Height(a.side().row)
@@ -294,7 +308,7 @@ func (a *app) finishMinePlaylistDrag(c *ui.Context, rows ui.Element, lists []mus
 		return
 	}
 	from := slices.IndexFunc(lists[:shown], func(pl music.Playlist) bool { return pl.ID == drag.drag })
-	if a.profile == nil || from < first || shown-first < 2 {
+	if a.activeProfile() == nil || from < first || shown-first < 2 {
 		drag.drag, drag.released = "", false
 		return
 	}
@@ -338,16 +352,31 @@ func (a *app) finishMinePlaylistDrag(c *ui.Context, rows ui.Element, lists []mus
 }
 
 func (a *app) keepMinePlaylistOrder(lists []music.Playlist, from, to int) {
-	order := make([]int64, len(lists))
-	for i, pl := range lists {
-		order[i] = neteaseNum(pl.ID)
+	user := a.ownRef()
+	if user.IsZero() {
+		return
+	}
+	order := make([]music.Ref, len(lists))
+	for i := range lists {
+		order[i] = music.Ref{Source: user.Source, ID: lists[i].ID}
 	}
 	id := order[from]
 	order = slices.Insert(slices.Delete(order, from, from+1), to, id)
-	if a.settings.SidebarPlaylistOrder == nil {
-		a.settings.SidebarPlaylistOrder = make(map[int64][]int64)
+	if user.Source == accountSource {
+		if a.settings.SidebarPlaylistOrder == nil {
+			a.settings.SidebarPlaylistOrder = make(map[int64][]int64)
+		}
+		ids := make([]int64, len(order))
+		for i, ref := range order {
+			ids[i] = neteaseNum(ref.ID)
+		}
+		a.settings.SidebarPlaylistOrder[a.uid()] = ids
+	} else {
+		if a.settings.otherOrders == nil {
+			a.settings.otherOrders = make(map[music.Ref][]music.Ref)
+		}
+		a.settings.otherOrders[user] = order
 	}
-	a.settings.SidebarPlaylistOrder[a.uid()] = order
 	if a.settings.save() != nil {
 		a.say("sidebar-playlist-order", "未能保存侧栏歌单顺序")
 	}
@@ -361,7 +390,7 @@ func (a *app) recentMine(lists []music.Playlist) []music.Playlist {
 	a.loadResume()
 	r := &a.resume
 	when := func(pl music.Playlist) int64 {
-		id := listRef(&pl)
+		id := a.personalListRef(&pl)
 		if id == r.from && !r.from.IsZero() {
 			return math.MaxInt64
 		}

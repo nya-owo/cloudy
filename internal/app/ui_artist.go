@@ -332,19 +332,23 @@ func (a *app) loadEvents(ref music.Ref) {
 // their source refuses. Signed out, it asks the listener to sign in.
 func (a *app) toggleFollow(ref music.Ref) {
 	d := a.artist(ref)
-	if d.page == nil || d.following {
+	if ref.Source != a.activeSource() || !a.libraryAction("followArtist") || d.page == nil || d.following {
 		return
 	}
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.openLogin()
 		return
 	}
 	ar := &d.page.Artist
 	follow := !ar.Following
+	gen := a.accountGen
 	ar.Following, d.following = follow, true
 	go func() {
 		err := followArtist(ref, follow)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			d.following = false
 			switch {
 			case err != nil:
@@ -485,6 +489,9 @@ func (a *app) artistHeader(c *ui.Context, d *artistData) {
 				}
 				if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
 					a.playList(songs, true)
+				}
+				if ref.Source != a.activeSource() || !a.libraryAction("followArtist") {
+					return
 				}
 				icon, label := iconPlus, "关注"
 				if ar.Following {

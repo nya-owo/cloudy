@@ -22,8 +22,8 @@ func TestPlaylistFilterNavigation(t *testing.T) {
 	oldCategory, oldQuality := categoryPlaylists, qualityPlaylists
 	defer func() { categoryPlaylists, qualityPlaylists = oldCategory, oldQuality }()
 	called := make(chan string, 8)
-	categoryPlaylists = func(cat string, limit int) ([]music.Playlist, error) { called <- cat; return nil, nil }
-	qualityPlaylists = func(limit int) ([]music.Playlist, error) { called <- "精品"; return nil, nil }
+	categoryPlaylists = func(_, cat string, limit int) ([]music.Playlist, error) { called <- cat; return nil, nil }
+	qualityPlaylists = func(_ string, limit int) ([]music.Playlist, error) { called <- "精品"; return nil, nil }
 	a := newTestApp()
 	a.settings = defaultSettings()
 	for i := range 12 {
@@ -110,7 +110,7 @@ func TestPlaylistFilterRetry(t *testing.T) {
 	old := categoryPlaylists
 	defer func() { categoryPlaylists = old }()
 	called := make(chan string, 2)
-	categoryPlaylists = func(cat string, limit int) ([]music.Playlist, error) { called <- cat; return nil, nil }
+	categoryPlaylists = func(_, cat string, limit int) ([]music.Playlist, error) { called <- cat; return nil, nil }
 	a := newTestApp()
 	a.playlistFilter = 7
 	a.filteredPlaylists[7] = &playlistBrowseData{err: "failed"}

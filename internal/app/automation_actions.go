@@ -116,7 +116,7 @@ var automationNeeds = func() map[string]func(automationSrc) bool {
 	can := func(what string) func(automationSrc) bool { return func(s automationSrc) bool { return s.can(what) } }
 	recognizes := func(s automationSrc) bool { return recognition.Available && s.account() && s.ext.Recognize != nil }
 	together := func(s automationSrc) bool { return s.account() && s.ext.Together != nil }
-	discovers := func(s automationSrc) bool { return s.account() && s.ext.Discover != nil }
+	discovers := func(s automationSrc) bool { return s.src != nil && s.ext.Discover != nil }
 	return map[string]func(automationSrc) bool{
 		"search":        can("search"),
 		"play_song":     func(s automationSrc) bool { return s.can("stream") && s.ext.Library != nil },
@@ -132,11 +132,12 @@ var automationNeeds = func() map[string]func(automationSrc) bool {
 		// load opens a user's or a show's page of the account's source alone.
 		"page:user":    func(s automationSrc) bool { return s.account() && s.ext.Social != nil },
 		"page:podcast": func(s automationSrc) bool { return s.account() && s.can("show") },
-		// These pages show the account's source's, whichever was asked.
-		"page:daily": discovers, "page:charts": discovers, "page:style": discovers, "page:history_daily": discovers,
-		"page:fm":       func(s automationSrc) bool { return s.account() && s.ext.Radio != nil },
-		"page:cloud":    func(s automationSrc) bool { return s.account() && s.ext.Cloud != nil },
-		"page:podcasts": func(s automationSrc) bool { return s.account() && (s.can("shows") || s.ext.Podcasts != nil) },
+		"page:daily":   discovers, "page:charts": discovers,
+		"page:style":         func(s automationSrc) bool { return offersPersonalDiscovery(s.src, pageStyle) },
+		"page:history_daily": func(s automationSrc) bool { return offersPersonalDiscovery(s.src, pageHistoryDaily) },
+		"page:fm":            func(s automationSrc) bool { return s.account() && s.ext.Radio != nil },
+		"page:cloud":         func(s automationSrc) bool { return s.account() && s.ext.Cloud != nil },
+		"page:podcasts":      func(s automationSrc) bool { return s.account() && (s.can("shows") || s.ext.Podcasts != nil) },
 		// What was played on this computer, which Cloudy keeps.
 		"page:recent": func(s automationSrc) bool { return s.src == nil },
 	}

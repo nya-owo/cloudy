@@ -128,7 +128,7 @@ func (a *app) dailyCard(c *ui.Context, now time.Time, back bool) {
 				ui.Text(c, dailyArtists(songs)).FontSize(13).TextColor(white.Alpha(0.8)).MaxLines(1)
 				ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Children(func() {
 					a.dailyPlayButton(c.Key("play"), songs, ours, playing)
-					if a.profile == nil && pillButton(c.Key("login"), iconUser, "登录", white.Alpha(0.16), white).Clicked() {
+					if a.activeProfile() == nil && a.hasAccount() && pillButton(c.Key("login"), iconUser, "登录", white.Alpha(0.16), white).Clicked() {
 						a.openLogin()
 					}
 				})
@@ -524,6 +524,9 @@ func drawRecord(p *ui.Painter, r ui.Rect, bmp *ui.Bitmap, angle float32) {
 
 // dailyNote says, shortly, how the day's songs are picked.
 func (a *app) dailyNote() string {
+	if id := a.activeSource(); id != accountSource {
+		return sourceName(id)
+	}
 	if a.profile == nil {
 		return "登录后为你专属生成"
 	}
@@ -532,6 +535,9 @@ func (a *app) dailyNote() string {
 
 // dailyBlurb says whose taste the day's songs follow.
 func (a *app) dailyBlurb() string {
+	if id := a.activeSource(); id != accountSource {
+		return sourceName(id) + "为你推荐"
+	}
 	if a.profile == nil {
 		return "大家都在听的好歌，登录后为你专属生成"
 	}
@@ -551,7 +557,7 @@ func (a *app) dailyPage(c *ui.Context) {
 		p := a.pal
 		ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
 			a.dailyArt(c, now, 212)
-			ui.Column(c).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 				ui.Text(c, "每日推荐").FontSize(12).FontWeight(600).TextColor(p.accent)
 				ui.Text(c, "每日歌曲推荐").FontSize(30).FontWeight(800).LetterSpacing(-0.6)
 				if loading {
@@ -563,7 +569,7 @@ func (a *app) dailyPage(c *ui.Context) {
 					return
 				}
 				a.loadedIn(ui.Text(c, fmt.Sprintf("%d 首 · %s", len(songs), a.dailyBlurb())).FontSize(13).TextColor(p.muted), 1)
-				buttons := ui.Row(c).Gap(10).Margin(8, 0, 0, 0)
+				buttons := ui.Row(c).Wrap().Gap(10).Margin(8, 0, 0, 0)
 				a.loadedIn(buttons, 2)
 				buttons.Children(func() {
 					if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
@@ -572,7 +578,7 @@ func (a *app) dailyPage(c *ui.Context) {
 					if pillButton(c.Key("shuffle"), iconShuffle, "随机播放", p.hover.Over(p.bg), p.text).Clicked() {
 						a.playList(songs, true)
 					}
-					if pillButton(c.Key("history"), iconHistory, "历史日推", p.hover.Over(p.bg), p.text).Clicked() {
+					if a.personalDiscovery(pageHistoryDaily) && pillButton(c.Key("history"), iconHistory, "历史日推", p.hover.Over(p.bg), p.text).Clicked() {
 						a.open(route{page: pageHistoryDaily})
 					}
 					a.batchEntry(c)

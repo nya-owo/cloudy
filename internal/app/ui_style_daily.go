@@ -38,22 +38,25 @@ type styleState struct {
 
 // The account's source's, through variables so tests answer without it.
 var (
-	dailyStyleSongs = func() (music.StyleSongs, error) {
-		d := accountExtensions().Discover
+	dailyStyleSongs = func(source string) (music.StyleSongs, error) {
+		d := sourceExtensions(music.Ref{Source: source}).Discover
 		if d == nil {
 			return music.StyleSongs{}, music.ErrUnsupported
 		}
 		ctx, cancel := sourceContext()
 		defer cancel()
 		songs, err := d.StyleDaily(ctx)
-		if err != nil || songs == nil {
+		if err != nil {
 			return music.StyleSongs{}, err
 		}
-		music.FromSource(accountSource, songs.Tracks)
+		if songs == nil {
+			return music.StyleSongs{}, music.ErrUnavailable
+		}
+		music.FromSource(source, songs.Tracks)
 		return *songs, nil
 	}
-	styleCategories = func() ([]music.StyleCategory, error) {
-		d := accountExtensions().Discover
+	styleCategories = func(source string) ([]music.StyleCategory, error) {
+		d := sourceExtensions(music.Ref{Source: source}).Discover
 		if d == nil {
 			return nil, music.ErrUnsupported
 		}
@@ -61,8 +64,8 @@ var (
 		defer cancel()
 		return d.Styles(ctx)
 	}
-	saveStyleTags = func(category string, tags []string) error {
-		d := accountExtensions().Discover
+	saveStyleTags = func(source, category string, tags []string) error {
+		d := sourceExtensions(music.Ref{Source: source}).Discover
 		if d == nil {
 			return music.ErrUnsupported
 		}
@@ -74,19 +77,19 @@ var (
 
 // loadStyle loads the day's style songs for whoever is signed in.
 func (a *app) loadStyle() {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.style = styleState{}
 		return
 	}
-	if a.style.loading {
+	if a.style.loading || a.style.saving {
 		return
 	}
 	a.style.loading, a.style.err = true, ""
-	gen := a.accountGen
+	gen, source := a.accountGen, a.activeSource()
 	go func() {
-		songs, err := dailyStyleSongs()
+		songs, err := dailyStyleSongs(source)
 		a.post(func() {
-			if gen != a.accountGen {
+			if gen != a.accountGen || !a.style.loading {
 				return
 			}
 			s := &a.style
@@ -122,7 +125,7 @@ func styleCover(songs []music.Track) string {
 
 // styleCardShown reports whether the home page has the style songs' page.
 func (a *app) styleCardShown() bool {
-	return a.profile != nil && a.style.loaded && len(a.style.songs.Tracks) > 0
+	return a.activeProfile() != nil && a.style.loaded && len(a.style.songs.Tracks) > 0
 }
 
 // recommendedGrid is the day's playlists picked for the listener, two rows
@@ -130,7 +133,10 @@ func (a *app) styleCardShown() bool {
 func (a *app) recommendedGrid(c *ui.Context) {
 	cols := a.columns(c, 168)
 	// 私人雷达 shows in the radars' section, under this one.
-	recs := slices.DeleteFunc(slices.Clone(a.recPlaylists), func(pl music.Playlist) bool { return isRadar(pl.ID) })
+	recs := a.recPlaylists
+	if a.activeSource() == accountSource {
+		recs = slices.DeleteFunc(slices.Clone(recs), func(pl music.Playlist) bool { return isRadar(pl.ID) })
+	}
 	// Two rows of them, and all NetEase picked unfolded: 20 a day, the
 	// radars among them.
 	open := a.recOpen
@@ -328,7 +334,7 @@ func drawStyleBackdrop(p *ui.Painter, r ui.Rect, blurred *ui.Bitmap, deep, rich,
 // changes those.
 func (a *app) stylePage(c *ui.Context) {
 	s := &a.style
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.centered(c, "登录后才能使用风格推荐", nil)
 		return
 	}
@@ -355,7 +361,7 @@ func (a *app) stylePage(c *ui.Context) {
 					return
 				}
 				a.loadedIn(ui.Text(c, fmt.Sprintf("%d 首 · 按你选的风格挑选，每天更新", len(songs))).FontSize(13).TextColor(p.muted), 1)
-				buttons := ui.Row(c).Gap(10).Margin(8, 0, 0, 0)
+				buttons := ui.Row(c).Wrap().Gap(10).Margin(8, 0, 0, 0)
 				a.loadedIn(buttons, 2)
 				buttons.Children(func() {
 					if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
@@ -368,7 +374,15 @@ func (a *app) stylePage(c *ui.Context) {
 					if label == "" {
 						label = "选择风格"
 					}
-					if pillButton(c.Key("styles"), iconWand, label, p.hover.Over(p.bg), p.text).Label("选择风格：" + label).Clicked() {
+					short := label
+					if width, _ := c.MeasureText(0, ui.Span{Text: label, Size: 14, Weight: 600}); width > 160 {
+						short = fmt.Sprintf("已选 %d 项", len(s.songs.Picked.Tags))
+					}
+					pick := pillButton(c.Key("styles"), iconWand, short, p.hover.Over(p.bg), p.text).Label("选择风格：" + label)
+					if short != label {
+						pick.Tooltip(label)
+					}
+					if pick.Clicked() {
 						a.openStylePicker()
 					}
 					a.batchEntry(c)
@@ -399,9 +413,9 @@ func (a *app) openStylePicker() {
 		return
 	}
 	s.catsLoading, s.catsErr = true, ""
-	gen := a.accountGen
+	gen, source := a.accountGen, a.activeSource()
 	go func() {
-		cats, err := styleCategories()
+		cats, err := styleCategories(source)
 		a.post(func() {
 			if gen != a.accountGen {
 				return
@@ -448,14 +462,15 @@ func (a *app) saveStyles() {
 	if s.saving || len(s.picked) == 0 {
 		return
 	}
-	s.saving, s.saveErr = true, ""
+	s.saving, s.saveErr, s.loading = true, "", false
 	cat, tags := s.cat, slices.Clone(s.picked)
-	gen := a.accountGen
+	gen, source := a.accountGen, a.activeSource()
+	save, fetch := saveStyleTags, dailyStyleSongs
 	go func() {
-		err := saveStyleTags(cat, tags)
+		err := save(source, cat, tags)
 		var songs music.StyleSongs
 		if err == nil {
-			songs, err = dailyStyleSongs()
+			songs, err = fetch(source)
 		}
 		a.post(func() {
 			if gen != a.accountGen {
@@ -481,7 +496,11 @@ func (a *app) stylePickerDialog(c *ui.Context) {
 		a.dialogPane(panel, 26, false)
 		ink := a.inkOn(false)
 		panel.Width(560).TextColor(ink.text)
-		dialogHeader(c, ink, "选择风格", "同一类里可以多选，和"+accountSourceName()+"官方客户端同步", func() { s.open = false })
+		hint := "同一类里可以多选"
+		if a.activeSource() == accountSource {
+			hint += "，和" + accountSourceName() + "官方客户端同步"
+		}
+		dialogHeader(c, ink, "选择风格", hint, func() { s.open = false })
 		ui.Column(c).Padding(0, 28).Gap(16).MinHeight(250).Children(func() {
 			switch {
 			case s.catsLoading:
