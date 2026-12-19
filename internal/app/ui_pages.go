@@ -40,12 +40,13 @@ func (a *app) sectionLarge(c *ui.Context, title string) ui.Element {
 }
 
 func (a *app) homePage(c *ui.Context) {
-	if a.noSource() {
+	source := a.activeSource()
+	if source == accountSource && a.noSource() {
 		a.addSourcePage(c)
 		return
 	}
-	loading := len(a.featured) == 0 && len(a.charts) == 0
-	if loading && !a.homeLoading {
+	loading := len(a.featured)+len(a.recPlaylists)+len(a.charts)+len(a.daily)+len(a.stationModes) == 0
+	if loading && !a.homeLoading && a.homeErr != "" {
 		a.centered(c, a.homeErr, a.loadHome)
 		return
 	}
@@ -55,12 +56,16 @@ func (a *app) homePage(c *ui.Context) {
 		a.startMark(c)
 		defer a.endMark(c)
 		hello := greeting(now)
-		if a.profile != nil {
-			hello += "，" + a.profile.Name
+		if prof := a.activeProfile(); prof != nil {
+			hello += "，" + prof.Name
 		}
 		a.heading(c, hello, fmt.Sprintf("%d月%d日 %s", now.Month(), now.Day(), weekday(now)))
 		if loading {
-			a.homeSkeleton(c, a.pageShimmer(c))
+			if a.homeLoading {
+				a.homeSkeleton(c, a.pageShimmer(c))
+			} else {
+				a.empty(c, "在左上角搜索"+sourceName(source)+"的音乐")
+			}
 			return
 		}
 		a.homeDeck(c, now)
@@ -78,6 +83,9 @@ func (a *app) homePage(c *ui.Context) {
 			case "radar":
 				a.radarSection(c)
 			case "charts":
+				if len(a.charts) == 0 {
+					continue
+				}
 				a.section(c, "官方榜单")
 				official := a.charts[:min(4, len(a.charts))]
 				cols := min(4, max(2, a.columns(c, 260)))
@@ -87,7 +95,9 @@ func (a *app) homePage(c *ui.Context) {
 					}
 				})
 			case "playlists":
-				a.recommendedPlaylists(c)
+				if source == accountSource || len(a.featured) > 0 || sourceExtensions(music.Ref{Source: source}).Discover != nil {
+					a.recommendedPlaylists(c)
+				}
 			}
 		}
 	})
@@ -97,10 +107,22 @@ func weekday(t time.Time) string {
 	return [...]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}[t.Weekday()]
 }
 
+func (a *app) chartRef(id string) music.Ref {
+	source := a.activeSource()
+	if source == accountSource {
+		source = publicSource("charts")
+	}
+	return music.Ref{Source: source, ID: id}
+}
+
 func (a *app) chartsPage(c *ui.Context) {
 	loading := len(a.charts) == 0
 	if loading && !a.homeLoading {
-		a.centered(c, a.homeErr, a.loadHome)
+		msg := a.homeErr
+		if msg == "" {
+			msg = "暂时没有榜单"
+		}
+		a.centered(c, msg, a.loadHome)
 		return
 	}
 	top, bottom := a.insets(c)
@@ -127,7 +149,7 @@ func (a *app) chartsPage(c *ui.Context) {
 			rest := a.charts[4:]
 			ui.Grid(c).Columns(a.columns(c, 150)).GapX(20).GapY(28).Children(func() {
 				for i := range rest {
-					a.listCard(c.Key(rest[i].ID), music.Ref{Source: publicSource("charts"), ID: rest[i].ID}, &rest[i])
+					a.listCard(c.Key(rest[i].ID), a.chartRef(rest[i].ID), &rest[i])
 				}
 			})
 		}
@@ -143,9 +165,9 @@ func (a *app) listCard(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 
 // playlistCard is a square cover with the playlist's name below: it lifts
 // under the pointer, where a play button shows on it. The playlist is one
-// the account's source picked.
+// the selected source picked.
 func (a *app) playlistCard(c *ui.Context, pl *music.Playlist) {
-	a.listCard(c, accountRef(pl.ID), pl)
+	a.listCard(c, music.Ref{Source: a.activeSource(), ID: pl.ID}, pl)
 }
 
 // coverCard is a playlist's card, or a podcast's: its cover, with how many
@@ -252,11 +274,11 @@ func (a *app) coverPlay(c *ui.Context, shown bool, size float32, label string, r
 	return b
 }
 
-// chartCard shows a chart of the account's source with its top three songs
+// chartCard shows a chart of the selected source with its top three songs
 // beside its cover.
 func (a *app) chartCard(c *ui.Context, pl *music.Playlist) {
 	p := a.pal
-	ref := music.Ref{Source: publicSource("charts"), ID: pl.ID}
+	ref := a.chartRef(pl.ID)
 	cover := a.playlistCover(ref, pl)
 	card := ui.ButtonBase(c).Gap(14).Padding(12).Radius(14).AlignItems(ui.Center).FocusRing(false).Label(pl.Name)
 	hovered := card.Hovered()
@@ -306,6 +328,13 @@ func (a *app) playlistPage(c *ui.Context) {
 		a.trackSkeleton(c, s, true, func(c *ui.Context) { a.playlistHeaderSkeleton(c, s) })
 		return
 	}
+	if ref.Source != accountSource && len(pl.Tracks) == 0 {
+		a.scrollPage(c, func() {
+			a.playlistHeader(c, ref, pl)
+			a.empty(c, "歌单里还没有歌曲")
+		})
+		return
+	}
 	a.toolRows(c, pl.Tracks, true, func(c *ui.Context) { a.playlistHeader(c, ref, pl) })
 }
 
@@ -335,10 +364,20 @@ func (a *app) playlistHeader(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 			}
 			ui.Text(c, strings.Join(meta, " · ")).FontSize(13).TextColor(p.muted)
 			a.introLine(c, "歌单简介", pl.Description, music.Ref{})
+			if ref.Source != accountSource && len(pl.Tracks) == 0 {
+				if a.pageThread() != "" {
+					buttons, fit := a.headRow(c, a.pageWidth(c), playlistTight(a.pageWidth(c)))
+					buttons.Children(func() { a.commentPill(c, pl.Comments, fit) })
+				}
+				return
+			}
 			if a.batchActive(ref) {
 				hint := "选择歌曲，完成后在下方选择下载、喜欢、下一首播放或加入队列"
-				if pl.Fixed {
+				if ref.Source == accountSource && pl.Fixed {
 					hint = "选择歌曲，完成后在下方选择下载、取消喜欢或加入队列"
+				}
+				if ref.Source != accountSource {
+					hint = "选择歌曲，完成后在下方选择播放、加入队列或管理歌单"
 				}
 				if a.batch.order {
 					hint = "按住歌曲拖到想要的位置；先点选几首，可以一起拖"
@@ -368,7 +407,7 @@ func (a *app) playlistHeader(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 						a.toggleSaved(ref, *pl)
 					}
 					switch {
-					case !pl.Fixed:
+					case ref.Source != accountSource || !pl.Fixed:
 					case a.pl.Radio() == heartRadio:
 						if a.wordPill(c.Key("heart"), iconX, "退出心动模式", !tight).Clicked() {
 							a.exitRadio()
@@ -382,7 +421,9 @@ func (a *app) playlistHeader(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 							a.startHeartMode()
 						}
 					}
-					a.commentPill(c, pl.Comments, fit)
+					if a.pageThread() != "" {
+						a.commentPill(c, pl.Comments, fit)
+					}
 					if !pl.Private && pl.URL != "" {
 						// Nobody else can open a private one's link.
 						a.sharePill(c, "歌单", pl.Name, pl.URL, pl.Shares, fit)
@@ -392,7 +433,7 @@ func (a *app) playlistHeader(c *ui.Context, ref music.Ref, pl *music.Playlist) {
 					// The listener's own playlists have them too: they were
 					// left with renaming and deleting alone.
 					mine := a.editable(ref)
-					details := a.savable(ref, pl) || pl.Fixed || mine != nil
+					details := a.savable(ref, pl) || a.isLikedPlaylist(ref) || mine != nil || ref.Source != accountSource
 					if details {
 						label := "歌单详情"
 						if mine != nil {
@@ -498,7 +539,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 	// What can be done with a song, in its row as it is looked at (#245).
 	actsFit := !batch && !ordering && rowActsFit(a.pageWidth(c))
 	cells := func(c *ui.Context, row ui.Element, tr *music.Track, at int, hovered bool) {
-		id := tr.Key()
+		id := tr.EntryKey()
 		playing := cur != nil && cur.Ref() == tr.Ref()
 		selected := batch && a.batch.selected[id]
 		length, faint := clock(tr.Length()), p.faint
@@ -622,10 +663,10 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 			return
 		}
 		tr := &tracks[i]
-		id := tr.Key()
+		id := tr.EntryKey()
 		playing := cur != nil && cur.Ref() == tr.Ref()
 		selected := batch && a.batch.selected[id]
-		row := ui.ButtonBase(c.Key(tr.Key())).Height(54).PaddingX(12).Gap(14).Radius(14).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
+		row := ui.ButtonBase(c.Key(tr.EntryKey())).Height(54).PaddingX(12).Gap(14).Radius(14).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
 		shift := float32(0)
 		if moveRows {
 			shift = a.trackRowShift(row, positions[slot], float32(d.part(i)*songRowH))
@@ -778,7 +819,7 @@ func (a *app) trackRowsGrouped(c *ui.Context, tracks []music.Track, groups []alb
 		// The row it comes to be, chosen or playing, shows as its pane goes.
 		rest := float32(0)
 		switch {
-		case batch && a.batch.selected[tr.Key()]:
+		case batch && a.batch.selected[tr.EntryKey()]:
 			rest = 0.14
 		case cur != nil && cur.Ref() == tr.Ref():
 			rest = 0.09

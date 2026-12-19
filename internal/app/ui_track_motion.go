@@ -40,7 +40,7 @@ func (a *app) movingTrackRows(tracks []music.Track, items []int, groups []albumG
 					top += 70
 				}
 			} else {
-				id := tracks[item].Key()
+				id := tracks[item].EntryKey()
 				l.keys[n+1] = struct {
 					ID         music.TrackKey
 					Occurrence int

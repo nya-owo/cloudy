@@ -185,7 +185,7 @@ func (a *app) reloadPlugin(id, path string, prior error) (func(), error) {
 			delete(m.installed, id)
 		}
 		a.refreshPluginPages(id)
-		if id == accountSource {
+		if id == accountSource && a.activeSource() == accountSource {
 			if _, missing := sources.Of(accountRef("")); missing != nil {
 				a.signedIn(nil)
 			} else if a.profile == nil {
@@ -222,7 +222,7 @@ func (a *app) removePlugin(id string, clearLogin bool) error {
 			delete(m.installed, id)
 			delete(m.updates, id)
 			a.refreshPluginPages(id)
-			if active && id == accountSource {
+			if active && id == accountSource && a.activeSource() == accountSource {
 				a.signedIn(nil)
 			}
 		}, cleanup
@@ -264,7 +264,12 @@ func (a *app) setPluginSetting(id, key, value string) error {
 	if p == nil || !pluginActive(p) {
 		return music.ErrNoSource
 	}
-	return a.pluginJob(func() (func(), error) { return nil, p.SetSetting(key, value) })
+	return a.pluginJob(func() (func(), error) {
+		if err := p.SetSetting(key, value); err != nil {
+			return nil, err
+		}
+		return func() { a.refreshPluginSearches(id) }, nil
+	})
 }
 
 // Checking releases must not block adding or removing plugins.
@@ -319,6 +324,17 @@ func (a *app) refreshPluginPages(id string) {
 	if a.more.social.cs.source == id {
 		a.more.social.cs = commentState{}
 	}
+	// A replacement can have new credentials. Never show the profile of
+	// an uninstalled source alongside the remaining source's catalogue.
+	current := a.activeSource()
+	if (id == a.settings.ActiveSource && id != current) || (id == current && id != accountSource) {
+		a.selectSource(current)
+		return
+	}
+	if current != accountSource {
+		a.refreshPluginSearches(id)
+		return
+	}
 	if id == accountSource && (a.profile == nil || !installedSource(id)) {
 		return
 	}
@@ -330,6 +346,11 @@ func (a *app) refreshPluginPages(id string) {
 		a.charts = nil
 		a.loadHome()
 	}
+	a.refreshPluginSearches(id)
+}
+
+// A source's session and settings can change which tracks it offers.
+func (a *app) refreshPluginSearches(id string) {
 	for r := range a.searches {
 		if r.searchSource() == id {
 			delete(a.searches, r)

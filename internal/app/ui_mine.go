@@ -90,7 +90,7 @@ func mineOnly(kind string) int {
 // for the rest of a group. It also marks kind open so switching the filter
 // back to all keeps it expanded.
 func (a *app) openMine(kind string) {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		return
 	}
 	v := &a.mineView
@@ -240,7 +240,8 @@ func (a *app) mineSearch(c *ui.Context) {
 	v := &a.mineView
 	ui.Row(c).AlignItems(ui.Center).Gap(14).Margin(28, 0, 0, 0).Children(func() {
 		a.mineField(c)
-		if a.segmented(c.Key("mine-only"), &v.only, mineFilters...) {
+		full := a.activeSource() == accountSource || a.libraryAction("savedAlbums") && sourceExtensions(a.ownRef()).Library != nil
+		if full && a.segmented(c.Key("mine-only"), &v.only, mineFilters...) {
 			v.box.Focus(c)
 		}
 	})
@@ -389,7 +390,7 @@ func (a *app) minePage(c *ui.Context, d *userData) {
 
 	// The playlists come a moment after the page; had the sidebar's not
 	// come, those the page loaded show.
-	made, saved := a.mine, a.saved
+	made, saved := a.personalPlaylists()
 	if made == nil && saved == nil && d.loading == 0 {
 		made = d.playlists
 	}
@@ -425,13 +426,20 @@ func (a *app) minePage(c *ui.Context, d *userData) {
 	}
 
 	albums := filterAlbums(a.sortedAlbums(), q)
+	if a.mineView.only == onlyAlbums && len(a.myAlbums) == 0 && !a.myAlbumsBusy && q == "" {
+		a.empty(c, "还没有收藏专辑")
+	}
 	if a.mineView.shown(mineAlbums) && len(a.myAlbums) > 0 && shows(len(albums)) {
 		open := a.foldHead(c, mineAlbums, "收藏的专辑", len(albums), cardCols, a.albumOrder)
 		a.foldGrid(c, mineAlbums, open, len(albums), cardCols, 28, cardGrid, func(c *ui.Context, i int) {
 			al := &albums[i]
+			ref := music.Ref{Source: a.activeSource(), ID: al.ID}
 			card := a.albumCard(c.Key(al.ID), al)
+			if !a.libraryAction("saveAlbum") {
+				return
+			}
 			a.contextMenu(card, false, func() [][]menuAction {
-				return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(*al) }}}}
+				return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(ref, *al) }}}}
 			}, nil)
 		})
 	}
@@ -463,7 +471,8 @@ func (a *app) minePage(c *ui.Context, d *userData) {
 			a.foldGrid(c, minePodcasts, open, len(pods), cols, 4, func(c *ui.Context) ui.Element {
 				return ui.Grid(c).Columns(cols).GapX(8).GapY(4).Margin(0, -12)
 			}, func(c *ui.Context, i int) {
-				a.podcastRow(c.Key(pods[i].ID), &pods[i])
+				pod := pods[i]
+				a.showTile(c.Key(pod.ID), music.Ref{Source: a.activeSource(), ID: pod.ID}, pod.Name, pod.ImageURL, pod.Publisher, pod.Description, pod.EpisodeCount)
 			})
 		}
 	}
@@ -481,12 +490,12 @@ func (a *app) minePlaylistCard(c *ui.Context, pl *music.Playlist, mine bool) {
 	if !mine && pl.Owner != "" {
 		sub = pl.Owner + " · " + sub
 	}
-	ref := listRef(pl)
+	ref := a.personalListRef(pl)
 	card, clicked := a.coverCardOf(c.Key(pl.ID), pl.Name, a.playlistCover(ref, pl), pl.PlayCount, sub, func() { a.loadPlaylist(ref, true) })
 	switch {
 	case mine && !pl.Fixed:
 		a.contextMenu(card, false, func() [][]menuAction { return a.playlistMenu(pl) }, a.playlistDetailsHead(ref, pl))
-	case !mine:
+	case !mine && a.libraryAction("savePlaylist"):
 		a.contextMenu(card, false, func() [][]menuAction {
 			return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(ref, *pl) }}, a.shareAction(pl)}}
 		}, a.playlistDetailsHead(ref, pl))
@@ -499,5 +508,5 @@ func (a *app) minePlaylistCard(c *ui.Context, pl *music.Playlist, mine bool) {
 // artistCard is an artist's round photo over their name, opening their page.
 // ar is of the account's source, as those the listener follows are.
 func (a *app) artistCard(c *ui.Context, ar *music.Artist) {
-	a.artistTile(c, accountRef(ar.ID), ar.Name, ar.ImageURL)
+	a.artistTile(c, music.Ref{Source: a.activeSource(), ID: ar.ID}, ar.Name, ar.ImageURL)
 }

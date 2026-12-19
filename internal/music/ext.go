@@ -131,7 +131,9 @@ type Suggestions struct {
 	Artists   []Artist   `json:"artists,omitempty"`
 	Albums    []Album    `json:"albums,omitempty"`
 	Playlists []Playlist `json:"playlists,omitempty"`
-	// Order names the kinds: tracks, artists, albums, playlists.
+	// Terms are completions without a catalog ID. They start another search.
+	Terms []string `json:"terms,omitempty"`
+	// Order names the kinds: tracks, artists, albums, playlists, terms.
 	Order []string `json:"order,omitempty"`
 }
 

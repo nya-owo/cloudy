@@ -48,13 +48,13 @@ func accountEpisodesLiked(refs []music.Ref) (map[music.Ref]bool, error) {
 }
 
 // toggleLike likes a song or an episode, or unlikes it, at once in the app
-// and then with NetEase, which may refuse: the heart goes back then. Signed
+// and then with its source, which may refuse: the heart goes back then. Signed
 // out, it asks the listener to sign in.
 func (a *app) toggleLike(tr *music.Track) {
-	if heartless(tr) {
+	if heartless(tr) || tr.Source != a.activeSource() {
 		return
 	}
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.showMain()
 		a.openLogin()
 		return
@@ -82,16 +82,19 @@ func (a *app) toggleProgramLike(id music.Ref) {
 }
 
 // heartless reports whether tr has no heart: a file NetEase knows no song
-// of, one put in a folder by hand, or a song of another source than the
-// account's, whose likes the app does not keep. A song downloaded, or a
+// of, one put in a folder by hand, or a song whose source cannot edit
+// likes. A song downloaded, or a
 // file found on NetEase, is NetEase's song still, and can be liked, as in
 // NetEase's own apps (1.3.9 gave no heart to any file).
 func heartless(tr *music.Track) bool {
-	return tr.Source != accountSource || !installedSource(tr.Source)
+	if tr.Source == accountSource {
+		return !installedSource(tr.Source)
+	}
+	return tr.IsEpisode() || tr.Source == music.Local || tr.ID == "" || !sourceSupports(tr.Source, "like")
 }
 
 func (a *app) isLiked(tr *music.Track) bool {
-	if heartless(tr) {
+	if heartless(tr) || tr.Source != a.activeSource() {
 		return false
 	}
 	if tr.IsEpisode() {
@@ -104,12 +107,12 @@ func (a *app) isLiked(tr *music.Track) bool {
 // keyboard (⌘D), which shows no heart: a toast says which it did.
 func (a *app) likeCurrent() {
 	tr := a.pl.Current()
-	if tr == nil || heartless(tr) {
+	if tr == nil || heartless(tr) || tr.Source != a.activeSource() {
 		return
 	}
 	a.toggleLike(tr)
 	switch {
-	case a.profile == nil:
+	case a.activeProfile() == nil:
 		return // asked to sign in
 	case !a.isLiked(tr):
 		a.say("like", "已取消喜欢")
@@ -198,7 +201,7 @@ func (a *app) likeButton(c *ui.Context, tr *music.Track, size float32, color ui.
 
 func (a *app) heartButton(c *ui.Context, tr *music.Track, size float32, color, likedColor ui.Color, outline, filled *ui.SVG) ui.Element {
 	// A file NetEase knows nothing of has no heart there.
-	if heartless(tr) {
+	if heartless(tr) || tr.Source != a.activeSource() {
 		return ui.Box(c).Size(size+16, size+16)
 	}
 	if tr.IsEpisode() {
@@ -218,7 +221,7 @@ func (a *app) heartButton(c *ui.Context, tr *music.Track, size float32, color, l
 	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
 	if b.Clicked() {
 		switch {
-		case a.profile == nil:
+		case a.activeProfile() == nil:
 		case liked:
 			b.Jump("pop", 0.8)
 		default:
@@ -290,7 +293,7 @@ func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, ac
 
 // likeAnswered applies a reply only to the login that requested it.
 func (a *app) likeAnswered(gen int, id music.Ref, like bool, err error) {
-	if gen != a.accountGen || a.profile == nil {
+	if gen != a.accountGen || id.Source != a.activeSource() || a.activeProfile() == nil {
 		return
 	}
 	e := a.likeEdits[id]

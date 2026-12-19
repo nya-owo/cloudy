@@ -124,8 +124,22 @@ func saveSourcePlaylist(ref music.Ref, on bool) error {
 
 // createAccountPlaylist makes a playlist at the account's source.
 func createAccountPlaylist(name string) (*music.Playlist, error) {
+	return createAtSource(accountSource, name)
+}
+
+func sourceSupports(id, action string) bool {
+	src, err := sources.Of(music.Ref{Source: id})
+	return err == nil && src.Can(action)
+}
+
+func (a *app) libraryAction(action string) bool {
+	id := a.activeSource()
+	return id == accountSource || sourceSupports(id, action)
+}
+
+func createAtSource(id, name string) (*music.Playlist, error) {
 	var pl *music.Playlist
-	err := sourceCall(accountRef(""), func(ctx context.Context, src music.Source) (err error) {
+	err := sourceCall(music.Ref{Source: id}, func(ctx context.Context, src music.Source) (err error) {
 		pl, err = src.CreatePlaylist(ctx, name)
 		return err
 	})
@@ -204,8 +218,8 @@ func cmpID(x, y string) int {
 	return strings.Compare(x, y)
 }
 
-// accountSource is the source the listener signs in to: NetEase's, until
-// they can choose.
+// accountSource owns Cloudy's original numeric library and its migration.
+// Other accounts use their plugin's own opaque IDs and session.
 const accountSource = music.NetEase
 
 // accountExtensions are the extensions of the account's source.
@@ -218,10 +232,9 @@ func sourceContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
 
-// discoverPlaylists asks the account's source for playlists it picks, by
-// pick, none where it picks none.
-func discoverPlaylists(pick func(context.Context, music.Discover) ([]music.Playlist, error)) ([]music.Playlist, error) {
-	d := accountExtensions().Discover
+// The caller captures the source before starting a category request.
+func discoverPlaylists(id string, pick func(context.Context, music.Discover) ([]music.Playlist, error)) ([]music.Playlist, error) {
+	d := sourceExtensions(music.Ref{Source: id}).Discover
 	if d == nil {
 		return nil, music.ErrUnsupported
 	}

@@ -60,6 +60,15 @@ func cacheName(t music.Track) string {
 	return fmt.Sprintf("s%016x", h.Sum64())
 }
 
+// Only NetEase orders levels the way cacheLevels does. For other sources
+// changing quality must take effect even if another mix is already cached.
+func (c *Cache) lookupTrack(t music.Track, level string) (*download, *Stream, bool) {
+	if t.Source == music.NetEase {
+		return c.lookup(cacheName(t), level)
+	}
+	return c.lookupLevels(cacheName(t), []string{level})
+}
+
 // streamOf asks t's source for its stream at level: an error that names
 // no kind is the source's request failing, a type the player cannot take
 // (APE, OGG, from the cloud drive) is said so and skipped, rather than

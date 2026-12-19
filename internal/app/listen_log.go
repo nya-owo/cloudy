@@ -445,7 +445,9 @@ func ledgerNote(uid int64, format string, args ...any) {
 
 // keepListened keeps a song played in Cloudy, once heard long enough.
 func (a *app) keepListened(t music.Track, played time.Duration, ended, told bool, now time.Time) {
-	if t.IsEpisode() || !ended && played < listenAfter {
+	// Other sources have Recent, but no account listening reports.
+	// A queue can outlive a switch, so check both the account and song.
+	if !ended && played < listenAfter || !countsAsSong(&t) || a.activeSource() != accountSource {
 		return
 	}
 	secs := int(played.Seconds())
@@ -453,16 +455,6 @@ func (a *app) keepListened(t music.Track, played time.Duration, ended, told bool
 		secs = int(t.Duration / 1000)
 	}
 	start := now.Add(-time.Duration(secs) * time.Second)
-	if !countsAsSong(&t) {
-		if t.Source == music.Local || t.ID == "" || t.Source == "" {
-			return
-		}
-		dir, err := listenDir()
-		path := filepath.Join(dir, strconv.FormatInt(a.listenAccount(), 10), weekFile(weekStartOf(start)))
-		if err != nil || store.Path(path) == path {
-			return
-		}
-	}
 	a.keepPlay(listenEntry{Track: keptTrack(t), At: start.UnixMilli(), Secs: secs, Src: a.listen.src, Told: told})
 }
 

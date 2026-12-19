@@ -29,15 +29,17 @@ func (a *app) missingPage(r route) string {
 		src, err := sources.Of(music.Ref{Source: r.searchSource()})
 		action, ok = "搜索", err == nil && src.Can("search")
 	case pageFM:
-		action, ok = "收听私人 FM", ext.Radio != nil
+		action, ok = "收听私人 FM", a.sideAvailable("fm")
 	case pageCharts:
-		action, ok = "查看排行榜", publicSource("charts") != ""
-	case pageDaily, pageHistoryDaily, pageStyle:
-		action, ok = "查看推荐", ext.Discover != nil
+		action, ok = "查看排行榜", a.sideAvailable("charts")
+	case pageDaily:
+		action, ok = "查看推荐", a.dailyAvailable()
+	case pageHistoryDaily, pageStyle:
+		action, ok = "查看推荐", a.personalDiscovery(r.page)
 	case pageCloud:
 		action, ok = "查看云盘", ext.Cloud != nil
 	case pagePodcasts:
-		action, ok = "收听播客", publicSource("podcasts") != ""
+		action, ok = "收听播客", a.sideAvailable("podcasts")
 	case pagePlaylist, pageArtist, pageAlbum, pageUser, pagePodcast:
 		src, err := sources.Of(r.ref)
 		if err != nil {
@@ -53,7 +55,7 @@ func (a *app) missingPage(r route) string {
 		case pagePodcast:
 			action, ok = "收听播客", src.Can("show") || sourceExtensions(r.ref).Podcasts != nil
 		case pageUser:
-			action, ok = "查看主页", sourceExtensions(r.ref).Social != nil
+			action, ok = "查看主页", a.ownPage(r.ref) || sourceExtensions(r.ref).Social != nil
 		}
 	default:
 		return ""
@@ -98,7 +100,65 @@ func publicSource(kind string) string {
 	return ""
 }
 
+func (a *app) dailyAvailable() bool {
+	if a.activeSource() == accountSource {
+		return accountExtensions().Discover != nil
+	}
+	src, err := sources.Of(music.Ref{Source: a.activeSource()})
+	return err == nil && (src.Ext() != nil && src.Ext().Discover != nil || browsePage(src, "daily") != nil)
+}
+
+// Discover includes optional pages. Other sources export each page's
+// entry points as well so the UI can check support without making a call.
+func offersPersonalDiscovery(src music.Source, page pageKind) bool {
+	if src == nil {
+		return false
+	}
+	if ext := src.Ext(); ext == nil || ext.Discover == nil {
+		return false
+	}
+	if src.Info().ID == accountSource {
+		return true
+	}
+	switch page {
+	case pageHistoryDaily:
+		return src.Can("historyDates") && src.Can("historyDaily")
+	case pageStyle:
+		return src.Can("styleDaily") && src.Can("styles") && src.Can("saveStyleTags")
+	}
+	return false
+}
+
+func (a *app) personalDiscovery(page pageKind) bool {
+	src, err := sources.Of(music.Ref{Source: a.activeSource()})
+	return err == nil && offersPersonalDiscovery(src, page)
+}
+
 func (a *app) sideAvailable(id string) bool {
+	if a.activeSource() != accountSource {
+		switch id {
+		case "home", "local", "downloads", "recent":
+			return true
+		case "fm":
+			return len(a.stationModes) != 0
+		case "podcasts":
+			src, err := sources.Of(music.Ref{Source: a.activeSource()})
+			return err == nil && src.Can("show") && (src.Can("shows") || browsePage(src, "podcasts") != nil)
+		case "charts":
+			src, err := sources.Of(music.Ref{Source: a.activeSource()})
+			return err == nil && src.Can("playlist") && (src.Ext() != nil && src.Ext().Discover != nil || browsePage(src, "charts") != nil)
+		case "albums":
+			return a.otherProfile != nil && a.libraryAction("savedAlbums")
+		case "mine", "saved":
+			if a.otherProfile == nil {
+				return false
+			}
+			src, err := sources.Of(music.Ref{Source: a.activeSource()})
+			return err == nil && src.Can("playlists") && src.Can("playlist")
+		default:
+			return false
+		}
+	}
 	switch id {
 	case "home", "local", "downloads", "recent":
 		return true

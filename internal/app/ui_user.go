@@ -88,15 +88,15 @@ type userData struct {
 // ownRef names the listener signed in, as a user of the account's source;
 // zero signed out.
 func (a *app) ownRef() music.Ref {
-	if a.profile == nil {
-		return music.Ref{}
+	if prof := a.activeProfile(); prof != nil {
+		return music.Ref{Source: a.activeSource(), ID: prof.ID}
 	}
-	return accountRef(a.profile.ID)
+	return music.Ref{}
 }
 
 // ownPage reports whether the user ref is the listener signed in.
 func (a *app) ownPage(ref music.Ref) bool {
-	return a.profile != nil && ref == a.ownRef()
+	return !ref.IsZero() && ref == a.ownRef()
 }
 
 func (a *app) loadUser(ref music.Ref) {
@@ -184,10 +184,115 @@ func publicPlaylists(lists []music.Playlist, uid string) []music.Playlist {
 	return out
 }
 
+// A source can know the listener without offering public user pages.
+// Followed artists come from the library or an explicit following page.
+// The public podcast catalogue must never become "my shows".
+func (a *app) loadSourceProfile(ref music.Ref) {
+	if a.win == nil || !a.ownPage(ref) {
+		return
+	}
+	src, err := sources.Of(ref)
+	if err != nil {
+		return
+	}
+	d := a.users[ref]
+	if d == nil {
+		d = &userData{}
+		a.users[ref] = d
+	}
+	if d.subsLoading != 0 {
+		return
+	}
+	if src.Can("ownProfile") {
+		d.subsLoading++
+		go func() {
+			ctx, cancel := sourceContext()
+			defer cancel()
+			user, err := src.OwnProfile(ctx, ref.ID)
+			a.post(func() {
+				d.subsLoading--
+				if err == nil {
+					a.sourceProfileAnswered(ref, d, user)
+				}
+			})
+		}()
+	}
+	lib := sourceExtensions(ref).Library
+	if b := browsePage(src, "following"); lib != nil || b != nil {
+		d.subsLoading++
+		go func() {
+			ctx, cancel := sourceContext()
+			defer cancel()
+			var artists []music.Artist
+			var err error
+			if lib != nil {
+				artists, err = lib.FollowedArtists(ctx)
+			} else {
+				page, e := b.Browse(ctx, "following")
+				err = e
+				if e == nil && page != nil && len(page.Sections) > 0 {
+					artists = page.Sections[0].Artists
+				}
+			}
+			a.post(func() {
+				d.subsLoading--
+				if a.users[ref] != d || err != nil {
+					return
+				}
+				d.artists, d.artistsShown = artists, true
+			})
+		}()
+	}
+	if browsePage(src, "podcasts") != nil && src.Can("shows") {
+		d.subsLoading++
+		go func() {
+			ctx, cancel := sourceContext()
+			defer cancel()
+			pods, err := src.Shows(ctx)
+			a.post(func() {
+				d.subsLoading--
+				if a.users[ref] == d && err == nil {
+					d.podcasts, d.podcastsShown = pods, true
+				}
+			})
+		}()
+	}
+}
+
+// An old login can finish loading after the listener signs in again,
+// even with exactly the same ID. The account owns the name and avatar.
+func (a *app) sourceProfileAnswered(ref music.Ref, d *userData, user *music.User) {
+	if a.users[ref] != d || !a.ownPage(ref) || user == nil || user.ID != ref.ID ||
+		user.Follows < 0 || user.Followers < 0 {
+		return
+	}
+	prof := a.activeProfile()
+	d.user = &music.User{ID: prof.ID, Name: prof.Name, ImageURL: prof.ImageURL,
+		Follows: user.Follows, Followers: user.Followers, Signature: user.Signature}
+}
+
 func (a *app) userPage(c *ui.Context) {
 	p := a.pal
 	r := a.route
 	d := a.users[r.ref]
+	own := a.ownPage(r.ref)
+	hasCounts := d != nil && d.user != nil
+	if own && r.ref.Source != accountSource {
+		// Keep the library usable while the extra details load or if
+		// they are unavailable. Unknown counts are not zero counts.
+		var view userData
+		if d != nil {
+			view = *d
+		}
+		if !hasCounts {
+			prof := a.activeProfile()
+			view.user = &music.User{ID: prof.ID, Name: prof.Name, ImageURL: prof.ImageURL}
+		}
+		if a.librarySync.busy {
+			view.loading = 1
+		}
+		d = &view
+	}
 	if d == nil {
 		return
 	}
@@ -204,7 +309,6 @@ func (a *app) userPage(c *ui.Context) {
 		return
 	}
 	u := d.user
-	own := a.ownPage(r.ref)
 	a.scrollPage(c, func() {
 		ui.Row(c).Gap(28).AlignItems(ui.End).Children(func() {
 			ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
@@ -215,7 +319,11 @@ func (a *app) userPage(c *ui.Context) {
 			info.Children(func() {
 				ui.Text(c, "用户").FontSize(12).FontWeight(600).TextColor(p.accent)
 				ui.Text(c, u.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
-				ui.Text(c, fmt.Sprintf("%s 关注 · %s 粉丝", count(u.Follows), count(u.Followers))).FontSize(13).TextColor(p.muted)
+				detail := sourceName(r.ref.Source)
+				if hasCounts {
+					detail = fmt.Sprintf("%s 关注 · %s 粉丝", count(u.Follows), count(u.Followers))
+				}
+				ui.Text(c, detail).FontSize(13).TextColor(p.muted)
 				if a.profile != nil && !own && r.ref.Source == accountSource && accountExtensions().Messages != nil {
 					if b := pillButton(c.Key("private-message"), iconComment, "发私信", p.hover, p.text); b.Clicked() {
 						a.growFrom("private-messages", b, 14)

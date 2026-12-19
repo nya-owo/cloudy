@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The settings are sorted by where a setting shows, not by how it is
@@ -308,7 +309,7 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 		k.row("隐藏制作信息", "不显示作词、作曲、编曲等行", func() {
 			k.toggle("hide-credits", "隐藏制作信息", &s.HideCredits, false, nil)
 		})
-		if accountExtensions().Threads != nil {
+		if sourceExtensions(music.Ref{Source: a.activeSource()}).Threads != nil || sourceSupports(a.activeSource(), "comments") {
 			k.row("热评模式", "歌词处换成这首歌的热门评论，一条接一条地轮换", func() {
 				// Turned on, it shows them all along; those who had them in
 				// the quiet parts only keep that.
@@ -669,7 +670,7 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 
 func (a *app) settingsHomePage(k *settingsKit) {
 	s := &a.settings
-	if accountExtensions().Discover != nil {
+	if a.activeSource() == accountSource && accountExtensions().Discover != nil {
 		a.deckSettings(k)
 	}
 	k.group("侧边栏", func() {
@@ -689,7 +690,7 @@ func (a *app) settingsHomePage(k *settingsKit) {
 				a.changed()
 			}
 		})
-		if accountExtensions().Library != nil {
+		if a.activeSource() == accountSource && accountExtensions().Library != nil {
 			k.row("列出全部歌单", "关闭时每组只列出前 8 个，其余在「我的主页」里", func() {
 				k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, func() { a.mineSidebar.expanded = nil })
 			})

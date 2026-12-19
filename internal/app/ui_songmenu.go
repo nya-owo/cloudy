@@ -33,8 +33,8 @@ func (a *app) songActionsNext(t *music.Track, pid music.Ref, withNext bool) [][]
 	if withNext {
 		next = a.nextActions(*t)
 	}
-	if !legacy.Storable(*t) {
-		return a.sourceSongActions(*t, next)
+	if !t.IsEpisode() && !legacy.Storable(*t) {
+		return a.sourceSongActions(*t, pid, next)
 	}
 	// A file put in the folder by hand is no NetEase song: only its file
 	// can be acted on. A downloaded song is still one, with its file too.
@@ -126,8 +126,9 @@ func (a *app) songActionsNext(t *music.Track, pid music.Ref, withNext bool) [][]
 // sourceSongActions are what can be done with a song of a source other
 // than NetEase's and the listener's files: playing it next, copying its
 // title or link, and opening its artists' and album's pages there.
-func (a *app) sourceSongActions(song music.Track, next []menuAction) [][]menuAction {
+func (a *app) sourceSongActions(song music.Track, pid music.Ref, next []menuAction) [][]menuAction {
 	var groups [][]menuAction
+	next = a.withComments(next, song)
 	if len(next) > 0 {
 		groups = append(groups, next)
 	}
@@ -139,6 +140,20 @@ func (a *app) sourceSongActions(song music.Track, next []menuAction) [][]menuAct
 		copies = append(copies, menuAction{label: "复制链接", icon: iconLink, do: func() { copyText(song.URL) }})
 	}
 	groups = append(groups, copies)
+	var files []menuAction
+	if sourceSupports(song.Source, "lyrics") {
+		files = append(files, menuAction{label: "下载歌词", icon: iconLyrics, do: func() { a.openLyricDownload(song) }})
+	}
+	files = append(files, a.ownLyricsActions(song)...)
+	if song.Album.ImageURL != "" {
+		files = append(files, a.coverAction(&song))
+	}
+	if len(files) > 0 {
+		groups = append(groups, files)
+	}
+	if actions := a.playlistActions(&song, pid); len(actions) > 0 {
+		groups = append(groups, actions)
+	}
 	var pages []menuAction
 	for _, ar := range song.Artists {
 		if ar.ID != "" {
@@ -212,13 +227,15 @@ func (a *app) playNext(tracks []music.Track) {
 // programActions lists what can be done with an episode: copying its title
 // or the link to its page, or opening its podcast's.
 func (a *app) programActions(tr *music.Track) [][]menuAction {
-	return [][]menuAction{
-		{
-			{label: "复制节目名", icon: iconCopy, do: func() { copyText(tr.Name) }},
-			{label: "复制链接", icon: iconLink, do: func() { copyText(tr.URL) }},
-		},
-		{{label: "查看播客", icon: iconPodcast, do: func() { a.openPage(route{page: pagePodcast, ref: music.Ref{Source: tr.Source, ID: tr.ShowID}}) }}},
+	copies := []menuAction{{label: "复制节目名", icon: iconCopy, do: func() { copyText(tr.Name) }}}
+	if tr.URL != "" {
+		copies = append(copies, menuAction{label: "复制链接", icon: iconLink, do: func() { copyText(tr.URL) }})
 	}
+	groups := [][]menuAction{copies}
+	if ref := (music.Ref{Source: tr.Source, ID: tr.ShowID}); !ref.IsZero() {
+		groups = append(groups, []menuAction{{label: "查看播客", icon: iconPodcast, do: func() { a.openPage(route{page: pagePodcast, ref: ref}) }}})
+	}
+	return groups
 }
 
 // songHead heads the menu of tr with what it is about.
@@ -254,7 +271,11 @@ func (a *app) songMenuLabeled(c *ui.Context, tr *music.Track, onDark bool, size 
 		// The details of what plays, which the sound effects shape too.
 		fx := menuAction{label: "音效", icon: iconWave, note: a.effectsNote(), do: a.openEffects}
 		// 下一首播放, or 再听一遍, under 音质 (the user, 2026-12-03).
-		first := append([]menuAction{fx, a.qualityAction(tr)}, a.nextActions(*tr)...)
+		first := []menuAction{fx}
+		if quality := a.qualityAction(tr); len(quality.sub) != 0 {
+			first = append(first, quality)
+		}
+		first = append(first, a.nextActions(*tr)...)
 		groups := append([][]menuAction{first}, extra...)
 		a.menuBelow(b, onDark, append(groups, a.songActionsNext(tr, music.Ref{}, false)...), a.songHead(tr))
 	}
@@ -297,19 +318,39 @@ func (a *app) songContext(el ui.Element, tr *music.Track, pid music.Ref) {
 // drive streams as uploaded whatever their membership, so nothing of it is
 // locked or tagged (#253).
 func (a *app) qualityAction(tr *music.Track) menuAction {
-	cloud := tr != nil && tr.HasBadge(music.BadgeCloud)
+	active := a.activeSource()
+	source := active
+	if tr != nil {
+		source = tr.Source
+	}
+	choices, chosen := a.playbackQualities(source)
+	if len(choices) < 2 {
+		return menuAction{}
+	}
+	vinyl := source == accountSource && (tr == nil || !tr.HasBadge(music.BadgeCloud))
 	var levels []menuAction
-	note := ""
-	for _, q := range qualityLevels {
-		on := q.level == a.settings.Quality
-		if on {
-			note = qualityShort(q.label)
+	for _, q := range choices {
+		act := menuAction{label: q.Label, checked: q.ID == chosen.ID, do: func() { a.setQuality(source, q.ID) }}
+		if vinyl {
+			act.tag = levelNeeds(q.ID)
+			// Switching away clears the profile, not the login. While the
+			// membership is unknown let the stream decide what it can play.
+			if active == accountSource {
+				act.locked = a.levelLocked(q.ID)
+			}
 		}
-		tag, locked := levelNeeds(q.level), a.levelLocked(q.level)
-		if cloud {
-			tag, locked = "", ""
+		levels = append(levels, act)
+	}
+	note := qualityShort(chosen.Label)
+	if source != accountSource && tr != nil && a.pl != nil {
+		if current, stream := a.pl.Current(), a.pl.Stream(); current != nil && current.Ref() == tr.Ref() && stream != nil && stream.Level != chosen.ID {
+			for _, q := range choices {
+				if q.ID == stream.Level {
+					note = "当前" + qualityShort(q.Label)
+					break
+				}
+			}
 		}
-		levels = append(levels, menuAction{label: q.label, checked: on, tag: tag, locked: locked, do: func() { a.setQuality(q.level) }})
 	}
 	return menuAction{label: "音质", icon: iconHeadset, note: note, sub: [][]menuAction{levels}}
 }
@@ -323,18 +364,30 @@ func qualityShort(label string) string {
 	return label
 }
 
-// setQuality streams at level from now on, what plays too, again from
-// where it is.
-func (a *app) setQuality(level string) {
-	if level == a.settings.Quality {
+// Reload only a song of the source whose preference changed, from its
+// current position. A mixed queue may be playing another source.
+func (a *app) setQuality(source, level string) {
+	levels, chosen := a.playbackQualities(source)
+	if chosen.ID == level {
 		return
 	}
-	a.settings.Quality = level
-	a.changed()
-	a.pl.Requality()
-	for _, q := range qualityLevels {
-		if q.level == level {
-			a.toast = "已切换为" + qualityShort(q.label) + "音质"
+	for _, q := range levels {
+		if q.ID != level {
+			continue
 		}
+		if source == accountSource {
+			a.settings.Quality = level
+		} else {
+			if a.settings.SourceQuality == nil {
+				a.settings.SourceQuality = map[string]string{}
+			}
+			a.settings.SourceQuality[source] = level
+		}
+		a.changed()
+		if t := a.pl.Current(); t != nil && t.Source == source {
+			a.pl.Requality()
+		}
+		a.toast = "播放音质已设为" + qualityShort(q.Label)
+		return
 	}
 }

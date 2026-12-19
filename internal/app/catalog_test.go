@@ -211,7 +211,7 @@ func TestSearchSongSuggestionChoice(t *testing.T) {
 			tt.Frame()
 			// Finish the debounce without the network; show one suggestion.
 			a.dismissSuggestions()
-			a.suggestions = suggestState{query: query, items: suggestionList(music.Suggestions{
+			a.suggestions = suggestState{query: query, source: a.searchProvider(), items: suggestionList(accountSource, music.Suggestions{
 				Tracks: []music.Track{{Source: music.NetEase, ID: "8", Name: song}},
 			})}
 			settle(tt)
@@ -298,11 +298,11 @@ func TestSearchArtistSuggestionChoice(t *testing.T) {
 			tt.Type(query)
 			tt.Frame()
 			a.suggestions.timer.Stop()
-			a.suggestions.receive(a.suggestions.gen, music.Suggestions{
+			a.suggestions.receive(a.suggestions.gen, suggestionList(accountSource, music.Suggestions{
 				Artists: []music.Artist{{ID: fmt.Sprint(id), Name: name}},
 				Tracks:  []music.Track{{Source: music.NetEase, ID: "8", Name: query}},
 				Order:   []string{"artists", "tracks"},
-			}, nil)
+			}), nil)
 			settle(tt)
 			if method == "arrows" {
 				tt.Key(0, ui.KeyDown)
@@ -325,15 +325,15 @@ func TestSearchSuggestionStaleResponse(t *testing.T) {
 	a.suggest(query)
 	first := a.suggestions.gen
 	a.dismissSuggestions()
-	a.suggestions.receive(first, music.Suggestions{Artists: []music.Artist{{ID: "1"}}}, nil)
+	a.suggestions.receive(first, suggestionList(accountSource, music.Suggestions{Artists: []music.Artist{{ID: "1"}}}), nil)
 	if len(a.suggestions.items) != 0 {
 		t.Fatal("a dismissed search accepted its response")
 	}
 	a.suggest(query)
 	a.suggestions.timer.Stop()
 	current := a.suggestions.gen
-	a.suggestions.receive(current, music.Suggestions{Artists: []music.Artist{{ID: "2"}}}, nil)
-	a.suggestions.receive(first, music.Suggestions{Artists: []music.Artist{{ID: "1"}}}, nil)
+	a.suggestions.receive(current, suggestionList(accountSource, music.Suggestions{Artists: []music.Artist{{ID: "2"}}}), nil)
+	a.suggestions.receive(first, suggestionList(accountSource, music.Suggestions{Artists: []music.Artist{{ID: "1"}}}), nil)
 	if got := a.suggestions.items; len(got) != 1 || got[0].route.neteaseID() != 2 {
 		t.Fatalf("the old response replaced the current artist: %+v", got)
 	}
@@ -359,7 +359,7 @@ func TestSearchTabOrder(t *testing.T) {
 // its page, remembering the query.
 func TestSuggestionOpensPage(t *testing.T) {
 	asked := make(chan string, 4)
-	searchSuggest = func(q string) (music.Suggestions, error) { asked <- q; return music.Suggestions{}, nil }
+	searchSuggest = func(id, q string) ([]suggestion, error) { asked <- q; return nil, nil }
 	defer func() { searchSuggest = sourceSuggestions }()
 	a := newTestApp()
 	a.settings = defaultSettings()
@@ -373,7 +373,7 @@ func TestSuggestionOpensPage(t *testing.T) {
 	}
 	// As they land, which post drops without a window.
 	a.suggestions.loading = false
-	a.suggestions.items = suggestionList(music.Suggestions{
+	a.suggestions.items = suggestionList(accountSource, music.Suggestions{
 		Albums: []music.Album{{ID: "8", Name: "迷跡波", Artists: []music.Artist{{Name: "MyGO!!!!!"}}}},
 		Order:  []string{"albums"},
 	})

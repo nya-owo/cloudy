@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -15,20 +14,37 @@ import (
 // tests replace it.
 var searchSuggest = sourceSuggestions
 
-// sourceSuggestions are the suggestions of the account's source, none
-// where it suggests nothing.
-func sourceSuggestions(q string) (music.Suggestions, error) {
-	d := accountExtensions().Discover
-	if d == nil {
-		return music.Suggestions{}, nil
+// Discover offers links to individual pages. Basic sources suggest terms.
+func sourceSuggestions(id, q string) ([]suggestion, error) {
+	src, err := sources.Of(music.Ref{Source: id})
+	if err != nil {
+		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := sourceContext()
 	defer cancel()
-	res, err := d.Suggestions(ctx, q)
-	if err != nil || res == nil {
-		return music.Suggestions{}, err
+	if ext := src.Ext(); ext != nil && ext.Discover != nil {
+		res, err := ext.Discover.Suggestions(ctx, q)
+		if err != nil || res == nil {
+			return nil, err
+		}
+		return suggestionList(id, *res), nil
 	}
-	return *res, nil
+	if !src.Can("suggest") {
+		return nil, nil
+	}
+	terms, err := src.Suggest(ctx, q)
+	var out []suggestion
+	for i, term := range terms {
+		term = strings.TrimSpace(term)
+		if term != "" && term != q {
+			out = append(out, suggestion{key: fmt.Sprint("term:", i), name: term, kind: "搜索",
+				route: route{page: pageSearch, ref: searchRef(id), query: term}})
+			if len(out) == 10 {
+				break
+			}
+		}
+	}
+	return out, err
 }
 
 // suggestDelay is how long typing pauses before suggestions are asked for.
@@ -37,6 +53,7 @@ const suggestDelay = 220 * time.Millisecond
 // suggestState is what a search may be after, as its query is typed.
 type suggestState struct {
 	gen     uint64 // changes even when the same query is typed again
+	source  string
 	query   string // what they are for
 	items   []suggestion
 	loading bool
@@ -56,24 +73,25 @@ type suggestion struct {
 // suggest asks for suggestions for q, once typing pauses.
 func (a *app) suggest(q string) {
 	s := &a.suggestions
-	if q == s.query {
+	id := a.searchProvider()
+	if q == s.query && id == s.source {
 		return
 	}
 	a.dismissSuggestions()
-	s.query, s.loading = q, true
+	s.source, s.query, s.loading = id, q, true
 	gen, fetch := s.gen, searchSuggest
 	s.timer = time.AfterFunc(suggestDelay, func() {
-		res, err := fetch(q)
+		res, err := fetch(id, q)
 		a.post(func() { s.receive(gen, res, err) })
 	})
 }
 
-func (s *suggestState) receive(gen uint64, res music.Suggestions, err error) {
+func (s *suggestState) receive(gen uint64, items []suggestion, err error) {
 	if gen != s.gen {
 		return
 	}
 	s.timer, s.loading, s.failed = nil, false, err != nil
-	s.items = suggestionList(res)
+	s.items = items
 }
 
 func (a *app) dismissSuggestions() {
@@ -85,27 +103,34 @@ func (a *app) dismissSuggestions() {
 }
 
 // suggestionList is the first ten suggestions, the kinds in the order
-// chosen for them. They are of the account's source, where searches go.
-func suggestionList(res music.Suggestions) []suggestion {
+// chosen for them. Each link stays with the source that suggested it.
+func suggestionList(id string, res music.Suggestions) []suggestion {
+	ref := func(key string) music.Ref { return music.Ref{Source: id, ID: key} }
 	byKind := map[string][]suggestion{}
 	for _, t := range res.Tracks {
 		byKind["tracks"] = append(byKind["tracks"], suggestion{fmt.Sprint("song:", t.ID), t.Name, t.ArtistNames(), "单曲",
-			route{page: pageSearch, query: t.Name, kind: music.SearchTracks}})
+			route{page: pageSearch, ref: searchRef(id), query: t.Name, kind: music.SearchTracks}})
 	}
 	for _, ar := range res.Artists {
 		byKind["artists"] = append(byKind["artists"], suggestion{fmt.Sprint("artist:", ar.ID), ar.Name, "", "歌手",
-			route{page: pageArtist, ref: accountRef(ar.ID)}})
+			route{page: pageArtist, ref: ref(ar.ID)}})
 	}
 	for _, al := range res.Albums {
 		byKind["albums"] = append(byKind["albums"], suggestion{fmt.Sprint("album:", al.ID), al.Name, music.Track{Artists: al.Artists}.ArtistNames(), "专辑",
-			route{page: pageAlbum, ref: accountRef(al.ID)}})
+			route{page: pageAlbum, ref: ref(al.ID)}})
 	}
 	for _, pl := range res.Playlists {
 		byKind["playlists"] = append(byKind["playlists"], suggestion{fmt.Sprint("playlist:", pl.ID), pl.Name, pl.Owner, "歌单",
-			route{page: pagePlaylist, ref: accountRef(pl.ID)}})
+			route{page: pagePlaylist, ref: ref(pl.ID)}})
+	}
+	for i, term := range res.Terms {
+		if name := strings.TrimSpace(term); name != "" {
+			byKind["terms"] = append(byKind["terms"], suggestion{fmt.Sprint("term:", i), name, "", "搜索",
+				route{page: pageSearch, ref: searchRef(id), query: name}})
+		}
 	}
 	var out []suggestion
-	for _, kind := range append(res.Order, "tracks", "artists", "albums", "playlists") {
+	for _, kind := range append(res.Order, "tracks", "artists", "albums", "playlists", "terms") {
 		out = append(out, byKind[kind]...)
 		delete(byKind, kind) // listed once, if also in the order
 	}
@@ -144,8 +169,12 @@ func (a *app) searchField(c *ui.Context) {
 	field.Children(func() {
 		submit := searchButton(c.Key("submit"), p.muted, strings.TrimSpace(a.query) != "")
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
+		placeholder := "搜索歌曲、歌手、歌单"
+		if a.activeSource() == accountSource {
+			placeholder = "搜索歌曲、歌手、播客"
+		}
 		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).
-			Placeholder("搜索歌曲、歌手、播客").FontSize(13).Label("搜索")
+			Placeholder(placeholder).FontSize(13).Label("搜索")
 		q := strings.TrimSpace(a.query)
 		// With something typed, an ✕ takes it all away; the field keeps
 		// the focus it had.
@@ -154,7 +183,9 @@ func (a *app) searchField(c *ui.Context) {
 				a.query = ""
 			})
 		}
-		a.songRecognitionButton(c, field)
+		if a.activeSource() == accountSource {
+			a.songRecognitionButton(c, field)
+		}
 		s := &a.suggestions
 		if in.Focused() && cb.Open() && q != "" {
 			a.suggest(q)
@@ -232,6 +263,9 @@ func (a *app) choose(key, q string) {
 		}
 		if sg.route.page == pageSearch {
 			a.query = sg.route.query
+			if sg.route.kind == "" {
+				sg.route.kind = searchKindFor(sg.route.searchSource(), a.searched.kind)
+			}
 			a.searchFor(sg.route)
 			return
 		}

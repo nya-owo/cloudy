@@ -25,12 +25,19 @@ var (
 // accountSavedAlbums are all the albums the listener saved, a page after
 // another as the source gives them.
 func accountSavedAlbums() ([]music.Album, error) {
+	return sourceSavedAlbums(accountSource)
+}
+
+func sourceSavedAlbums(id string) ([]music.Album, error) {
 	var all []music.Album
-	err := sourceCall(accountRef(""), func(ctx context.Context, src music.Source) error {
+	err := sourceCall(music.Ref{Source: id}, func(ctx context.Context, src music.Source) error {
 		for {
 			page, err := src.SavedAlbums(ctx, len(all))
 			if err != nil {
 				return err
+			}
+			if page == nil {
+				return music.ErrUnavailable
 			}
 			all = append(all, page.Albums...)
 			if !page.More || len(page.Albums) == 0 {
@@ -44,9 +51,13 @@ func accountSavedAlbums() ([]music.Album, error) {
 // loadMyAlbums loads the albums the listener saved.
 func (a *app) loadMyAlbums() {
 	gen := a.accountGen
+	load := subscribedAlbums
+	if id := a.activeSource(); id != accountSource {
+		load = func() ([]music.Album, error) { return sourceSavedAlbums(id) }
+	}
 	a.myAlbumsBusy, a.myAlbumsErr = true, ""
 	go func() {
-		albums, err := subscribedAlbums()
+		albums, err := load()
 		a.post(func() {
 			if gen != a.accountGen {
 				return
@@ -111,18 +122,20 @@ func albumArtists(al *music.Album) string {
 
 // albumSaved reports whether the listener saved the album ref.
 func (a *app) albumSaved(ref music.Ref) bool {
-	return ref.Source == accountSource && slices.ContainsFunc(a.myAlbums, func(al music.Album) bool { return al.ID == ref.ID })
+	return ref.Source == a.activeSource() && slices.ContainsFunc(a.myAlbums, func(al music.Album) bool { return al.ID == ref.ID })
 }
 
 // toggleAlbum saves the album of the account's source for the listener,
 // or unsaves it.
-func (a *app) toggleAlbum(al music.Album) {
-	if a.profile == nil {
+func (a *app) toggleAlbum(ref music.Ref, al music.Album) {
+	if ref.Source != a.activeSource() || ref.ID != al.ID || !a.libraryAction("saveAlbum") {
+		return
+	}
+	if a.activeProfile() == nil {
 		a.showMain()
 		a.openLogin()
 		return
 	}
-	ref := accountRef(al.ID)
 	saved := a.albumSaved(ref)
 	gen := a.accountGen
 	go func() {
@@ -147,7 +160,7 @@ func (a *app) albumToggled(gen int, al music.Album, saved bool, err error) {
 // setAlbumSaved adds the album to those saved, at their head, or takes it
 // out of them.
 func (a *app) setAlbumSaved(al music.Album, saved bool) {
-	ref := accountRef(al.ID)
+	ref := music.Ref{Source: a.activeSource(), ID: al.ID}
 	if saved {
 		if a.albumSaved(ref) {
 			return
@@ -170,7 +183,7 @@ func (a *app) setAlbumSaved(al music.Album, saved bool) {
 // myAlbumsSection lists the albums the listener saved, a row each as their
 // playlists, with a menu of how to order them.
 func (a *app) myAlbumsSection(c *ui.Context) {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		return
 	}
 	if len(a.myAlbums) == 0 && !a.myAlbumsBusy {
@@ -249,7 +262,8 @@ func (a *app) albumRows(c *ui.Context, albums []music.Album) {
 	}
 	for i := range albums {
 		al := &albums[i]
-		selected := a.route.page == pageAlbum && a.route.ref == accountRef(al.ID) && !a.nowPlaying
+		ref := music.Ref{Source: a.activeSource(), ID: al.ID}
+		selected := a.route.page == pageAlbum && a.route.ref == ref && !a.nowPlaying
 		d := a.side()
 		b := ui.ButtonBase(c.Key(al.ID)).Height(d.row).Radius(8).FocusRing(false).Label(al.Name)
 		bg := ui.Transparent
@@ -264,13 +278,15 @@ func (a *app) albumRows(c *ui.Context, albums []music.Album) {
 				label.FontWeight(600)
 			}
 		})
-		a.contextMenu(b, false, func() [][]menuAction {
-			return [][]menuAction{{
-				{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(*al) }},
-			}}
-		}, nil)
+		if a.libraryAction("saveAlbum") {
+			a.contextMenu(b, false, func() [][]menuAction {
+				return [][]menuAction{{
+					{label: "取消收藏", icon: iconX, do: func() { a.toggleAlbum(ref, *al) }},
+				}}
+			}, nil)
+		}
 		if b.Clicked() {
-			a.open(route{page: pageAlbum, ref: accountRef(al.ID)})
+			a.open(route{page: pageAlbum, ref: ref})
 		}
 	}
 }

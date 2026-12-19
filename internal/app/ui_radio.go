@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -14,7 +16,34 @@ import (
 // Radios play on without end: the personal FM, in one of its modes, as
 // "fm:<mode>", and the heart mode of the liked songs, as "heart".
 
-const heartRadio = "heart"
+const (
+	heartRadio      = "heart"
+	personalStation = "personal-fm"
+	// The queue may outlive the selected source, even across launches.
+	stationPrefix = "fm:station:"
+)
+
+// stationNext always asks the station's owner, even after a source switch.
+func stationNext(name string) ([]music.Track, error) {
+	source, id, hasMode := strings.Cut(name, ":")
+	if !hasMode {
+		id = personalStation
+	}
+	src, err := sources.Of(music.Ref{Source: source})
+	if err != nil {
+		return nil, err
+	}
+	if source == accountSource || !src.Can("stationNext") || !src.Can("stations") {
+		return nil, music.ErrUnsupported
+	}
+	ctx, cancel := sourceContext()
+	defer cancel()
+	tracks, err := src.StationNext(ctx, id)
+	if err == nil {
+		music.FromSource(source, tracks)
+	}
+	return tracks, err
+}
 
 // The personal feed and heart mode are the account source's Radio; tests
 // replace them without signing in to a real account.
@@ -46,13 +75,69 @@ func accountRadio(f func(context.Context, music.Radio) error) error {
 	return f(ctx, r)
 }
 
-var fmModes = []struct{ mode, label string }{
+type fmOption struct{ mode, label string }
+
+var fmModes = []fmOption{
 	{music.FMDefault, "推荐"},
 	{music.FMFamiliar, "熟悉"},
 	{music.FMExplore, "探索"},
 }
 
 func fmRadio(mode string) string { return "fm:" + mode }
+
+// A station's id is opaque. Only entries explicitly marked as FM variants
+// belong beside the personal feed. Keep the default radio's saved name.
+func personalModes(stations []music.Station) []fmOption {
+	if !slices.ContainsFunc(stations, func(s music.Station) bool { return s.ID == personalStation }) {
+		return nil
+	}
+	out := []fmOption{{personalStation, "推荐"}}
+	for _, s := range stations {
+		label := strings.TrimSpace(s.FMMode)
+		if s.ID == "" || label == "" || utf8.RuneCountInString(label) > 4 ||
+			slices.ContainsFunc(out, func(m fmOption) bool { return m.mode == s.ID || m.label == label }) {
+			continue
+		}
+		out = append(out, fmOption{s.ID, label})
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
+}
+
+func (a *app) fmOptions() ([]fmOption, *int) {
+	if a.activeSource() != accountSource {
+		return a.stationModes, &a.stationMode
+	}
+	return fmModes, &a.fmMode
+}
+
+func (a *app) fmName(mode string) string {
+	id := a.activeSource()
+	if id == accountSource {
+		return fmRadio(mode)
+	}
+	if mode == personalStation {
+		return stationPrefix + id
+	}
+	return stationPrefix + id + ":" + mode
+}
+
+func (a *app) shownFM() ([]fmOption, int, string) {
+	modes, selected := a.fmOptions()
+	chosen := a.radioStarting
+	if chosen == "" {
+		chosen = a.pl.Radio()
+	}
+	for i, m := range modes {
+		if chosen == a.fmName(m.mode) {
+			*selected = i
+			break
+		}
+	}
+	return modes, *selected, chosen
+}
 
 // radioLabel names a radio as the listener knows it.
 func radioLabel(name string) string {
@@ -97,6 +182,9 @@ func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 	return func(got func([]music.Track)) {
 		var fetch func() ([]music.Track, error)
 		switch {
+		case strings.HasPrefix(name, stationPrefix):
+			source := strings.TrimPrefix(name, stationPrefix)
+			fetch = func() ([]music.Track, error) { return stationNext(source) }
 		case strings.HasPrefix(name, "fm:"):
 			mode := strings.TrimPrefix(name, "fm:")
 			fetch = func() ([]music.Track, error) { return personalFM(mode) }
@@ -138,7 +226,11 @@ func (a *app) radioFeed(name string) func(got func([]music.Track)) {
 
 // playFM plays the personal FM in the mode chosen, or goes on playing it.
 func (a *app) playFM() {
-	name := fmRadio(fmModes[a.fmMode].mode)
+	modes, selected := a.fmOptions()
+	if *selected >= len(modes) {
+		return
+	}
+	name := a.fmName(modes[*selected].mode)
 	if a.pl.Radio() == name {
 		if !a.pl.Playing() {
 			a.pl.TogglePlay()
@@ -188,8 +280,12 @@ func (a *app) acceptRadio(req playRequest) bool {
 
 // chooseFMMode leaves style roaming, including a pending first response.
 func (a *app) chooseFMMode(mode int) {
-	a.fmMode = mode
-	if a.radioStarting == fmRadio(fmModes[mode].mode) {
+	modes, selected := a.fmOptions()
+	if mode < 0 || mode >= len(modes) {
+		return
+	}
+	*selected = mode
+	if a.radioStarting == a.fmName(modes[mode].mode) {
 		return
 	}
 	on := a.pl.Radio()
@@ -329,21 +425,15 @@ func (a *app) fmPage(c *ui.Context) {
 		a.startMark(c)
 		defer a.endMark(c)
 		// Keep a pending choice visible while the previous station plays on.
-		chosen := a.radioStarting
-		if chosen == "" {
-			chosen = a.pl.Radio()
-		}
-		for i, m := range fmModes {
-			if chosen == fmRadio(m.mode) {
-				a.fmMode = i
-			}
-		}
+		modes, mode, chosen := a.shownFM()
 		ui.Row(c).AlignItems(ui.End).Children(func() {
 			ui.Box(c).Grow(1).Children(func() { a.heading(c, "私人 FM", "无尽推荐") })
-			mode := a.fmMode
+			if len(modes) < 2 {
+				return
+			}
 			ui.Box(c).Margin(0, 0, 22, 0).Children(func() {
-				labels := make([]string, len(fmModes))
-				for i, m := range fmModes {
+				labels := make([]string, len(modes))
+				for i, m := range modes {
 					labels[i] = m.label
 				}
 				active := !isRoam(chosen)
@@ -351,6 +441,9 @@ func (a *app) fmPage(c *ui.Context) {
 			})
 		})
 		a.fmCard(c)
+		if a.activeSource() != accountSource {
+			return
+		}
 		a.sectionLarge(c, "心动模式")
 		a.heartCard(c, p)
 		a.roamSection(c)
@@ -360,11 +453,7 @@ func (a *app) fmPage(c *ui.Context) {
 // fmCard shows the song the FM plays, or how to start it.
 func (a *app) fmCard(c *ui.Context) {
 	pl := a.pl
-	onFM := strings.HasPrefix(pl.Radio(), "fm:") || isRoam(pl.Radio())
-	var tr *music.Track
-	if onFM {
-		tr = pl.Current()
-	}
+	tr := a.fmPlaying()
 	var art *artwork
 	if tr != nil {
 		art = a.art.get(sizedImage(tr.Album.ImageURL, 600), true)
@@ -387,9 +476,13 @@ func (a *app) fmCard(c *ui.Context) {
 		ui.Row(c.Key("fm-content")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(36, 40).Gap(40).AlignItems(ui.Center).Children(func() {
 			a.fmCovers(c, tr)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
-				label := "私人 FM · " + fmModes[a.fmMode].label
-				if onFM {
+				label := "私人 FM"
+				if len(a.stationModes) > 1 && a.activeSource() != accountSource {
+					label += " · " + a.stationModes[a.stationMode].label
+				} else if tr != nil {
 					label = radioLabel(pl.Radio())
+				} else if a.activeSource() == accountSource {
+					label += " · " + fmModes[a.fmMode].label
 				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, iconRadio).Size(14, 14).TextColor(white.Alpha(0.75))

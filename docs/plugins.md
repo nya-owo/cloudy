@@ -48,10 +48,10 @@ Everything but `cloudy` is mygo-music's manifest. In `cloudy`:
   version of the group it was written to. Cloudy shows a group's pages and
   buttons only where the plugin has it, at a version it knows.
 - `qualities` are the levels of audio the plugin offers, the lowest first.
-  设置 › 播放 has a row of the plugin's own for them, `<name>音质`, showing
-  their labels; `stream` gets the chosen one's `id` as `quality`, the middle
-  one until the listener picks. The account source (NetEase) has 播放音质
-  instead. Without `qualities`, mygo-music's `standard`, `high` and
+  设置 › 播放 › 播放音质 shows the active source's labels. The player menu
+  follows the current track's source. Each source remembers its selection.
+  `stream` gets the selected `id` as `quality`, defaulting to the middle
+  level. Omitting `qualities` uses mygo-music's `standard`, `high` and
   `lossless`.
 - `services` are the host services below the plugin uses. Cloudy gives a
   plugin only those it names.
@@ -124,6 +124,7 @@ These are mygo-music's, with the same names and parameters.
 | `signIn` | | `Account` |
 | `signOut` | | |
 | `account` | | `Account` or null |
+| `ownProfile` | `user` | Signed-in listener's `{ id, follows, followers, signature? }`. Called on their own page only. Check the ID against the session. Return null for unavailable counts and 0 for actual zero. |
 | `search` | `query`, `kind` (`tracks`, `albums`, `artists`, `playlists`, `shows`; Cloudy also `users`), `offset`; Cloudy adds `limit` | `SearchResult` |
 | `suggest` | `query` | `string[]` |
 | `playlists` | | `Playlist[]`, made and saved |
@@ -152,6 +153,18 @@ These are mygo-music's, with the same names and parameters.
 | `played` | `id` | |
 | `stream` | `id`, `quality` | `Stream` |
 | `home`, `browse` | `page` for browse only | `Browse` (mygo-music's; Cloudy shows its own pages for a plugin of `discover`) |
+
+The station `personal-fm` opens Cloudy's personal radio. Up to two other
+stations can join its mode selector by providing a distinct `fmMode`
+label of at most four characters. Each selection passes that station's
+original ID to `stationNext`. Unlabelled stations remain independent.
+
+The home page asks the selected source's `discover` extension for
+`featured`, `recommended`, `daily` and `charts`. In the playlist grid,
+`highQuality` serves the curated tab. The other filters pass `华语`,
+`R&B/Soul`, `轻音乐`, `电子`, `学习` or `运动` to `category`.
+Search suggestions can include `terms` (an array of strings) alongside
+catalog items. Selecting a term searches the same source.
 
 Cloudy doesn't play remote sources (`playback: "remote"`, the `remote*`
 exports): such a plugin installs, and says it can't play.
@@ -251,6 +264,32 @@ Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting
 people to invite to a listening room. Omitted means false.
 
+Set `managed: true` on a personal playlist when the listener can edit
+its songs but cannot rename or delete the list. Keep `fixed` for a
+service's liked songs. To enable dragging in a complete personal list
+with `library.moveTracks`, return `reorderable: true` on that playlist.
+If it can hold a song twice, assign each track a unique `entryId` within
+the list. Cloudy passes those IDs to `moveTracks` (including `before`) and
+`removeFromPlaylist`. Return those same IDs in the new order. Adding a
+song, playing it, loading lyrics and liking it still use the song ID.
+
+For optional personal recommendation pages, expose the methods both as
+named exports and on `cloudy.discover`. Cloudy checks the exports before
+showing the page. Past daily picks need `historyDates` and `historyDaily`.
+Style picks need `styles`, `styleDaily` and `saveStyleTags`. Keep saved
+choices separate for each account.
+
+Set `thread` on an album or playlist to open its comments in Cloudy's
+drawer. Keep thread IDs distinct across songs, albums and playlists.
+When a thread only allows reading, return `readOnly: true` on the first
+`CommentPage`. Cloudy hides writing and liking for that thread. The plugin
+must also reject unsupported writes. The next offset counts distinct
+latest comments already shown, excluding the separate `hot` list.
+To support removal, export `deleteComment` and implement
+`cloudy.threads.delete({thread, id, signal})`. Set `authorId` to the
+listener's account ID only for their own comments. Check the ownership
+and thread again before deletion.
+
 `radio.fm` takes `DEFAULT` (the usual mix), `FAMILIAR` or `EXPLORE`.
 An empty mode also selects the usual mix.
 
@@ -327,6 +366,21 @@ What `host` gives every plugin is mygo-music's: `platform`, `arch`, `dir`,
 `crypto.md5`, `crypto.aesEcbEncrypt`, `openURL`, `signInPrompt`,
 `waitForRedirect`, `webSignIn`, `spawn`, and the `network`,
 `requestHeaders` and `process` permissions.
+
+For services with encrypted request bodies, `host.crypto.aesCbcEncrypt(key, iv, text)`
+takes UTF-8 strings and pads the text with PKCS#7. Use a key of 16, 24 or 32 bytes
+and a 16-byte IV. `host.crypto.rsaPkcs1Encrypt(modulusHex, text)` wraps UTF-8 text
+with the service's RSA public key (hex modulus, exponent 65537, PKCS#1 v1.5).
+Both return hex strings. Check for these methods before use on older hosts.
+Use them only for interoperability with a service requiring these formats.
+
+During `signIn({signal})`, call `host.signInPrompt({qr, text})` to show
+a QR payload in Cloudy's native sign-in dialog. For an existing image,
+use `{qrImage, text}` with a plain base64 square black-and-white PNG
+(up to 128 KiB, 21–768 pixels, up to 89 modules per side). Send
+`{scanned: true}` once scanned, optionally including `name` and `avatar`.
+Return the account after confirmation. Stop polling on cancellation and
+check `signal.aborted` before saving the session.
 
 Cloudy adds these, each only to a plugin that names it in `services`:
 

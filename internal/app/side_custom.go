@@ -179,9 +179,16 @@ func (a *app) sideList(c *ui.Context) {
 				a.navItem(c, it.icon, it.label, route{page: pageCloud})
 			}
 		case "mine":
-			a.myPlaylists(c, it.label, a.mine, true, &a.mineCollapsed)
+			made, _ := a.personalPlaylists()
+			a.myPlaylists(c, it.label, made, true, &a.mineCollapsed)
+			if a.librarySync.failed && len(made) == 0 && len(a.librarySync.saved) == 0 {
+				if a.sideMoreButton(c, "retry-lists", "重新加载歌单", "重新加载歌单", iconRefresh).Clicked() {
+					a.retryPersonalLists()
+				}
+			}
 		case "saved":
-			a.myPlaylists(c, it.label, a.saved, false, &a.savedCollapsed)
+			_, saved := a.personalPlaylists()
+			a.myPlaylists(c, it.label, saved, false, &a.savedCollapsed)
 		case "albums":
 			a.myAlbumsSection(c)
 		}

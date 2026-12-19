@@ -17,6 +17,8 @@ import (
 // loginState is a QR code login under way.
 type loginState struct {
 	open     bool
+	prompt   string // which phone app can scan this code
+	cancel   context.CancelFunc
 	gen      int // counts logins, to stop the polls of closed ones
 	code     *qr.Code
 	scanned  bool // someone scanned the code, and confirms on their phone
@@ -36,6 +38,13 @@ type loginState struct {
 // boot signs in with the session in the keychain, if any, then loads the
 // home page for whoever is listening.
 func (a *app) boot() {
+	if a.activeSource() != accountSource {
+		a.signedIn(nil)
+		if a.hasAccount() {
+			a.restoreSourceAccount()
+		}
+		return
+	}
 	a.homeLoading = true
 	gen := a.accountGen
 	go func() {
@@ -55,6 +64,11 @@ func (a *app) boot() {
 // and what it still sends stops.
 func (a *app) nextLogin() {
 	a.accountGen++
+	a.menu = paneMenu{}
+	a.naming, a.deleting, a.savingPl = nameDialog{}, deleteDialog{}, nil
+	a.recent.remote = nil
+	a.comments = commentState{}
+	a.more.social.out = false
 	if a.loginDone != nil {
 		close(a.loginDone)
 		a.loginDone = nil
@@ -71,7 +85,22 @@ func (a *app) loginEnds() <-chan struct{} {
 
 // signedIn shows what is personal to prof, or to nobody.
 func (a *app) signedIn(prof *music.Account) {
+	if prev := a.otherProfile; prev != nil && (prof == nil || prev.ID != prof.ID) {
+		// Do not load the previous listener's private page as a public user.
+		if a.route.page == pageUser || a.route.page == pagePlaylist && a.inPersonalLists(a.route.ref) {
+			a.route = route{page: pageHome}
+			a.shownTracks, a.playlistPlay = nil, nil
+			a.pageScroll = ui.ScrollState{}
+		}
+		a.history, a.forward = nil, nil
+	}
 	a.nextLogin()
+	a.otherProfile, a.stationModes, a.stationMode = nil, nil, 0
+	if a.activeSource() != accountSource {
+		a.featured, a.charts = nil, nil
+		// An external ID, even a numeric one, never keys a NetEase request.
+		a.otherProfile, prof = prof, nil
+	}
 	a.privKnown, a.privAsked = nil, nil
 	a.recent.invalidate()
 	a.resetPrivateMessages()
@@ -87,7 +116,7 @@ func (a *app) signedIn(prof *music.Account) {
 	accountUID.Store(a.uid())
 	a.togetherSignedIn(prof)
 	a.mineSidebar = mineSidebar{}
-	a.loadMemberships(prof)
+	a.loadMemberships(a.activeProfile())
 	// Playback picks up where it was left, once the session that lets
 	// the listener play their songs is back.
 	a.restoreSession()
@@ -98,8 +127,13 @@ func (a *app) signedIn(prof *music.Account) {
 	a.orderEdits = nil
 	a.likeRevision++
 	a.likeBatches = 0
+	if cancel := a.librarySync.cancel; cancel != nil {
+		cancel()
+	}
 	a.librarySync = librarySync{}
+	a.mineView = mineView{}
 	a.style = styleState{}
+	a.hist = historyDaily{}
 	a.radar = radarState{open: a.radar.open}
 	a.myAlbums, a.myAlbumsErr, a.myAlbumsBusy = nil, "", false
 	a.cloud = cloudState{}
@@ -114,47 +148,69 @@ func (a *app) signedIn(prof *music.Account) {
 	a.searches = map[route]*searchData{}
 	a.load(a.route)
 	a.loadHome()
-	if prof == nil {
-		return
-	}
 	a.refreshLibrary(time.Now())
-	a.loadMyAlbums()
+	if a.activeProfile() != nil && a.libraryAction("savedAlbums") {
+		a.loadMyAlbums()
+	}
+}
+
+// A source can send a link or the service's rendered QR. Decode once,
+// off the UI thread, and only keep the modules for the current dialog.
+func loginCode(p music.SignInPrompt) (*qr.Code, error) {
+	switch {
+	case p.QR != "":
+		return qr.Encode(p.QR, qr.M)
+	case p.QRImage != "":
+		return decodeQRImage(p.QRImage)
+	}
+	return nil, nil
+}
+
+func (l *loginState) updatePrompt(id string, code *qr.Code, p music.SignInPrompt) {
+	if code != nil {
+		l.code = code
+		if id != accountSource {
+			l.prompt = p.Text
+		}
+	}
+	// Some providers repeat the code with the scanner's name.
+	if p.Scanned || p.Name != "" || p.Avatar != "" || (code == nil && p.Text == "") {
+		l.scanned = true
+		l.scanner, l.avatar = p.Name, p.Avatar
+	}
 }
 
 func (a *app) openLogin() {
-	if !installedSource(accountSource) {
+	if !a.hasAccount() {
 		a.open(route{page: pageHome})
 		return
 	}
 	a.closePrivateMessages()
+	if a.login.cancel != nil {
+		a.login.cancel()
+	}
 	a.login = loginState{open: true, gen: a.login.gen + 1}
-	gen := a.login.gen
+	gen, id := a.login.gen, a.activeSource()
 	ctx, cancel := context.WithCancel(context.Background())
-	go a.watchLogin(ctx, cancel, gen)
+	a.login.cancel = cancel
 	go func() {
 		defer cancel()
-		src, err := sources.Of(accountRef(""))
+		src, err := sources.Of(music.Ref{Source: id})
 		var prof *music.Account
 		if err == nil {
 			prof, err = src.SignIn(ctx, func(p music.SignInPrompt) {
-				var code *qr.Code
-				if p.QR != "" {
-					code, _ = qr.Encode(p.QR, qr.M)
-				}
+				code, invalid := loginCode(p)
 				a.post(func() {
 					l := &a.login
-					if gen != l.gen || !l.open {
+					if gen != l.gen || !l.open || id != a.activeSource() || l.finished || l.err != "" {
 						return
 					}
-					switch {
-					case code != nil:
-						l.code = code
-					case p.QR == "":
-						l.scanned = true
-						if p.Name != "" {
-							l.scanner, l.avatar = p.Name, p.Avatar
-						}
+					if invalid != nil {
+						l.err = "无法显示二维码，请刷新重试"
+						cancel()
+						return
 					}
+					l.updatePrompt(id, code, p)
 				})
 			})
 		}
@@ -163,17 +219,20 @@ func (a *app) openLogin() {
 		}
 		a.post(func() {
 			l := &a.login
-			if gen != l.gen || !l.open {
+			if gen != l.gen || !l.open || id != a.activeSource() || l.finished || l.err != "" {
 				return
 			}
 			switch {
-			case err == nil:
+			case err == nil && prof != nil:
 				l.finished = true
+				l.scanner, l.avatar = prof.Name, prof.ImageURL
 				a.signedIn(prof)
-				if prof != nil {
+				if id == accountSource {
 					a.pickUp(neteaseNum(prof.ID))
 				}
 				a.closeLoginSoon(gen)
+			case id != accountSource:
+				l.err = cmp.Or(refusal(err), "登录未完成，请稍后重试")
 			case l.code == nil:
 				l.err = "无法获取二维码，请检查网络"
 			default:
@@ -181,23 +240,6 @@ func (a *app) openLogin() {
 			}
 		})
 	}()
-}
-
-// watchLogin stops the login gen once its dialog closes, or another takes
-// its place, looking every two seconds as the code is polled.
-func (a *app) watchLogin(ctx context.Context, cancel func(), gen int) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(2 * time.Second):
-		}
-		a.post(func() {
-			if gen != a.login.gen || !a.login.open {
-				cancel()
-			}
-		})
-	}
 }
 
 // closeLoginSoon closes the dialog a moment after it showed the welcome.
@@ -214,6 +256,29 @@ func (a *app) closeLoginSoon(gen int) {
 
 func (a *app) signOut() {
 	a.login.gen++
+	if id := a.activeSource(); id != accountSource {
+		src, err := sources.Of(music.Ref{Source: id})
+		if err != nil {
+			return
+		}
+		gen := a.accountGen
+		go func() {
+			ctx, cancel := sourceContext()
+			defer cancel()
+			err := src.SignOut(ctx)
+			a.post(func() {
+				if a.accountGen != gen || a.activeSource() != id {
+					return
+				}
+				if err != nil && !errors.Is(err, music.ErrSignIn) {
+					a.say("logout", "退出登录失败，请稍后再试")
+					return
+				}
+				a.signedIn(nil)
+			})
+		}()
+		return
+	}
 	// First, so that what signedIn(nil) loads is nobody's.
 	if src, err := sources.Of(accountRef("")); err == nil {
 		src.SignOut(context.Background())
@@ -235,10 +300,10 @@ func (a *app) signOutDialog(c *ui.Context) {
 		ink := a.inkOn(false)
 		panel.Width(400).TextColor(ink.text)
 		name := ""
-		if a.profile != nil {
-			name = "“" + a.profile.Name + "”"
+		if prof := a.activeProfile(); prof != nil {
+			name = "“" + prof.Name + "”"
 		}
-		dialogHeader(c, ink, "退出登录", "确定退出"+accountSourceName()+"账号"+name+"吗？之后需要重新扫码或登录才能使用账号功能。", func() { a.signingOut = false })
+		dialogHeader(c, ink, "退出登录", "确定退出"+sourceName(a.activeSource())+"账号"+name+"吗？之后需要重新扫码或登录才能使用账号功能。", func() { a.signingOut = false })
 		dialogFooter(c, func() {
 			if settingButton(c.Key("cancel"), ink, "取消", nil, false, false).AutoFocus().Clicked() {
 				a.signingOut = false
@@ -251,18 +316,19 @@ func (a *app) signOutDialog(c *ui.Context) {
 	})
 }
 
-// loginDialog shows the QR code to scan with the NetEase app on a phone.
+// loginDialog displays the active source's QR code in the shared account dialog.
 func (a *app) loginDialog(c *ui.Context) {
 	p := a.pal
 	l := &a.login
-	a.dialog(c, "login", 0.35, &l.open, func(panel ui.Element) {
+	visible := a.dialogProgress(c, "login", 0.35, &l.open, func(panel ui.Element, _ float32, _ bool) {
 		a.dialogPane(panel, 26, false)
+		id := a.activeSource()
 		panel.Width(340).Padding(28, 28, 26, 28).Gap(6).AlignItems(ui.Center)
-		if l.cookie && !l.finished {
+		if id == accountSource && l.cookie && !l.finished {
 			a.cookieLogin(c, panel)
 			return
 		}
-		title, sub := "扫码登录", "打开"+accountSourceName()+" App，扫一扫登录"
+		title, sub := "扫码登录", cmp.Or(l.prompt, "打开"+sourceName(id)+" App，扫一扫登录")
 		switch {
 		case l.finished:
 			title, sub = "登录成功", "欢迎回来，"+a.profileName()
@@ -290,7 +356,7 @@ func (a *app) loginDialog(c *ui.Context) {
 			}
 			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
 				switch {
-				case l.finished || l.scanned:
+				case l.finished || (l.scanned && l.err == ""):
 					if bmp := bitmap(a.art.get(sizedImage(l.avatar, 160), false)); bmp != nil {
 						pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))
 						in := artIn(pic, bmp)
@@ -306,11 +372,22 @@ func (a *app) loginDialog(c *ui.Context) {
 				}
 			})
 		})
+		if id != accountSource {
+			return
+		}
 		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
 		if !l.finished && textLink(c.Key("to-cookie"), "没有手机 App？使用 Cookie 登录", p.muted).Clicked() {
 			l.cookie, l.cookieErr = true, ""
 		}
 	})
+	if !l.open && l.cancel != nil {
+		l.cancel()
+		l.cancel = nil
+	}
+	// Keep the old code only through the closing animation.
+	if !visible && !l.open && (l.code != nil || l.cookieText != "") {
+		*l = loginState{gen: l.gen}
+	}
 }
 
 // cookieLogin is the other face of the login dialog: a field for the
@@ -399,7 +476,8 @@ func textLink(c *ui.Context, label string, fg ui.Color) ui.Element {
 // zone of pad.
 func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	n := code.Size
-	cell := (min(r.W, r.H) - 2*pad) / float32(n)
+	side := min(r.W, r.H)
+	cell := min((side-2*pad)/float32(n), side/float32(n+8))
 	x0 := r.X + (r.W-cell*float32(n))/2
 	y0 := r.Y + (r.H-cell*float32(n))/2
 	ink := ui.Hex("#141416")
@@ -423,22 +501,24 @@ func (a *app) uid() int64 {
 }
 
 func (a *app) profileName() string {
-	if a.profile == nil {
+	prof := a.activeProfile()
+	if prof == nil {
 		return ""
 	}
-	return a.profile.Name
+	return prof.Name
 }
 
 // accountRow sits at the foot of the sidebar: who is signed in, with a
 // dropdown to open their page or the settings or sign out, or a way to
 // sign in.
 func (a *app) accountRow(c *ui.Context) {
-	if !installedSource(accountSource) {
+	if !a.hasAccount() {
 		return
 	}
 	p := a.pal
 	b := ui.ButtonBase(c.Key("account")).Height(40).PaddingX(8).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	if a.profile == nil {
+	prof := a.activeProfile()
+	if prof == nil {
 		if b.Hovered() {
 			b.Background(p.hover)
 		}
@@ -447,14 +527,13 @@ func (a *app) accountRow(c *ui.Context) {
 			ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
 				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
 			})
-			ui.Text(c, "登录"+accountSourceName()).FontSize(13).FontWeight(500).TextColor(p.muted)
+			ui.Text(c, "登录"+sourceName(a.activeSource())).FontSize(13).FontWeight(500).TextColor(p.muted)
 		})
 		if b.Clicked() {
 			a.openLogin()
 		}
 		return
 	}
-	prof := a.profile
 	k := a.accountMenuK(b)
 	// While the menu shows, it has taken the row in as its last row, drawn
 	// over it: the row itself keeps no hover under the glass.
@@ -490,11 +569,14 @@ func (a *app) accountItems(c *ui.Context, open bool) {
 	if runtime.GOOS == "darwin" {
 		shortcut = "⌘,"
 	}
-	if a.menuItem(c, iconUser, "我的主页", "").AutoFocus().Clicked() && open {
+	if (a.activeSource() == accountSource || a.sideAvailable("mine")) && a.menuItem(c, iconUser, "我的主页", "").AutoFocus().Clicked() && open {
 		a.accountOpen = false
+		if a.activeSource() != accountSource {
+			a.mineView.only = onlyPlaylists
+		}
 		a.open(route{page: pageUser, ref: a.ownRef()})
 	}
-	if accountExtensions().Messages != nil {
+	if a.activeSource() == accountSource && accountExtensions().Messages != nil {
 		if row := a.menuItem(c, iconComment, "私信", ""); row.Clicked() && open {
 			a.growFrom("private-messages", row, 14)
 			a.openPrivateMessages(nil)
@@ -562,7 +644,7 @@ func (a *app) myPlaylists(c *ui.Context, title string, lists []music.Playlist, m
 			}
 			ui.Icon(c, iconDown).Size(12, 12).TextColor(p.faint).Rotate(b.AnimateTo("turn", turn, motionFast))
 		})
-		if mine && iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(8).Clicked() {
+		if mine && a.libraryAction("createPlaylist") && iconButton(c.Key("new"), iconPlus, 13, p.faint, "新建歌单").Size(26, 26).Radius(8).Clicked() {
 			a.newPlaylist(nil)
 		}
 	})
@@ -610,10 +692,10 @@ func (a *app) playlistRow(c *ui.Context, pl *music.Playlist, mine, sortable bool
 // for the grip of one that can be dragged (sortable).
 func (a *app) playlistButton(c *ui.Context, pl *music.Playlist, mine, sortable bool) ui.Element {
 	p := a.pal
-	ref := listRef(pl)
+	ref := a.personalListRef(pl)
 	selected := a.route.page == pagePlaylist && a.route.ref == ref && !a.nowPlaying
 	d := a.side()
-	b := ui.ButtonBase(c.Key(pl.ID)).Height(d.row).Radius(8).FocusRing(false).Label(pl.Name)
+	b := ui.ButtonBase(c.Key(ref)).Height(d.row).Radius(8).FocusRing(false).Label(pl.Name)
 	bg := ui.Transparent
 	if (b.Hovered() || a.menuHeld(b)) && !selected {
 		bg = p.hover
@@ -632,7 +714,7 @@ func (a *app) playlistButton(c *ui.Context, pl *music.Playlist, mine, sortable b
 	switch {
 	case mine && !pl.Fixed:
 		a.contextMenu(b, false, func() [][]menuAction { return a.playlistMenu(pl) }, a.playlistDetailsHead(ref, pl))
-	case !mine:
+	case !mine && a.libraryAction("savePlaylist"):
 		a.contextMenu(b, false, func() [][]menuAction {
 			return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(ref, *pl) }}, a.shareAction(pl)}}
 		}, a.playlistDetailsHead(ref, pl))

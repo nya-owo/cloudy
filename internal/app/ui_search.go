@@ -22,6 +22,62 @@ func (r route) searchSource() string {
 	return accountSource
 }
 
+// Keep the empty ref of existing account searches, including cached pages.
+func searchRef(id string) music.Ref {
+	if id == accountSource {
+		return music.Ref{}
+	}
+	return music.Ref{Source: id}
+}
+
+func (a *app) searchProvider() string {
+	id := a.activeSource()
+	if src, err := sources.Of(music.Ref{Source: id}); err == nil && src.Can("search") {
+		return id
+	}
+	return publicSource("search")
+}
+
+// Let the listener choose where to send even the first query. On a results
+// page, changing the source repeats the search without losing its kind.
+func (a *app) sourcePicker(c *ui.Context) {
+	var ids, labels []string
+	counts := map[string]int{}
+	for _, src := range sources.All() {
+		if src.Can("search") {
+			info := src.Info()
+			ids = append(ids, info.ID)
+			labels = append(labels, info.Name)
+			counts[info.Name]++
+		}
+	}
+	if len(ids) < 2 {
+		return
+	}
+	current := a.activeSource()
+	// Two plugins may have the same display name.
+	choice := ""
+	for i, id := range ids {
+		if counts[labels[i]] > 1 {
+			labels[i] += " (" + id + ")"
+		}
+		if id == current {
+			choice = labels[i]
+		}
+	}
+	ui.Row(c).Margin(-10, 0, 6, 0).PaddingX(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "当前音源").FontSize(12).TextColor(a.pal.muted).Shrink(0)
+		ui.Spacer(c)
+		if a.valueSelect(c.Key("source"), "切换音源", &choice, labels) {
+			i := slices.Index(labels, choice)
+			if i < 0 {
+				return // unloaded while the picker was open
+			}
+			a.switchSource(ids[i])
+		}
+	})
+}
+
 func sourceSearch(r route, limit, offset int) (music.SearchResult, error) {
 	id := r.searchSource()
 	src, err := sources.Of(music.Ref{Source: id})
@@ -34,6 +90,9 @@ func sourceSearch(r route, limit, offset int) (music.SearchResult, error) {
 	if err != nil {
 		return music.SearchResult{}, err
 	}
+	if res == nil {
+		return music.SearchResult{}, nil
+	}
 	music.FromSource(id, res.Tracks)
 	return *res, nil
 }
@@ -42,16 +101,51 @@ func sourceSearch(r route, limit, offset int) (music.SearchResult, error) {
 const searchLimit = 60
 
 // searchKinds are the kinds of search, as their tabs show them.
-var searchKinds = []struct {
+type searchKind struct {
 	kind        music.SearchKind
 	label, unit string
-}{
+}
+
+var searchKinds = []searchKind{
 	{music.SearchTracks, "单曲", "首单曲"},
 	{music.SearchArtists, "歌手", "位歌手"},
 	{music.SearchAlbums, "专辑", "张专辑"},
 	{music.SearchPlaylists, "歌单", "个歌单"},
 	{music.SearchUsers, "用户", "位用户"},
 	{music.SearchShows, "播客", "个播客"},
+}
+
+// Only offer tabs whose results have a page at this source.
+func kindsFor(id string) []searchKind {
+	src, err := sources.Of(music.Ref{Source: id})
+	if err != nil || id == accountSource {
+		return searchKinds
+	}
+	ext := src.Ext()
+	return slices.DeleteFunc(slices.Clone(searchKinds), func(k searchKind) bool {
+		switch k.kind {
+		case music.SearchArtists:
+			return !src.Can("artist")
+		case music.SearchAlbums:
+			return !src.Can("album")
+		case music.SearchPlaylists:
+			return !src.Can("playlist")
+		case music.SearchUsers:
+			return ext == nil || ext.Social == nil
+		case music.SearchShows:
+			return !src.Can("show") && (ext == nil || ext.Podcasts == nil)
+		}
+		return false
+	})
+}
+
+func searchKindFor(id string, kind music.SearchKind) music.SearchKind {
+	for _, k := range kindsFor(id) {
+		if kind == k.kind {
+			return kind
+		}
+	}
+	return music.SearchTracks
 }
 
 // searchData is what a search found, as far as its pages have loaded.
@@ -73,18 +167,8 @@ func (a *app) search(q string) {
 	if q == "" {
 		return
 	}
-	kind := a.searched.kind
-	if kind == "" {
-		kind = music.SearchTracks
-	}
-	ref := a.searched.ref
-	if ref.Source == "" || !installedSource(ref.Source) {
-		ref = music.Ref{}
-		if id := publicSource("search"); id != accountSource {
-			ref.Source = id
-		}
-	}
-	a.searchFor(route{page: pageSearch, ref: ref, query: q, kind: kind})
+	id := a.searchProvider()
+	a.searchFor(route{page: pageSearch, ref: searchRef(id), query: q, kind: searchKindFor(id, a.searched.kind)})
 }
 
 // searchFor opens the page of a search, remembering its query. Searched
@@ -292,9 +376,10 @@ func (a *app) searchEmpty(c *ui.Context, d *searchData) {
 // of what it may look for instead.
 func (a *app) searchHeader(c *ui.Context, d *searchData) {
 	r := a.route
+	kinds := kindsFor(r.searchSource())
 	sub := "搜索"
 	at := 0
-	for i, k := range searchKinds {
+	for i, k := range kinds {
 		if k.kind == r.kind {
 			at = i
 			if d.page.loaded {
@@ -304,12 +389,12 @@ func (a *app) searchHeader(c *ui.Context, d *searchData) {
 	}
 	a.heading(c, "“"+r.query+"”", sub)
 	ui.Row(c).Margin(0, 0, 18, 0).AlignItems(ui.Center).Children(func() {
-		labels := make([]string, len(searchKinds))
-		for i, k := range searchKinds {
+		labels := make([]string, len(kinds))
+		for i, k := range kinds {
 			labels[i] = k.label
 		}
-		if a.segmented(c.Key("kind"), &at, labels...) {
-			r.kind = searchKinds[at].kind
+		if len(labels) > 1 && a.segmented(c.Key("kind"), &at, labels...) {
+			r.kind = kinds[at].kind
 			a.show(r)
 		}
 		if r.kind == music.SearchTracks && len(d.res.Tracks) > 0 {

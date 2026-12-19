@@ -33,6 +33,9 @@ type Source interface {
 	SignIn(ctx context.Context, prompt func(SignInPrompt)) (*Account, error)
 	SignOut(ctx context.Context) error
 	Account(ctx context.Context) (*Account, error)
+	// OwnProfile adds the listener's follow counts and signature on their
+	// page. A source need not have a directory of public users for this.
+	OwnProfile(ctx context.Context, user string) (*User, error)
 
 	Search(ctx context.Context, query string, kind SearchKind, limit, offset int) (*SearchResult, error)
 	Suggest(ctx context.Context, query string) ([]string, error)
@@ -82,6 +85,11 @@ type Source interface {
 type SignInPrompt struct {
 	// QR is what to show as a QR code, for signing in from a phone.
 	QR string `json:"qr,omitempty"`
+	// QRImage is an alternative for services which return a PNG instead
+	// of text. The base64 image is for this dialog only.
+	QRImage string `json:"qrImage,omitempty"`
+	// Scanned means the device is waiting for confirmation on the phone.
+	Scanned bool `json:"scanned,omitempty"`
 	// Text says what to do, or how it's going.
 	Text string `json:"text,omitempty"`
 	// Avatar and Name are who scanned it, once someone has.
@@ -98,6 +106,7 @@ func (Unsupported) SignIn(context.Context, func(SignInPrompt)) (*Account, error)
 }
 func (Unsupported) SignOut(context.Context) error                     { return ErrUnsupported }
 func (Unsupported) Account(context.Context) (*Account, error)         { return nil, ErrUnsupported }
+func (Unsupported) OwnProfile(context.Context, string) (*User, error) { return nil, ErrUnsupported }
 func (Unsupported) Suggest(context.Context, string) ([]string, error) { return nil, ErrUnsupported }
 func (Unsupported) Search(context.Context, string, SearchKind, int, int) (*SearchResult, error) {
 	return nil, ErrUnsupported

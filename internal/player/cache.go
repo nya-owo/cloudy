@@ -81,9 +81,11 @@ func (c *Cache) SetDir(dir string) {
 
 func cacheKey(name, level string) string { return name + "-" + level }
 
-// cacheLevels are the qualities a song may be kept at, from the lowest:
-// NetEase's, whose names the cache's files have had since 1.0.
+// cacheLevels is NetEase's order for reusing a better cached copy.
 var cacheLevels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jymaster"}
+
+// Other encodings and mixes are only interchangeable with themselves.
+var pluginLevels = []string{"high", "atmos", "clear"}
 
 // streamTypes are the formats the player takes from a source's stream.
 var streamTypes = []string{"mp3", "flac", "wav", "m4a", "aac", "wma"}
@@ -91,18 +93,24 @@ var streamTypes = []string{"mp3", "flac", "wav", "m4a", "aac", "wma"}
 // keepable reports whether a song of level and type ext may be kept: they
 // name its file, so only those known, which keep it in the cache's folder.
 func keepable(level, ext string) bool {
-	return slices.Contains(cacheLevels, level) && slices.Contains(streamTypes, ext)
+	return (slices.Contains(pluginLevels, level) || slices.Contains(cacheLevels, level)) && slices.Contains(streamTypes, ext)
 }
 
 // lookup returns a song kept at level or a better one, open to read, with
 // its stream.
 func (c *Cache) lookup(name, level string) (*download, *Stream, bool) {
+	return c.lookupLevels(name, cacheLevels[max(slices.Index(cacheLevels, level), 0):])
+}
+
+func (c *Cache) lookupLevels(name string, levels []string) (*download, *Stream, bool) {
 	if c == nil {
 		return nil, nil, false
 	}
 	dir := c.Dir()
-	at := max(slices.Index(cacheLevels, level), 0)
-	for _, lv := range cacheLevels[at:] {
+	for _, lv := range levels {
+		if !slices.Contains(cacheLevels, lv) && !slices.Contains(pluginLevels, lv) {
+			continue
+		}
 		key := cacheKey(name, lv)
 		meta, err := os.ReadFile(filepath.Join(dir, key+".json"))
 		if err != nil {

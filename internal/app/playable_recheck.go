@@ -175,7 +175,14 @@ func (a *app) playGrey(tracks []music.Track, i int, play func(music.Track)) {
 	req := playRequest{a.playGen, a.pl.Choice(), a.accountGen}
 	song := tracks[i]
 	if song.Source != music.NetEase {
-		a.say("unplayable", "这首歌暂时无法播放")
+		switch {
+		case song.TakenDown:
+			a.say("unplayable", "这首歌暂无版权")
+		case slices.Contains(song.Badges, "vip"), slices.Contains(song.Badges, "paid"):
+			a.say("unplayable", "请检查"+sourceName(song.Source)+"的登录状态和播放权益")
+		default:
+			a.say("unplayable", "这首歌暂时无法播放")
+		}
 		return
 	}
 	a.recheckPlayable(tracks, false, func() {

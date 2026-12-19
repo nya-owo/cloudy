@@ -20,7 +20,7 @@ func (a *app) view(c *ui.Context) {
 	a.mk.cards = 0
 	// Poll quietly while the real window is open. Testers do not start
 	// background account requests just by drawing a frame.
-	if a.win != nil && a.profile != nil {
+	if a.win != nil && (a.profile != nil || a.otherProfile != nil) {
 		a.pollPersonal(c.Now())
 		c.After(30 * time.Second)
 	}
@@ -421,7 +421,7 @@ func (a *app) show(r route) {
 // load loads what the page of r shows, unless it has.
 func (a *app) load(r route) {
 	// Ref-based pages accept opaque IDs from their source.
-	byRef := r.page == pageAlbum || r.page == pageArtist || r.page == pagePlaylist || r.page == pagePodcast || r.page == pageSearch
+	byRef := r.page == pageUser && a.ownPage(r.ref) || r.page == pageAlbum || r.page == pageArtist || r.page == pagePlaylist || r.page == pagePodcast || r.page == pageSearch
 	if !byRef && !r.ref.IsZero() && r.neteaseID() == 0 {
 		return
 	}
@@ -441,6 +441,10 @@ func (a *app) load(r route) {
 	case pageUser:
 		if a.ownPage(r.ref) {
 			a.refreshLibrary(time.Now())
+			if r.ref.Source != accountSource {
+				a.loadSourceProfile(r.ref)
+				return
+			}
 		}
 		a.loadUser(r.ref)
 	case pagePodcast:
@@ -451,6 +455,7 @@ func (a *app) load(r route) {
 		a.loadDownloads(false)
 	case pageRecent:
 		a.recent.sure = false
+		a.loadSourceRecent()
 	case pageWeek:
 		a.syncListening(false)
 		if a.week.tab == weekTabAll {
@@ -529,6 +534,7 @@ func (a *app) sidebar(c *ui.Context, foreground float32) {
 			return
 		}
 		a.searchField(c)
+		a.sourcePicker(c)
 
 		// The scroll reaches into the sidebar's margin at the right, as far
 		// as its bar is wide, the rows where they were: the bar, wider under
@@ -846,27 +852,42 @@ func (a *app) centered(c *ui.Context, err string, retry func()) {
 
 func (a *app) loadHome() {
 	a.homeLoading, a.homeErr = true, ""
-	a.style.loaded = false
-	a.loadStyle()
-	a.radar.lists = nil
-	a.loadRadars()
-	a.syncListening(false)
 	a.filteredPlaylists = [len(playlistFilters)]*playlistBrowseData{}
-	signedIn := a.profile != nil
 	at := time.Now()
 	a.homeGen++
 	gen := a.homeGen
+	if a.personalDiscovery(pageStyle) {
+		a.style.loaded = false
+		a.loadStyle()
+	}
+	if id := a.activeSource(); id != accountSource {
+		src, err := sources.Of(music.Ref{Source: id})
+		if err != nil {
+			a.homeAnswered(gen, at, homeReply{err: err})
+			return
+		}
+		go func() {
+			r := fetchPluginHome(src)
+			a.post(func() { a.homeAnswered(gen, at, r) })
+		}()
+		return
+	}
+	a.radar.lists = nil
+	a.loadRadars()
+	a.syncListening(false)
+	signedIn := a.profile != nil
 	go func() {
 		r := fetchHome(signedIn)
 		a.post(func() { a.homeAnswered(gen, at, r) })
 	}()
 }
 
-// homeReply is what the home page shows, as the account's source answered,
+// homeReply is what the home page shows, as the selected source answered,
 // and err if none of it came.
 type homeReply struct {
 	featured, charts, rec []music.Playlist
 	daily                 []music.Track
+	stationModes          []fmOption
 	err                   error
 }
 
@@ -920,8 +941,8 @@ func (a *app) homeAnswered(gen int, at time.Time, r homeReply) {
 	if r.err != nil {
 		// Loading the new day's again, what shows stays, to try
 		// once more.
-		if len(a.featured) == 0 && len(a.charts) == 0 {
-			a.homeErr = "无法连接" + accountSourceName() + "，请检查网络"
+		if len(a.featured)+len(a.charts)+len(a.daily) == 0 {
+			a.homeErr = "无法连接" + sourceName(a.activeSource()) + "，请检查网络"
 			if errors.Is(r.err, music.ErrNoSource) {
 				a.homeErr = "还没有音源，请在首页添加音源"
 			}
@@ -929,6 +950,10 @@ func (a *app) homeAnswered(gen int, at time.Time, r homeReply) {
 		return
 	}
 	a.featured, a.charts, a.daily, a.recPlaylists = r.featured, r.charts, r.daily, r.rec
+	a.stationModes = r.stationModes
+	if a.stationMode >= len(a.stationModes) {
+		a.stationMode = 0
+	}
 	a.homeAt = at
 }
 
