@@ -21,12 +21,15 @@ var batchLikePause = 100 * time.Millisecond
 func (a *app) playlistDetailsMenu(ref music.Ref, pl *music.Playlist) [][]menuAction {
 	mine := a.editable(ref)
 	var songs []menuAction
-	if (mine != nil || a.profile != nil && a.isLikedPlaylist(ref) && a.orderedHere(ref)) && len(pl.Tracks) > 1 && sourceExtensions(ref).Library != nil {
+	if (mine != nil || a.profile != nil && a.isLikedPlaylist(ref)) && a.orderedHere(ref) && len(pl.Tracks) > 1 && sourceExtensions(ref).Library != nil {
 		songs = append(songs, menuAction{label: "调整顺序", icon: iconReorder, do: func() { a.startOrder(ref) }})
 	}
 	songs = append(songs, menuAction{label: "批量操作", icon: iconCheck, do: func() { a.startBatch(ref) }})
 	if mine != nil {
 		return append([][]menuAction{songs}, a.playlistMenu(mine)...)
+	}
+	if ref.Source != accountSource && (pl.URL == "" || pl.Private) {
+		return [][]menuAction{songs}
 	}
 	return [][]menuAction{songs, {a.shareAction(pl)}}
 }
@@ -109,7 +112,7 @@ func (a *app) unlikeAll(tracks []music.Track) {
 // that state. The hearts change at once; the requests go one by one, and
 // one NetEase refuses goes back.
 func (a *app) setLikedAll(tracks []music.Track, like bool) {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.showMain()
 		a.openLogin()
 		return
@@ -119,7 +122,7 @@ func (a *app) setLikedAll(tracks []music.Track, like bool) {
 	var ids []music.Ref
 	for i := range tracks {
 		tr := &tracks[i]
-		if heartless(tr) || tr.IsEpisode() {
+		if tr.Source != a.activeSource() || heartless(tr) || tr.IsEpisode() {
 			continue
 		}
 		id := tr.Ref()
@@ -306,7 +309,7 @@ func (a *app) batchEntry(c *ui.Context) {
 func (a *app) chosenOf(tracks []music.Track) []music.Track {
 	var out []music.Track
 	for _, tr := range tracks {
-		if a.batch.selected[tr.Key()] {
+		if a.batch.selected[tr.EntryKey()] {
 			out = append(out, tr)
 		}
 	}
@@ -336,23 +339,23 @@ func (a *app) clickBatch(tracks []music.Track, at int, mods ui.Modifiers) {
 	from := -1
 	if mods&ui.Shift != 0 && a.batch.anchor != (music.TrackKey{}) {
 		for i := range tracks {
-			if tracks[i].Key() == a.batch.anchor {
+			if tracks[i].EntryKey() == a.batch.anchor {
 				from = i
 				break
 			}
 		}
 	}
 	if from < 0 {
-		a.toggleBatch(tracks[at].Key())
+		a.toggleBatch(tracks[at].EntryKey())
 		return
 	}
 	lo, hi := min(from, at), max(from, at)
 	choose := a.batch.selected[a.batch.anchor]
 	for i := lo; i <= hi; i++ {
 		if choose {
-			a.batch.selected[tracks[i].Key()] = true
+			a.batch.selected[tracks[i].EntryKey()] = true
 		} else {
-			delete(a.batch.selected, tracks[i].Key())
+			delete(a.batch.selected, tracks[i].EntryKey())
 		}
 	}
 	a.redraw()
@@ -363,7 +366,7 @@ func (a *app) clickBatch(tracks []music.Track, at int, mods ui.Modifiers) {
 func (a *app) batchStats(tracks []music.Track) (count int, foreign bool) {
 	for i := range tracks {
 		tr := &tracks[i]
-		if a.batch.selected[tr.Key()] {
+		if a.batch.selected[tr.EntryKey()] {
 			count++
 			if tr.Source != music.NetEase && tr.Source != music.Local {
 				foreign = true
@@ -398,7 +401,7 @@ func (a *app) downloadBatchSelectAll() {
 		tracks := a.downloadTracks()
 		a.batch.selected = make(map[music.TrackKey]bool, len(tracks))
 		for _, tr := range tracks {
-			a.batch.selected[tr.Key()] = true
+			a.batch.selected[tr.EntryKey()] = true
 		}
 	}
 	a.redraw()
@@ -407,7 +410,7 @@ func (a *app) downloadBatchSelectAll() {
 func (a *app) downloadBatchItems() []download.Item {
 	var out []download.Item
 	for i, tr := range a.downloadTracks() {
-		if a.batch.selected[tr.Key()] {
+		if a.batch.selected[tr.EntryKey()] {
 			out = append(out, a.dl.items[i])
 		}
 	}
@@ -453,7 +456,7 @@ func (a *app) batchBar(c *ui.Context, foreground float32) {
 		a.orderBar(c, pl, foreground)
 		return
 	}
-	a.songsBar(c, pl.Tracks, pl.Fixed, foreground)
+	a.songsBar(c, pl.Tracks, a.isLikedPlaylist(a.route.ref), foreground)
 }
 
 // songsBar is the row over the player bar while songs of tracks are being
@@ -464,7 +467,16 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 	chosenN, foreign := a.batchStats(tracks)
 	all := len(tracks) > 0 && chosenN == len(tracks)
 	pid := a.openPlaylist()
-	canRemove := !foreign && a.batchActive(pid) && a.profile != nil && a.editable(pid) != nil
+	same := true
+	for i := range tracks {
+		if a.batch.selected[tracks[i].EntryKey()] && tracks[i].Source != a.activeSource() {
+			same = false
+			break
+		}
+	}
+	canLike := same && a.libraryAction("like")
+	canAdd := same && a.libraryAction("addToPlaylist")
+	canRemove := same && a.batchActive(pid) && a.activeProfile() != nil && a.editable(pid) != nil && a.libraryAction("removeFromPlaylist")
 	w, _ := c.Size()
 	page := w - a.sideWidth(w)
 	compact, narrow := canRemove && page < 960, canRemove && page < 740
@@ -491,7 +503,7 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 			} else {
 				a.batch.selected = make(map[music.TrackKey]bool, len(tracks))
 				for _, tr := range tracks {
-					a.batch.selected[tr.Key()] = true
+					a.batch.selected[tr.EntryKey()] = true
 				}
 			}
 		}
@@ -500,6 +512,9 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 		var buttons []ui.Element
 		if !foreign {
 			download = pill("batch-download", iconDownload, "下载", pal.accent, pal.onAccent, narrow)
+			buttons = append(buttons, download)
+		}
+		if canLike {
 			// 喜欢, as the heart says everywhere else: 收藏 is for playlists
 			// and albums.
 			likeLabel, likeIcon := "喜欢", iconHeart
@@ -507,12 +522,12 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 				likeLabel, likeIcon = "取消喜欢", iconHeartFill
 			}
 			like = pill("batch-like", likeIcon, likeLabel, pal.hover.Over(pal.bg), pal.text, narrow)
-			buttons = append(buttons, download, like)
+			buttons = append(buttons, like)
 		}
 		next := pill("batch-next", iconNext, "下一首播放", pal.hover.Over(pal.bg), pal.text, compact)
 		queue := pill("batch-queue", iconQueue, "加入队列", pal.hover.Over(pal.bg), pal.text, compact)
 		buttons = append(buttons, next, queue)
-		if !foreign {
+		if canAdd {
 			toList = pill("batch-playlist", iconPlus, "加入歌单", pal.hover.Over(pal.bg), pal.text, compact)
 			buttons = append(buttons, toList)
 		}
@@ -542,7 +557,7 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 			// The choice stays until the dialog says which of the songs
 			// are downloaded already and the listener confirms (#86).
 			a.confirmBatchDownload(a.chosenOf(tracks))
-		case !foreign && like.Clicked():
+		case canLike && like.Clicked():
 			if liked {
 				a.unlikeAll(take())
 			} else {
@@ -552,7 +567,7 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 			a.playNext(take())
 		case queue.Clicked():
 			a.addAllToQueue(take())
-		case !foreign && toList.Clicked():
+		case canAdd && toList.Clicked():
 			// The choice stays until a playlist is picked: the menu may
 			// be closed without one.
 			a.addAllMenu(toList, false, a.chosenOf(tracks))
@@ -563,7 +578,7 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 			ids := make([]music.Ref, 0, chosenN)
 			for _, tr := range a.chosenOf(tracks) {
 				if !tr.IsEpisode() {
-					ids = append(ids, tr.Ref())
+					ids = append(ids, tr.EntryKey().Ref)
 				}
 			}
 			a.growFrom("playlist-delete", remove, 999)

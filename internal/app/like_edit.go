@@ -112,7 +112,7 @@ func (a *app) flushLike(id music.Ref, e *likeEdit, now time.Time) {
 // scroll state, sorting and search survive, as does the player's queue.
 func (a *app) applyLike(e *likeEdit, like bool) {
 	id, song := e.track.Ref(), e.track.ID
-	if id.Source != accountSource || a.liked[id] == like {
+	if id.Source != a.activeSource() || a.liked[id] == like {
 		return
 	}
 	a.setLiked(id, like)
@@ -122,9 +122,10 @@ func (a *app) applyLike(e *likeEdit, like bool) {
 	if like {
 		delta = 1
 	}
-	for i := range a.mine {
-		if a.mine[i].Fixed {
-			a.mine[i].TrackCount = max(0, a.mine[i].TrackCount+delta)
+	made, _ := a.personalPlaylists()
+	for i := range made {
+		if made[i].Fixed {
+			made[i].TrackCount = max(0, made[i].TrackCount+delta)
 		}
 	}
 	for pid, pl := range a.playlists {

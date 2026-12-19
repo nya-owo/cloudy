@@ -56,8 +56,9 @@ func (a *app) myID() string {
 // editable returns the listener's playlist ref if they may edit its songs
 // and name, or nil: the liked songs' are their hearts'.
 func (a *app) editable(ref music.Ref) *music.Playlist {
-	for i := range a.mine {
-		if pl := &a.mine[i]; listRef(pl) == ref && !pl.Fixed {
+	made, _ := a.personalPlaylists()
+	for i := range made {
+		if pl := &made[i]; a.personalListRef(pl) == ref && !pl.Fixed {
 			return pl
 		}
 	}
@@ -67,21 +68,31 @@ func (a *app) editable(ref music.Ref) *music.Playlist {
 // isSaved reports whether the listener saved playlist pl, at ref, as its
 // page or the sidebar says.
 func (a *app) isSaved(ref music.Ref, pl *music.Playlist) bool {
-	return pl.Saved || slices.ContainsFunc(a.saved, func(s music.Playlist) bool { return listRef(&s) == ref })
+	_, saved := a.personalPlaylists()
+	return ref.Source == a.activeSource() && (pl.Saved || slices.ContainsFunc(saved, func(s music.Playlist) bool { return a.personalListRef(&s) == ref }))
 }
 
 // savable reports whether the listener may save playlist pl, at ref:
 // anyone's of their account's source but their own. Signed out, saving
 // asks them to sign in.
 func (a *app) savable(ref music.Ref, pl *music.Playlist) bool {
-	return ref.Source == accountRef("").Source && (a.profile == nil || pl.OwnerID != a.myID())
+	if ref.Source != a.activeSource() || !a.libraryAction("savePlaylist") {
+		return false
+	}
+	if ref.Source != accountSource {
+		return !pl.Mine && !pl.Fixed && !a.isLikedPlaylist(ref) && a.editable(ref) == nil && !strings.HasPrefix(ref.ID, "chart:")
+	}
+	return a.profile == nil || pl.OwnerID != a.myID()
 }
 
 // toggleSaved saves playlist pl, at ref, for the listener, or unsaves it,
 // at once in the app and then with its source, going back if the source
 // refuses. Signed out, it asks the listener to sign in.
 func (a *app) toggleSaved(ref music.Ref, pl music.Playlist) {
-	if a.profile == nil {
+	if ref.Source != a.activeSource() || !a.libraryAction("savePlaylist") {
+		return
+	}
+	if a.activeProfile() == nil {
 		a.showMain()
 		a.openLogin()
 		return
@@ -95,14 +106,15 @@ func (a *app) toggleSaved(ref music.Ref, pl music.Playlist) {
 	a.savingPl[ref] = true
 	save := !a.isSaved(ref, &pl)
 	at := a.setSaved(ref, pl, save, 0)
-	uid := a.uid()
+	gen := a.accountGen
 	go func() {
 		err := savePlaylist(ref, save)
 		a.post(func() {
+			if gen != a.accountGen || a.activeProfile() == nil {
+				return
+			}
 			delete(a.savingPl, ref)
 			switch {
-			case a.profile == nil || a.uid() != uid:
-				// Signed out or in as someone else meanwhile.
 			case err != nil:
 				a.setSaved(ref, pl, !save, max(at, 0))
 				a.toast = "操作失败，请稍后再试"
@@ -131,8 +143,9 @@ func (a *app) setSaved(ref music.Ref, pl music.Playlist, save bool, at int) int 
 		loaded.Saved = save
 	}
 	// A new slice, not shifting the one the sidebar may be listing.
-	saved := slices.Clone(a.saved)
-	was := slices.IndexFunc(saved, func(s music.Playlist) bool { return listRef(&s) == ref })
+	_, old := a.personalPlaylists()
+	saved := slices.Clone(old)
+	was := slices.IndexFunc(saved, func(s music.Playlist) bool { return a.personalListRef(&s) == ref })
 	if was >= 0 {
 		saved = slices.Delete(saved, was, was+1)
 	}
@@ -141,12 +154,20 @@ func (a *app) setSaved(ref music.Ref, pl music.Playlist, save bool, at int) int 
 		pl.Tracks, pl.TrackIDs = nil, nil
 		saved = slices.Insert(saved, min(at, len(saved)), pl)
 	}
-	a.saved = saved
+	if ref.Source == accountSource {
+		a.saved = saved
+	} else {
+		a.librarySync.saved = saved
+	}
 	return was
 }
 
 // loadMine loads the playlists the listener uid made and saved.
 func (a *app) loadMine(uid int64) {
+	if a.activeSource() != accountSource {
+		a.retryPersonalLists()
+		return
+	}
 	fetch := fetchPersonalPlaylists
 	go func() {
 		made, saved, err := fetch(uid)
@@ -161,11 +182,14 @@ func (a *app) loadMine(uid int64) {
 // playlistChanged forgets what was loaded of playlist ref, which its
 // source changed: loaded anew if shown, and the sidebar's covers with it.
 func (a *app) playlistChanged(ref music.Ref) {
+	if ref.Source != a.activeSource() {
+		return
+	}
 	delete(a.playlists, ref)
 	if a.route.page == pagePlaylist && a.route.ref == ref {
 		a.loadPlaylist(ref, false)
 	}
-	if a.profile != nil {
+	if a.activeProfile() != nil {
 		a.loadMine(a.uid())
 	}
 }
@@ -173,7 +197,10 @@ func (a *app) playlistChanged(ref music.Ref) {
 // newPlaylist asks for the name of a playlist to make, then adds tr to it
 // if set. Signed out, it asks the listener to sign in.
 func (a *app) newPlaylist(tr *music.Track) {
-	if a.profile == nil {
+	if tr != nil && !a.canAddToPlaylist(tr) {
+		return
+	}
+	if a.activeProfile() == nil {
 		a.showMain()
 		a.openLogin()
 		return
@@ -192,7 +219,10 @@ func (a *app) newPlaylistOf(tracks []music.Track) {
 
 // startRename asks for a new name for the listener's playlist pl.
 func (a *app) startRename(pl *music.Playlist) {
-	a.naming = nameDialog{open: true, name: pl.Name, rename: listRef(pl)}
+	if pl.Fixed || pl.Managed {
+		return
+	}
+	a.naming = nameDialog{open: true, name: pl.Name, rename: a.personalListRef(pl)}
 }
 
 // submitName makes the playlist named, or renames one: at once in the app,
@@ -207,14 +237,18 @@ func (a *app) submitName() {
 		ref := d.rename
 		d.open = false
 		pl := a.editable(ref)
-		if pl == nil || pl.Name == name {
+		if pl == nil || pl.Managed || pl.Name == name || !a.libraryAction("renamePlaylist") {
 			return
 		}
+		gen := a.accountGen
 		old := pl.Name
 		a.setPlaylistName(ref, name)
 		go func() {
 			err := renamePlaylist(ref, name)
 			a.post(func() {
+				if gen != a.accountGen {
+					return
+				}
 				if err != nil {
 					a.setPlaylistName(ref, old)
 					a.toast = "重命名失败，请稍后再试"
@@ -223,11 +257,18 @@ func (a *app) submitName() {
 		}()
 		return
 	}
+	if !a.libraryAction("createPlaylist") {
+		return
+	}
+	create := createPlaylist
+	if id := a.activeSource(); id != accountSource {
+		create = func(name string) (*music.Playlist, error) { return createAtSource(id, name) }
+	}
 	d.busy = true
 	add, addAll := d.add, d.addAll
 	gen := a.accountGen
 	go func() {
-		pl, err := createPlaylist(name)
+		pl, err := create(name)
 		a.post(func() { a.playlistCreated(gen, pl, err, add, addAll) })
 	}()
 }
@@ -235,11 +276,10 @@ func (a *app) submitName() {
 // playlistCreated shows a playlist just made, and adds the songs it was made
 // for, unless another login took the place of the one that made it.
 func (a *app) playlistCreated(gen int, pl *music.Playlist, err error, add *music.Track, addAll []music.Track) {
-	a.naming.busy = false
 	if gen != a.accountGen {
-		a.naming.open = false
 		return
 	}
+	a.naming.busy = false
 	if err != nil {
 		a.toast = "创建歌单失败，请稍后再试"
 		return
@@ -247,12 +287,14 @@ func (a *app) playlistCreated(gen int, pl *music.Playlist, err error, add *music
 	a.naming.open = false
 	// Under the liked songs, as NetEase lists the newest.
 	at := 0
-	if len(a.mine) > 0 && a.mine[0].Fixed {
+	made, _ := a.personalPlaylists()
+	if len(made) > 0 && made[0].Fixed {
 		at = 1
 	}
-	a.mine = slices.Insert(a.mine, at, *pl)
+	pl.Mine = true
+	a.setPersonalMine(slices.Insert(made, at, *pl))
 	pl.Tracks = nil
-	ref := listRef(pl)
+	ref := a.personalListRef(pl)
 	a.playlists[ref] = pl
 	a.open(route{page: pagePlaylist, ref: ref})
 	if add != nil {
@@ -265,7 +307,10 @@ func (a *app) playlistCreated(gen int, pl *music.Playlist, err error, add *music
 
 // confirmDelete asks whether to delete the listener's playlist pl.
 func (a *app) confirmDelete(pl *music.Playlist) {
-	a.deleting = deleteDialog{open: true, id: listRef(pl), name: pl.Name}
+	if pl.Fixed || pl.Managed {
+		return
+	}
+	a.deleting = deleteDialog{open: true, id: a.personalListRef(pl), name: pl.Name}
 }
 
 // deleteChosen deletes the playlist the dialog asked about: at once from
@@ -274,12 +319,17 @@ func (a *app) confirmDelete(pl *music.Playlist) {
 func (a *app) deleteChosen() {
 	ref := a.deleting.id
 	a.deleting.open = false
-	i := slices.IndexFunc(a.mine, func(pl music.Playlist) bool { return listRef(&pl) == ref })
-	if i < 0 || a.mine[i].Fixed {
+	if ref.Source != a.activeSource() || !a.libraryAction("deletePlaylist") {
 		return
 	}
-	pl := a.mine[i]
-	a.mine = slices.Delete(slices.Clone(a.mine), i, i+1)
+	gen := a.accountGen
+	made, _ := a.personalPlaylists()
+	i := slices.IndexFunc(made, func(pl music.Playlist) bool { return a.personalListRef(&pl) == ref })
+	if i < 0 || made[i].Fixed || made[i].Managed {
+		return
+	}
+	pl := made[i]
+	a.setPersonalMine(slices.Delete(slices.Clone(made), i, i+1))
 	// Leave no way back to its page, and leave it for the page before.
 	gone := func(r route) bool { return r.page == pagePlaylist && r.ref == ref }
 	a.history = slices.DeleteFunc(a.history, gone)
@@ -294,8 +344,12 @@ func (a *app) deleteChosen() {
 	go func() {
 		err := deletePlaylist(ref)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			if err != nil {
-				a.mine = slices.Insert(a.mine, min(i, len(a.mine)), pl)
+				current, _ := a.personalPlaylists()
+				a.setPersonalMine(slices.Insert(current, min(i, len(current)), pl))
 				a.toast = "删除失败，请稍后再试"
 				return
 			}
@@ -314,12 +368,24 @@ func (a *app) setPlaylistName(ref music.Ref, name string) {
 	}
 }
 
+// The queue can outlive a source switch. An episode's audio ID is not a song ID.
+func (a *app) canAddToPlaylist(tr *music.Track) bool {
+	return tr != nil && tr.ID != "" && !tr.IsEpisode() && tr.Source == a.activeSource() && a.libraryAction("addToPlaylist")
+}
+
 // addTo adds tr to the listener's playlist list; a toast says how it went.
 func (a *app) addTo(list music.Ref, tr *music.Track) {
+	if !a.canAddToPlaylist(tr) || a.activeProfile() == nil || a.editable(list) == nil {
+		return
+	}
+	gen := a.accountGen
 	song := tr.Ref()
 	go func() {
 		err := addToPlaylist(list, []music.Ref{song})
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			switch {
 			case errors.Is(err, music.ErrInPlaylist):
 				a.toast = "歌曲已在歌单中"
@@ -352,6 +418,10 @@ func addableSongs(list music.Ref, tracks []music.Track) []music.Ref {
 // addAllTo adds tracks to the listener's playlist list at once; a toast
 // says how it went.
 func (a *app) addAllTo(list music.Ref, tracks []music.Track) {
+	if list.Source != a.activeSource() || a.activeProfile() == nil || !a.libraryAction("addToPlaylist") || a.editable(list) == nil {
+		return
+	}
+	gen := a.accountGen
 	refs := addableSongs(list, tracks)
 	if len(refs) == 0 {
 		a.toast = "没有可以加入歌单的歌曲"
@@ -360,6 +430,9 @@ func (a *app) addAllTo(list music.Ref, tracks []music.Track) {
 	go func() {
 		err := addToPlaylist(list, refs)
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			switch {
 			case errors.Is(err, music.ErrInPlaylist):
 				a.toast = "这些歌曲已在歌单中"
@@ -376,16 +449,17 @@ func (a *app) addAllTo(list music.Ref, tracks []music.Track) {
 // addAllMenu opens, under b, the listener's playlists tracks can all be
 // added to, and 新建歌单; signed out, it asks the listener to sign in.
 func (a *app) addAllMenu(b ui.Element, onDark bool, tracks []music.Track) {
-	if a.profile == nil {
+	if a.activeProfile() == nil {
 		a.toast = "登录后才能添加到歌单"
 		a.openLogin()
 		return
 	}
 	tracks = slices.Clone(tracks)
 	var to []menuAction
-	for i := range a.mine {
-		if pl := &a.mine[i]; !pl.Fixed {
-			ref := listRef(pl)
+	made, _ := a.personalPlaylists()
+	for i := range made {
+		if pl := &made[i]; !pl.Fixed {
+			ref := a.personalListRef(pl)
 			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: a.playlistCover(ref, pl), key: menuPlaylist(ref), do: func() { a.addAllTo(ref, tracks) }})
 		}
 	}
@@ -400,17 +474,24 @@ func (a *app) addAllMenu(b ui.Element, onDark bool, tracks []music.Track) {
 // app and then with its source, which may refuse: the song comes back
 // then.
 func (a *app) removeFrom(list music.Ref, tr *music.Track) {
-	song := tr.Ref()
+	if tr.Source != list.Source || list.Source != a.activeSource() {
+		return
+	}
+	gen := a.accountGen
+	song := tr.EntryKey().Ref
 	pl := a.playlists[list]
 	var before []music.Track
 	if pl != nil {
 		// A new list: the player may be playing the old one.
 		before = pl.Tracks
-		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t music.Track) bool { return t.Ref() == song && !t.IsEpisode() })
+		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t music.Track) bool { return t.EntryKey().Ref == song && !t.IsEpisode() })
 	}
 	go func() {
 		err := removeFromPlaylist(list, []music.Ref{song})
 		a.post(func() {
+			if gen != a.accountGen {
+				return
+			}
 			if err != nil {
 				if pl != nil && a.playlists[list] == pl {
 					pl.Tracks = before
@@ -420,7 +501,7 @@ func (a *app) removeFrom(list music.Ref, tr *music.Track) {
 			}
 			// The songs listed are right: only the sidebar's covers may
 			// have changed.
-			if a.profile != nil {
+			if a.activeProfile() != nil {
 				a.loadMine(a.uid())
 			}
 		})
@@ -455,7 +536,7 @@ func (a *app) removeChosen() {
 					removed[song] = true
 				}
 				// A new list: the player may be playing the old one.
-				pl.Tracks = slices.DeleteFunc(slices.Clone(pl.Tracks), func(t music.Track) bool { return !t.IsEpisode() && removed[t.Ref()] })
+				pl.Tracks = slices.DeleteFunc(slices.Clone(pl.Tracks), func(t music.Track) bool { return !t.IsEpisode() && removed[t.EntryKey().Ref] })
 			}
 			if a.batchActive(list) {
 				a.cancelBatch()
@@ -470,16 +551,17 @@ func (a *app) removeChosen() {
 // listener's playlists, or take it out of list, the one it is listed in,
 // if set.
 func (a *app) playlistActions(t *music.Track, list music.Ref) []menuAction {
-	if a.profile == nil {
+	if a.activeProfile() == nil || !a.canAddToPlaylist(t) {
 		return nil
 	}
 	// The list can move under the menu; the song it names cannot.
 	song := *t
 	tr := &song
 	var to []menuAction
-	for i := range a.mine {
-		if pl := &a.mine[i]; !pl.Fixed && listRef(pl) != list {
-			ref := listRef(pl)
+	made, _ := a.personalPlaylists()
+	for i := range made {
+		if pl := &made[i]; !pl.Fixed && a.personalListRef(pl) != list {
+			ref := a.personalListRef(pl)
 			to = append(to, menuAction{label: pl.Name, icon: iconNote, pictured: true, cover: a.playlistCover(ref, pl), key: menuPlaylist(ref), do: func() { a.addTo(ref, tr) }})
 		}
 	}
@@ -488,7 +570,7 @@ func (a *app) playlistActions(t *music.Track, list music.Ref) []menuAction {
 		sub = append(sub, to)
 	}
 	acts := []menuAction{{label: "添加到歌单", icon: iconPlus, sub: sub}}
-	if a.editable(list) != nil {
+	if a.editable(list) != nil && a.libraryAction("removeFromPlaylist") {
 		acts = append(acts, menuAction{label: "从歌单中移除", icon: iconTrash, do: func() { a.removeFrom(list, tr) }})
 	}
 	return acts
@@ -574,8 +656,26 @@ func (a *app) deletePlaylistDialog(c *ui.Context) {
 
 // playlistMenu is what can be done with a playlist of the listener's.
 func (a *app) playlistMenu(pl *music.Playlist) [][]menuAction {
+	if a.activeSource() != accountSource {
+		var groups [][]menuAction
+		var look []menuAction
+		if !pl.Managed && !pl.Fixed && a.libraryAction("renamePlaylist") {
+			look = append(look, menuAction{label: "重命名…", icon: iconRename, do: func() { a.startRename(pl) }})
+		}
+		look = append(look, a.ownCoverActions(ownPlaylistKey(a.personalListRef(pl)), "")...)
+		if len(look) > 0 {
+			groups = append(groups, look)
+		}
+		if pl.URL != "" && !pl.Private {
+			groups = append(groups, []menuAction{a.shareAction(pl)})
+		}
+		if !pl.Managed && !pl.Fixed && a.libraryAction("deletePlaylist") {
+			groups = append(groups, []menuAction{{label: "删除歌单…", icon: iconTrash, danger: true, do: func() { a.confirmDelete(pl) }}})
+		}
+		return groups
+	}
 	look := append([]menuAction{{label: "重命名…", icon: iconRename, do: func() { a.startRename(pl) }}},
-		a.ownCoverActions(ownPlaylistKey(listRef(pl)), "")...)
+		a.ownCoverActions(ownPlaylistKey(a.personalListRef(pl)), "")...)
 	return [][]menuAction{
 		look,
 		{a.shareAction(pl)},

@@ -59,7 +59,7 @@ type pageSocial struct {
 // song's, or those of what the page is about.
 func (a *app) drawerThread() string {
 	if s := &a.more.social; s.songOn {
-		return s.song.Thread
+		return songThread(&s.song)
 	}
 	return a.pageThread()
 }
@@ -96,8 +96,10 @@ func (a *app) toggleSongComments(tr music.Track) {
 func (a *app) loadDrawerComments() {
 	s := &a.more.social
 	thread := a.drawerThread()
-	if s.cs.thread != thread || s.gen != a.accountGen {
-		s.cs, s.gen = commentState{source: a.drawerSource(), thread: thread}, a.accountGen
+	if s.cs.source != a.drawerSource() || s.cs.thread != thread || s.gen != a.accountGen {
+		// Wait for a new provider's page to tell us if it permits posting.
+		s.cs, s.gen = commentState{source: a.drawerSource(), thread: thread,
+			readOnly: !s.songOn && a.drawerSource() != accountSource}, a.accountGen
 		a.loadComments(&s.cs)
 	}
 }
@@ -106,10 +108,22 @@ func (a *app) loadDrawerComments() {
 // it has none.
 func (a *app) pageThread() string {
 	ref := a.route.ref
-	if ref.Source != music.NetEase {
+	if sourceExtensions(ref).Threads == nil {
 		return ""
 	}
-	if sourceExtensions(ref).Threads == nil {
+	if ref.Source != music.NetEase {
+		// Thread IDs are opaque and may differ even from the page's
+		// own ID. Never synthesize one for another provider.
+		switch a.route.page {
+		case pageAlbum:
+			if d := a.albums[ref]; d != nil && d.album != nil {
+				return d.album.Album.Thread
+			}
+		case pagePlaylist:
+			if p := a.playlists[ref]; p != nil {
+				return p.Thread
+			}
+		}
 		return ""
 	}
 	switch a.route.page {
@@ -148,7 +162,7 @@ func (a *app) togglePageComments() {
 // pageCommentCount is how many comments the page shown has: as many as
 // NetEase said with the page, or as its comments said since.
 func (a *app) pageCommentCount(n int) int {
-	if cs := &a.more.social.cs; cs.loaded && cs.thread == a.pageThread() && a.more.social.gen == a.accountGen {
+	if cs := &a.more.social.cs; cs.loaded && cs.source == a.route.ref.Source && cs.thread == a.pageThread() && a.more.social.gen == a.accountGen {
 		return cs.total
 	}
 	return n

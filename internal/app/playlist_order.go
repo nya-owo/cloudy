@@ -74,6 +74,11 @@ type orderEdit struct {
 // ref: one they made, or their liked songs, once no heart is on its way,
 // which the source's list may not have yet.
 func (a *app) orderedHere(ref music.Ref) bool {
+	if ref.Source != accountSource {
+		pl := a.playlists[ref]
+		return ref.Source == a.activeSource() && a.activeProfile() != nil &&
+			pl != nil && pl.Reorderable && a.editable(ref) != nil
+	}
 	for i := range a.mine {
 		if pl := &a.mine[i]; listRef(pl) == ref {
 			return !pl.Fixed || len(a.likeEdits) == 0 && a.likeBatches == 0
@@ -104,7 +109,7 @@ func (a *app) orderable(tracks []music.Track) *music.Playlist {
 // before, or to the end for "", and tells its source.
 func (a *app) moveSongs(ref music.Ref, songs []string, before string) {
 	pl := a.playlists[ref]
-	if pl == nil || len(songs) == 0 || sourceExtensions(ref).Library == nil {
+	if pl == nil || len(songs) == 0 || sourceExtensions(ref).Library == nil || !a.orderedHere(ref) {
 		return
 	}
 	was := pl.Tracks
@@ -138,7 +143,10 @@ func reorderTracks(pl *music.Playlist, songs []string, before string) bool {
 	ids := make([]string, len(pl.Tracks))
 	at := make(map[string]int, len(ids))
 	for i := range pl.Tracks {
-		ids[i] = pl.Tracks[i].ID
+		ids[i] = pl.Tracks[i].EntryKey().Ref.ID
+		if _, duplicate := at[ids[i]]; duplicate {
+			return false
+		}
 		at[ids[i]] = i
 	}
 	order, ok := moveIDs(ids, songs, before)
@@ -196,7 +204,7 @@ func (a *app) moveAnswered(ref music.Ref, e *orderEdit, order []string, err erro
 		a.reloadOrder(ref)
 	}
 	// The sidebar's covers may have changed.
-	if a.profile != nil {
+	if a.activeProfile() != nil {
 		a.loadMine(a.uid())
 	}
 }
@@ -206,10 +214,12 @@ func (a *app) moveAnswered(ref music.Ref, e *orderEdit, order []string, err erro
 func inOrderOf(tracks, before []music.Track) []music.Track {
 	at := make(map[string]int, len(before))
 	for i := range before {
-		at[before[i].ID] = i + 1
+		at[before[i].EntryKey().Ref.ID] = i + 1
 	}
 	out := slices.Clone(tracks)
-	slices.SortStableFunc(out, func(x, y music.Track) int { return at[x.ID] - at[y.ID] })
+	slices.SortStableFunc(out, func(x, y music.Track) int {
+		return at[x.EntryKey().Ref.ID] - at[y.EntryKey().Ref.ID]
+	})
 	return out
 }
 
@@ -224,7 +234,7 @@ func (a *app) reloadOrder(ref music.Ref) {
 func listedIn(tracks []music.Track, order []string) bool {
 	i := 0
 	for _, id := range order {
-		if i < len(tracks) && tracks[i].ID == id {
+		if i < len(tracks) && tracks[i].EntryKey().Ref.ID == id {
 			i++
 		}
 	}

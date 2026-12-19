@@ -29,7 +29,7 @@ func (a *app) dislikeKind(tr *music.Track) (label string, do func()) {
 // playing (#403): where 不感兴趣 stood for the FM and the day's songs, which
 // the song's menu keeps.
 func (a *app) npAddButton(c *ui.Context, tr *music.Track, size float32, color ui.Color) {
-	if tr == nil || tr.IsEpisode() || tr.Source != music.NetEase {
+	if !a.canAddToPlaylist(tr) {
 		return
 	}
 	// In a slot as wide as the heart's and the comments', which it stands
@@ -45,6 +45,9 @@ func (a *app) npAddButton(c *ui.Context, tr *music.Track, size float32, color ui
 // dislikeDaily takes song out of the day's songs, and puts in its place
 // the one NetEase gives for it. Playing, it goes on to the next.
 func (a *app) dislikeDaily(song music.Track) {
+	if song.Source != accountSource || a.activeSource() != accountSource || a.profile == nil {
+		return
+	}
 	at := slices.IndexFunc(a.daily, func(d music.Track) bool { return d.Ref() == song.Ref() })
 	if at < 0 {
 		return
@@ -55,9 +58,14 @@ func (a *app) dislikeDaily(song music.Track) {
 	a.daily = slices.Delete(slices.Clone(a.daily), at, at+1)
 	a.toast = "已减少推荐：" + song.Name
 	a.redraw()
+	gen := a.accountGen
 	go func() {
 		next, err := dailyDislike(song.ID)
-		a.post(func() { a.dailyReplaced(at, next, err) })
+		a.post(func() {
+			if gen == a.accountGen {
+				a.dailyReplaced(at, next, err)
+			}
+		})
 	}()
 }
 

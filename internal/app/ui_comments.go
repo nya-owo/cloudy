@@ -14,6 +14,19 @@ import (
 // it, with the Threads of the thread's source; tests replace them.
 var (
 	threadComments = func(source, thread string, offset, limit int) (page *music.CommentPage, err error) {
+		if sourceExtensions(music.Ref{Source: source}).Threads == nil {
+			err = sourceCall(music.Ref{Source: source, ID: thread}, func(ctx context.Context, src music.Source) (err error) {
+				if !src.Can("comments") {
+					return music.ErrUnsupported
+				}
+				page, err = src.Comments(ctx, thread, offset)
+				if err == nil && page == nil {
+					return music.ErrUnavailable
+				}
+				return err
+			})
+			return page, err
+		}
 		err = sourceThreads(source, func(ctx context.Context, th music.Threads) (err error) {
 			page, err = th.Comments(ctx, thread, offset, limit)
 			if err == nil && page == nil {
@@ -24,6 +37,14 @@ var (
 		return page, err
 	}
 	likeComment = func(source, thread, id string, like bool) error {
+		if sourceExtensions(music.Ref{Source: source}).Threads == nil {
+			return sourceCall(music.Ref{Source: source, ID: thread}, func(ctx context.Context, src music.Source) error {
+				if !src.Can("likeComment") {
+					return music.ErrUnsupported
+				}
+				return src.LikeComment(ctx, thread, id, like)
+			})
+		}
 		return sourceThreads(source, func(ctx context.Context, th music.Threads) error { return th.Like(ctx, thread, id, like) })
 	}
 )
@@ -43,18 +64,19 @@ func sourceThreads(source string, f func(context.Context, music.Threads) error) 
 // Playing shows, or those of what a page is about (ui_social.go): the hot
 // ones, and the latest, loaded a page at a time as they scroll.
 type commentState struct {
-	track   music.TrackKey // the song, for Now Playing's
-	source  string         // the source of the thread
-	thread  string         // whose comments they are, as their source names it
-	hot     []music.Comment
-	latest  []music.Comment
-	total   int
-	more    bool
-	loaded  bool
-	loading bool
-	err     string
-	scroll  ui.ScrollState
-	draft   commentDraft // the comment being written
+	track    music.TrackKey // the song, for Now Playing's
+	source   string         // the source of the thread
+	thread   string         // whose comments they are, as their source names it
+	readOnly bool
+	hot      []music.Comment
+	latest   []music.Comment
+	total    int
+	more     bool
+	loaded   bool
+	loading  bool
+	err      string
+	scroll   ui.ScrollState
+	draft    commentDraft // the comment being written
 	// newest shows the latest comments in place of the best: the
 	// drawer's 精彩 / 最新. A thread with no best ones shows the latest.
 	newest    bool
@@ -87,7 +109,7 @@ const commentPage = 30
 func (a *app) commentsFor(tr *music.Track) *commentState {
 	cs := &a.comments
 	if cs.track != tr.Key() {
-		*cs = commentState{track: tr.Key(), source: tr.Source, thread: tr.Thread}
+		*cs = commentState{track: tr.Key(), source: tr.Source, thread: songThread(tr)}
 		a.loadComments(cs)
 	}
 	return cs
@@ -98,12 +120,13 @@ func (a *app) loadComments(cs *commentState) {
 	if cs.loading || !installedSource(cs.source) {
 		return
 	}
+	gen := a.accountGen
 	source, thread, offset := cs.source, cs.thread, len(cs.latest)
 	cs.loading, cs.err = true, ""
 	go func() {
 		page, err := threadComments(source, thread, offset, commentPage)
 		a.post(func() {
-			if cs.thread != thread {
+			if gen != a.accountGen || cs.thread != thread || cs.source != source {
 				return
 			}
 			cs.loading = false
@@ -114,6 +137,7 @@ func (a *app) loadComments(cs *commentState) {
 			cs.loaded = true
 			if offset == 0 {
 				cs.hot = page.Hot
+				cs.readOnly = page.ReadOnly
 			}
 			// New comments shift the pages: those already shown come again.
 			seen := make(map[string]bool, len(cs.latest))
@@ -226,7 +250,7 @@ type commentKey struct {
 // in the drawer's ink.
 func (a *app) commentsPane(c *ui.Context, cs *commentState) {
 	ink := a.cmInk()
-	if cs.source != "" && sourceExtensions(music.Ref{Source: cs.source}).Threads == nil {
+	if cs.source != "" && sourceExtensions(music.Ref{Source: cs.source}).Threads == nil && !sourceSupports(cs.source, "comments") {
 		msg := "还没有可用音源，装一个插件才能查看评论"
 		if !installedSource(cs.source) && (cs == &a.comments || a.more.social.songOn) {
 			msg = music.MissingSongSource(cs.source)
@@ -430,6 +454,12 @@ func (a *app) commentRow(c *ui.Context, cs *commentState, cm *music.Comment, now
 // or unlikes it: in red once liked.
 func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
 	ink := a.cmInk()
+	if cs.readOnly || cs.source != "" && (cs.source != a.activeSource() || !a.libraryAction("likeComment")) {
+		if cm.Likes > 0 {
+			ui.Text(c, count(cm.Likes)+" 赞").FontSize(12).TextColor(ink.Alpha(0.5))
+		}
+		return
+	}
 	label, fg := "赞", ink.Alpha(0.42)
 	if cm.Liked {
 		label, fg = "取消赞", a.pal.accent
@@ -458,7 +488,11 @@ func (a *app) commentLike(c *ui.Context, cs *commentState, cm *music.Comment) {
 // then with its source, which may refuse: it goes back then. Signed out,
 // it asks the listener to sign in.
 func (a *app) toggleCommentLike(cs *commentState, id string) {
-	if a.profile == nil {
+	if cs.readOnly || cs.source != "" && cs.source != a.activeSource() {
+		return
+	}
+	gen := a.accountGen
+	if a.activeProfile() == nil {
 		a.openLogin()
 		return
 	}
@@ -470,7 +504,7 @@ func (a *app) toggleCommentLike(cs *commentState, id string) {
 	go func() {
 		err := likeComment(source, thread, id, like)
 		a.post(func() {
-			if err != nil && cs.thread == thread {
+			if err != nil && gen == a.accountGen && cs.source == source && cs.thread == thread {
 				cs.setLiked(id, !like)
 				a.toast = "操作失败，请稍后再试"
 			}
