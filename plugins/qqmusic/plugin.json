@@ -1,0 +1,40 @@
+{
+  "id": "qqmusic",
+  "name": "QQ 音乐",
+  "version": "1.5.1",
+  "minAppVersion": "0.1.20",
+  "main": "index.js",
+  "playback": "stream",
+  "navigation": [
+    { "builtin": "home" },
+    { "page": "daily", "title": "每日推荐", "icon": "calendar" },
+    { "page": "charts", "title": "排行榜", "icon": "chart" },
+    { "page": "podcasts", "title": "播客", "icon": "podcast" },
+    { "page": "following", "title": "关注的歌手", "icon": "artist" },
+    { "builtin": "stations" },
+    { "builtin": "savedAlbums" }
+  ],
+  "permissions": {
+    "network": [
+      "y.qq.com", "u.y.qq.com", "c.y.qq.com", "c6.y.qq.com",
+      "xui.ptlogin2.qq.com", "ssl.ptlogin2.graph.qq.com", "graph.qq.com",
+      "y.gtimg.cn", "qpic.y.qq.com", "music-file.y.qq.com",
+      "*.stream.qqmusic.qq.com", "aqqmusic.tc.qq.com"
+    ]
+  },
+  "requestHeaders": [{
+    "hosts": ["y.gtimg.cn", "qpic.y.qq.com", "music-file.y.qq.com", "*.stream.qqmusic.qq.com", "aqqmusic.tc.qq.com"],
+    "headers": { "Referer": "https://y.qq.com/" }
+  }],
+  "cloudy": {
+    "api": 1,
+    "minVersion": "1.5.5",
+    "extensions": { "membership": 1, "discover": 1, "library": 1, "songInfo": 1, "threads": 1 },
+    "services": ["secrets"],
+    "qualities": [
+      { "id": "standard", "label": "标准（128k）" },
+      { "id": "high", "label": "高品质（320k）" },
+      { "id": "lossless", "label": "无损（FLAC）" }
+    ]
+  }
+}
