@@ -21,7 +21,7 @@ import (
 
 // ownLyricsKey is what a song's own lyrics are kept under: "song:" and its
 // NetEase id, or a file of the listener's own music by its path, as 1.4.0
-// named them. Another source's songs have none yet.
+// named them. Other plugins use a source-qualified key, keeping the original files intact.
 func ownLyricsKey(t music.Track) string {
 	switch {
 	case t.IsEpisode():
@@ -30,6 +30,8 @@ func ownLyricsKey(t music.Track) string {
 		return "song:" + t.ID
 	case t.Source == music.Local && t.LocalPath != "":
 		return ownSongKey(t.LocalPath)
+	case t.Source != music.Local && !t.Ref().IsZero():
+		return "source:" + t.Ref().Key()
 	}
 	return ""
 }

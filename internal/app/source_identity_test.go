@@ -447,7 +447,7 @@ func TestSourceDownloadIdentity(t *testing.T) {
 	if a.downloadPending(music.Ref{Source: "other", ID: "8"}) || !a.downloadPending(neteaseRef(8)) {
 		t.Fatal("pending downloads mixed sources")
 	}
-	if ownLyricsKey(ours) != "song:7" || ownLyricsKey(theirs) != "" {
+	if ownLyricsKey(ours) != "song:7" || ownLyricsKey(theirs) != "source:"+theirs.Ref().Key() {
 		t.Fatalf("own lyrics keys %q %q", ownLyricsKey(ours), ownLyricsKey(theirs))
 	}
 	a.remember(ours, historyAfter, false)

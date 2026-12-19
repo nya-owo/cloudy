@@ -38,7 +38,7 @@ func (a *app) useMediaCover(again bool) {
 }
 
 // useMoreWords has the player look for word-timed lyrics elsewhere, for
-// songs NetEase times only by line, while the setting is on.
+// songs timed only by line, while the setting is on.
 func (a *app) useMoreWords() {
 	moreWordsOn.Store(a.settings.MoreWords)
 	player.MoreWords = func(played music.Track) []lyrics.Line {
@@ -52,8 +52,13 @@ func (a *app) useMoreWords() {
 			artists = append(artists, ar.Name)
 		}
 		song := wordlyrics.Song{Name: played.Name, Artists: artists, Length: time.Duration(played.Duration) * time.Millisecond}
-		if played.Source == music.NetEase {
-			song.ID = neteaseNum(played.ID) // the AMLL database's songs are NetEase's
+		switch played.Source {
+		case music.NetEase:
+			song.ID = neteaseNum(played.ID)
+		case "qqmusic":
+			song.QQMid = played.ID
+		case "kugou":
+			song.KugouHash = played.ID
 		}
 		lines, _ := findMoreWords(ctx, song)
 		return lines

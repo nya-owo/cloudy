@@ -11,6 +11,48 @@ import (
 	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
+func TestProviderLyricsLookup(t *testing.T) {
+	const hash = "0123456789abcdef0123456789ABCDEF"
+	paths := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		if r.URL.Path == "/search" {
+			if r.URL.Query().Get("hash") != hash {
+				t.Error("missing original Kugou recording")
+			}
+			json.NewEncoder(w).Encode(map[string][]kugouCandidate{
+				"candidates": {{ID: "1", AccessKey: "k", Song: "other", Duration: 222040}},
+			})
+			return
+		}
+		w.Write([]byte(`<tt><body><div><p begin="00:01.000" end="00:03.000"><span begin="00:01.000" end="00:02.000">一</span><span begin="00:02.000" end="00:03.000">二</span></p></div></body></tt>`))
+	}))
+	defer server.Close()
+	bases, kg := amllBases, kugouBase
+	defer func() { amllBases, kugouBase = bases, kg }()
+	amllBases, kugouBase = []string{server.URL + "/"}, server.URL
+	for _, tc := range []struct {
+		s    Song
+		path string
+	}{
+		{Song{ID: 42}, "/ncm-lyrics/42.ttml"},
+		{Song{QQMid: "0000Dso20pNy35"}, "/qq-lyrics/0000Dso20pNy35.ttml"},
+	} {
+		lines, source := Find(context.Background(), tc.s)
+		if len(lines) != 1 || source != "AMLL" || len(paths) != 1 || <-paths != tc.path {
+			t.Fatalf("incorrect provider lookup for %s", tc.path)
+		}
+	}
+	Find(context.Background(), Song{QQMid: "../../bad/path"})
+	if len(paths) != 0 {
+		t.Fatal("invalid QQ id reached the network")
+	}
+	lines, _ := Find(context.Background(), Song{KugouHash: hash, Name: "song", Length: 222 * time.Second})
+	if len(lines) != 0 || len(paths) != 1 || <-paths != "/search" {
+		t.Fatal("hash alone must not accept another song")
+	}
+}
+
 func TestPick(t *testing.T) {
 	s := Song{Name: "晴天 (Live)", Artists: []string{"周杰伦"}, Length: 269 * time.Second}
 	cs := []kugouCandidate{
