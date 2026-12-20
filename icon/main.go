@@ -1,9 +1,9 @@
 // Command icon draws Cloudy's icons from the shape and colours in
 // internal/cloudmark (the C with a cloud in it, 2026-12-09):
 //
-//   - resources/icon.png, the icon of Windows, Linux and older macOS, on
-//     the 944 of 1024 macOS icons keep; resources/icon-dev.png, the warm
-//     one, for builds that are not the release;
+//   - resources/icon.png, the icon of Windows and Linux, on 944 of 1024; resources/icon-dev.png, the warm
+//     one, for builds that are not the release; resources/icon-mac.png, the
+//     release's on Apple's grid, which the macOS workflows build with;
 //   - icon/AppIcon.icon/Assets/cloudy.png, the art full bleed, for the Icon
 //     Composer document of macOS 26;
 //   - internal/app/brand: icon-<look>.png for every look the settings offer
@@ -111,6 +111,7 @@ func main() {
 	big := icon(cloudmark.Gradient, 1024, cloudmark.OnGrid(1024, 944), false)
 	save("resources/icon.png", big)
 	save("resources/icon-dev.png", icon(cloudmark.Test, 1024, cloudmark.OnGrid(1024, 944), false))
+	save("resources/icon-mac.png", icon(cloudmark.Gradient, 1024, cloudmark.OnGrid(1024, 824), false))
 	save("website/public/icon.png", big)
 	save("website/public/favicon.png", icon(cloudmark.Gradient, 128, cloudmark.OnGrid(128, 128), false))
 	bleed := 1024 / cloudmark.TileW

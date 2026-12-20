@@ -180,9 +180,32 @@ func (a *app) syncAppIcon(dark bool) {
 	if first && built {
 		return
 	}
+	if runtime.GOOS == "darwin" {
+		data = dockIcon(data)
+	}
 	if err := mygo.App.Dock.SetIcon(data); err != nil {
 		log.Println("app icon:", err)
 	}
+}
+
+// dockIcon is an icon, a PNG on the taskbar's grid (472 of 512), on the one
+// of macOS, whose rounded square is 824 of 1024: the Dock shows a picture as
+// it is given, and the taskbar's stood out from the icons beside it (#636).
+func dockIcon(data []byte) []byte {
+	src, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	const size = 512
+	side := size * 824 / 1024 * size / 472 // the whole picture, its clear edge too
+	at := (size - side) / 2
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	xdraw.CatmullRom.Scale(out, image.Rect(at, at, at+side, at+side), src, src.Bounds(), xdraw.Src, nil)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		return data
+	}
+	return buf.Bytes()
 }
 
 // shortcutIcon is the icon the shortcuts are to show, which a goroutine

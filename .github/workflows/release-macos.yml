@@ -44,6 +44,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Use the icon on Apple's grid
+        # The plain .icns is made from resources/icon.png where Xcode 26 is
+        # not there to compile icon/AppIcon.icon; Windows' is larger (#636).
+        run: if [ -f resources/icon-mac.png ]; then cp resources/icon-mac.png resources/icon.png; fi
       - name: Build macOS apps and signed updates
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}

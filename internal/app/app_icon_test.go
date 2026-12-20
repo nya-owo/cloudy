@@ -61,3 +61,28 @@ func TestBrandIconsEmbedded(t *testing.T) {
 		t.Errorf("cat is %s / %s", a, b)
 	}
 }
+
+// The Dock's icon has its rounded square on Apple's grid, 824 of 1024, in
+// the middle, whichever look it is (#636).
+func TestDockIconGrid(t *testing.T) {
+	for _, look := range []string{"", "solid", "cat"} {
+		data, err := brandIcons.ReadFile(brandFile(look, false, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(dockIcon(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := img.Bounds()
+		left, right := b.Max.X, 0
+		for x := range b.Dx() {
+			if _, _, _, a := img.At(x, b.Dy()/2).RGBA(); a > 0x7fff {
+				left, right = min(left, x), max(right, x+1)
+			}
+		}
+		if w := right - left; b.Dx() != 512 || w < 408 || w > 416 || abs(float32(left+right-512)) > 2 {
+			t.Errorf("%q: %d wide from %d of %d, want 412 in the middle", look, w, left, b.Dx())
+		}
+	}
+}
