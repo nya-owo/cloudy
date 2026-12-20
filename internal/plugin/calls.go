@@ -35,7 +35,7 @@ func share(method string) bool {
 	switch method {
 	case "signIn", "signOut", "like", "likeEpisode", "createPlaylist",
 		"renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist", "movePlaylistTrack", "savePlaylist", "followArtist", "saveAlbum",
-		"subscribeShow", "likeComment", "postComment", "played", "setSetting",
+		"subscribeShow", "likeComment", "postComment", "played", "setSetting", "action",
 		"cloudy.membership.importCookie", "cloudy.discover.dislike", "cloudy.discover.saveStyleTags", "cloudy.radio.trash",
 		"cloudy.library.moveTracks", "cloudy.threads.post", "cloudy.threads.delete", "cloudy.threads.like",
 		"cloudy.messages.send", "cloudy.messages.read",
@@ -186,6 +186,8 @@ func (p *Plugin) run(ctx, caller context.Context, f *flight, method string, data
 			slot = p.transfers
 		case strings.HasPrefix(method, "cloudy.together."):
 			slot = p.roomWrites
+		case method == "action":
+			slot = p.actions
 		default:
 			slot = p.writes
 		}

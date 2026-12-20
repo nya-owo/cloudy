@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -40,6 +43,9 @@ type pluginView struct {
 	// oneClick, that the plugin fetched is to install without asking
 	// again, as one click asked for it.
 	offer, oneClick bool
+	accounts        map[string]*pluginAccount // by plugin, who is signed in
+	login           pluginLogin
+	acting          map[string]bool // the actions under way, by their rows' keys
 }
 
 // pluginServiceNames say what each of the host's services lets a plugin do.
@@ -108,6 +114,9 @@ func (a *app) showPlugin(id string) {
 	a.settingsView.query = ""
 	a.pluginUI.detail = id
 	a.pluginUI.scroll = ui.ScrollState{}
+	if s := a.pluginUI.accounts[id]; s != nil {
+		s.asked = false // asked again as the page shows
+	}
 }
 
 func (a *app) pluginDetails(k *settingsKit, id string) {
@@ -123,6 +132,7 @@ func (a *app) pluginDetails(k *settingsKit, id string) {
 		repo = "本地安装"
 	}
 	k.group(info.Name, func() {
+		a.pluginAccountRow(k, p)
 		k.stateRow("版本", info.Version, func() {})
 		k.stateRow("来源仓库", repo, func() {})
 		action := func(title, label string, danger bool, run func() error) {
@@ -232,12 +242,97 @@ func (a *app) pluginSettingGroup(k *settingsKit, p *plugin.Plugin, title string,
 						}
 					}
 					k.choose(key, st.Label, chosen, labels, func(i int) { set(st.Key, st.Options[i].Value) })
+				case "action":
+					a.pluginAction(k, key, p, st)
+				case "file":
+					a.pluginFileSetting(k, key, p, st, value, set)
 				default: // text, password, and types this Cloudy doesn't know
 					a.pluginTextSetting(k, key, st, value, set)
 				}
 			})
 		}
 	})
+}
+
+// pluginAction is a button of the plugin's own, which says what came of it.
+func (a *app) pluginAction(k *settingsKit, key string, p *plugin.Plugin, st plugin.Setting) {
+	label := st.Button
+	if label == "" {
+		label = "执行"
+	}
+	busy := a.pluginUI.acting[key]
+	if busy {
+		label = "正在处理…"
+	}
+	if !k.button(key, label, nil, busy || !p.Can("action"), false).Clicked() {
+		return
+	}
+	if a.pluginUI.acting == nil {
+		a.pluginUI.acting = map[string]bool{}
+	}
+	a.pluginUI.acting[key] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), pluginActionTime)
+		defer cancel()
+		said, err := p.Act(ctx, st.Key)
+		a.post(func() {
+			delete(a.pluginUI.acting, key)
+			if err != nil {
+				a.say("plugin", pluginError(err))
+			} else if said != "" {
+				a.say("plugin", clampText(said, 200))
+			}
+		})
+	}()
+}
+
+// pluginActionTime is how long an action may take, as a speed test does.
+const pluginActionTime = 2 * time.Minute
+
+// pluginFileSetting hands the plugin a file the listener picks, and shows the
+// name of the last.
+func (a *app) pluginFileSetting(k *settingsKit, key string, p *plugin.Plugin, st plugin.Setting, value string, set func(key, value string)) {
+	pick := func() {
+		path, err := chooseSettingFile(a.win, st)
+		if err == nil && path != "" {
+			err = a.setPluginFile(p.Info().ID, st.Key, path)
+		}
+		if err != nil {
+			a.say("plugin", pluginError(err))
+		}
+	}
+	if value == "" {
+		if k.button(key, "选择文件…", nil, !p.Can("setSetting"), false).Clicked() {
+			pick()
+		}
+		return
+	}
+	k.menu(key, st.Label, value, []string{"选择其他文件…", "移除"}, func(i int) {
+		if i == 0 {
+			pick()
+			return
+		}
+		set(st.Key, "")
+	})
+}
+
+// chooseSettingFile asks for the file of a setting; tests replace it.
+var chooseSettingFile = func(parent *mygo.Window, st plugin.Setting) (string, error) {
+	o := mygo.OpenDialogOptions{Parent: parent, Title: st.Label}
+	var exts []string
+	for _, e := range st.Accept {
+		if e = strings.TrimPrefix(e, "."); e != "" {
+			exts = append(exts, e)
+		}
+	}
+	if len(exts) > 0 {
+		o.Filters = []mygo.FileFilter{{Name: st.Label, Extensions: exts}}
+	}
+	paths, err := mygo.Dialog.Open(o)
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
 }
 
 // pluginTextSetting is typed into a draft and written on Enter or on
@@ -273,7 +368,7 @@ func (a *app) pluginTextSetting(k *settingsKit, key string, st plugin.Setting, v
 // name: what it reaches and where it came from.
 func pluginSummary(p installedPlugin) string {
 	var parts []string
-	if hosts := p.Permissions.Network; len(hosts) > 0 {
+	if hosts := pluginHosts(p.Manifest); len(hosts) > 0 {
 		parts = append(parts, "联网："+shortList(hosts, 3))
 	}
 	if progs := p.Permissions.Process; len(progs) > 0 {
@@ -283,6 +378,24 @@ func pluginSummary(p installedPlugin) string {
 		return "不联网，也不运行程序"
 	}
 	return strings.Join(parts, "；")
+}
+
+// pluginHosts are the hosts m reaches, those of a setting by its name.
+func pluginHosts(m plugin.Manifest) []string {
+	hosts := slices.Clone(m.Permissions.Network)
+	for i, h := range hosts {
+		key, ok := plugin.SettingOf(h)
+		if !ok {
+			continue
+		}
+		for _, st := range m.Settings {
+			if st.Key == key && st.Label != "" {
+				key = st.Label
+			}
+		}
+		hosts[i] = "你在“" + key + "”里填写的地址"
+	}
+	return hosts
 }
 
 // shortList names the first n of items, and how many more there are.
@@ -304,6 +417,10 @@ func pluginError(err error) string {
 		return "没有找到可安装的插件：仓库需要发布一个带 plugin.json 和 index.js 的版本"
 	case errors.Is(err, errPluginBusy):
 		return "插件正在处理上一件事，请稍后再试"
+	case errors.Is(err, plugin.ErrFileTooBig):
+		return "文件太大，最多 4 MB"
+	case errors.Is(err, plugin.ErrFileNotText):
+		return "这不是文本文件，插件读不了"
 	}
 	msg := err.Error()
 	if msg == "" {
@@ -337,6 +454,7 @@ func (a *app) pluginDialogs(c *ui.Context) {
 	a.pluginRemoveDialog(c)
 	a.pluginAddDialog(c)
 	a.pluginInstallDialog(c)
+	a.pluginLoginDialog(c)
 	a.netEaseOfferDialog(c)
 }
 
@@ -505,7 +623,7 @@ func pluginFacts(p *plugin.Pending) [][2]string {
 	}
 	facts := [][2]string{{"来源", from}, {"大小", sizeText(p.Size)}, {"签名", sig}}
 	net := "不联网"
-	if hosts := p.Manifest.Permissions.Network; len(hosts) > 0 {
+	if hosts := pluginHosts(p.Manifest); len(hosts) > 0 {
 		net = strings.Join(hosts, "、")
 	}
 	facts = append(facts, [2]string{"联网", net})
