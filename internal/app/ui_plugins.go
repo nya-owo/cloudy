@@ -298,6 +298,8 @@ func pluginError(err error) string {
 	switch {
 	case errors.Is(err, plugin.ErrNoRepo):
 		return "GitHub 上没有这个公开仓库"
+	case errors.Is(err, plugin.ErrLimited):
+		return "GitHub 暂时限制了当前网络的访问，请过一小时再试，或换个网络"
 	case errors.Is(err, fs.ErrNotExist):
 		// A repository with no release has its source, not a plugin built
 		// to install.
