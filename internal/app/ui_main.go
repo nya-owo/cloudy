@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"runtime"
@@ -1037,7 +1038,7 @@ func (a *app) playlistAnswered(gen int, ref music.Ref, pl *music.Playlist, err e
 		}
 		a.plErr[ref] = "歌单加载失败"
 		if errors.Is(err, music.ErrNoSource) {
-			a.plErr[ref] = "音源未安装"
+			a.plErr[ref] = "音源" + cmp.Or(sourceStateWords(sourceStateOf(ref.Source)), "未安装")
 		}
 		return
 	}

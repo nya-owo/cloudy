@@ -312,8 +312,17 @@ func FetchLyrics(t music.Track, of func(music.Ref) (*music.Lyrics, error)) ([]ly
 			return lines, nil
 		}
 	}
+	if !online(t) && MatchedLyrics != nil {
+		if lines := MatchedLyrics(t); len(lines) > 0 {
+			return lines, nil
+		}
+	}
 	return nil, err
 }
+
+// MatchedLyrics, if set, finds the words of a song of the listener's own
+// that has none at an online source, by its name, artists and length.
+var MatchedLyrics func(t music.Track) []lyrics.Line
 
 // OwnLyrics, if set, returns the lyrics the listener chose for t, an .lrc
 // file of their own (1.4.0): they go before any other, and are not swapped

@@ -95,13 +95,19 @@ func (a *app) pluginRow(k *settingsKit, p installedPlugin) {
 	if p.Info.Official {
 		r.badge = "官方"
 	}
-	if !p.Active {
+	st := sourceStateOf(id)
+	switch {
+	case st != stateOn: // said at the right, as plain rows show no words below
+	case !p.Active:
 		r.desc, r.warn = "已安装，未启用", true
 		if id == accountSource && !p.Info.Official {
 			r.desc = "已安装，未启用：网易云只能由官方插件提供"
 		}
 	}
 	value := "v" + strings.TrimPrefix(p.Info.Version, "v")
+	if st != stateOn {
+		value = sourceStateWords(st)
+	}
 	if p.Update != nil {
 		value = "有新版本 " + p.Update.Version
 	}
@@ -132,6 +138,7 @@ func (a *app) pluginDetails(k *settingsKit, id string) {
 		repo = "本地安装"
 	}
 	k.group(info.Name, func() {
+		a.sourceStateRow(k, p)
 		a.pluginAccountRow(k, p)
 		k.stateRow("版本", info.Version, func() {})
 		k.stateRow("来源仓库", repo, func() {})
@@ -166,7 +173,28 @@ func (a *app) pluginDetails(k *settingsKit, id string) {
 			return nil
 		})
 	})
-	a.pluginSettings(k, p)
+	if pluginActive(p) { // one that doesn't run takes no settings
+		a.pluginSettings(k, p)
+	}
+}
+
+// sourceStateRow switches how the plugin runs: on, only to match lyrics, or
+// off. The middle one is there only for a plugin that could.
+func (a *app) sourceStateRow(k *settingsKit, p *plugin.Plugin) {
+	id := p.Info().ID
+	states := []sourceState{stateOn, stateMatching, stateOff}
+	labels := []string{"启用", "只用于匹配", "停用"}
+	if !canMatch(p) {
+		states, labels = []sourceState{stateOn, stateOff}, []string{"启用", "停用"}
+	}
+	i := max(0, slices.Index(states, sourceStateOf(id)))
+	k.row("音源", "", func() {
+		if k.pick("source-state-"+id, "音源", &i, labels...) {
+			if err := a.setSourceState(id, states[i]); err != nil {
+				a.say("plugin", pluginError(err))
+			}
+		}
+	})
 }
 
 // settingsPages are the pages of Cloudy's settings a plugin's setting may
@@ -456,7 +484,6 @@ func (a *app) pluginDialogs(c *ui.Context) {
 	a.pluginRemoveDialog(c)
 	a.pluginAddDialog(c)
 	a.pluginInstallDialog(c)
-	a.pluginLoginDialog(c)
 	a.netEaseOfferDialog(c)
 }
 

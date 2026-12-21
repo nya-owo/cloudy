@@ -24,7 +24,8 @@ import (
 
 // A plugin that signs in has an account on its page in the settings: who is
 // signed in, and the way in or out. NetEase's is at the foot of the sidebar
-// instead (ui_account.go), as Cloudy's own pages are that account's.
+// instead (ui_account.go), as Cloudy's own pages are that account's. Both
+// sign in in the login window (ui_login_window.go).
 
 // pluginAccount is who is signed in to one plugin, as it last said.
 type pluginAccount struct {
@@ -38,7 +39,8 @@ type pluginAccount struct {
 	due     bool // it said the account changed, and is to be asked soon
 }
 
-// pluginLogin is a sign-in to a plugin under way.
+// pluginLogin is a sign-in to a plugin under way, shown in the login window
+// while open.
 type pluginLogin struct {
 	open     bool
 	gen      int
@@ -188,7 +190,7 @@ func (a *app) pluginAccountRow(k *settingsKit, p *plugin.Plugin) {
 			k.confirm("plugin-sign-out", "退出登录", s.leaving, func() { a.pluginSignOut(p) })
 		case s.prof == nil:
 			if k.button("plugin-sign-in", "登录", nil, false, false).Clicked() {
-				a.openPluginLogin(p)
+				a.openLoginFor(p.Info().ID)
 			}
 		}
 	})
@@ -270,6 +272,7 @@ func (a *app) openPluginLogin(p *plugin.Plugin) {
 					a.post(func() {
 						if current() {
 							l.open = false
+							a.login.open = false
 						}
 					})
 				})
@@ -322,81 +325,98 @@ func pluginLoginError(err error) string {
 	return clampText(err.Error(), 200)
 }
 
-// pluginLoginDialog shows what the plugin asks for as the listener signs in:
-// a code to scan, or a word on what it is waiting for.
-func (a *app) pluginLoginDialog(c *ui.Context) {
+// stopPluginLogin has the plugin stop waiting once its sign-in is no longer
+// shown: the window closed, or shows another source.
+func (a *app) stopPluginLogin() {
 	l := &a.pluginUI.login
-	if !l.open && l.cancel != nil { // closed: the plugin is to stop waiting
+	if l.open && (l.p == nil || !a.login.open || a.login.pick != l.p.Info().ID) {
+		l.open = false
+	}
+	if !l.open && l.cancel != nil {
 		l.cancel()
 		l.cancel = nil
 	}
-	if l.p == nil {
+}
+
+// forgetPluginAccount drops what is known of p's account, and its sign-in,
+// as p stops being a source.
+func (a *app) forgetPluginAccount(p *plugin.Plugin) {
+	delete(a.pluginUI.accounts, p.Info().ID)
+	if a.pluginUI.login.p == p {
+		a.pluginUI.login.open = false
+		a.stopPluginLogin()
+	}
+}
+
+// loginTitle is 登录 and a name: 登录示例音源, 登录 QQ 音乐.
+func loginTitle(name string) string {
+	if name != "" && name[0] < utf8.RuneSelf {
+		return "登录 " + name
+	}
+	return "登录" + name
+}
+
+// pluginLoginSide shows what the plugin asks for as the listener signs in,
+// in the login window: a code to scan, or a word on what it is waiting for.
+func (a *app) pluginLoginSide(c *ui.Context) {
+	l := &a.pluginUI.login
+	p := a.pal
+	title, sub := loginTitle(l.name), l.text
+	switch {
+	case l.finished:
+		title, sub = "登录成功", l.scanner
+	case l.err != "":
+		sub = l.err
+	case l.scanned:
+		title = "扫描成功"
+		if sub == "" {
+			sub = "请在手机上确认登录"
+		}
+	case sub == "" && (l.code != nil || l.picture != nil):
+		sub = "用手机扫一扫登录"
+	case sub == "":
+		sub = "正在等待插件…"
+	}
+	ui.Text(c, title).FontSize(20).FontWeight(700).TextAlign(ui.Center)
+	if sub != "" {
+		ui.Text(c, sub).FontSize(13).TextColor(p.muted).LineHeight(1.45).TextAlign(ui.Center)
+	}
+	again := func(label string) {
+		if l.err != "" && pillButton(c.Key("again"), iconRefresh, label, p.accent, p.onAccent).Clicked() {
+			a.openPluginLogin(l.p)
+		}
+	}
+	if l.code == nil && l.picture == nil {
+		if l.err != "" {
+			ui.Box(c).Margin(14, 0, 0, 0).Children(func() { again("重试") })
+		}
 		return
 	}
-	p := a.pal
-	a.dialog(c, "plugin-login", 0.35, &l.open, func(panel ui.Element) {
-		a.dialogPane(panel, 26, false)
-		panel.Width(340).Padding(28, 28, 26, 28).Gap(6).AlignItems(ui.Center)
-		title, sub := "登录"+l.name, l.text
-		if l.name != "" && l.name[0] < utf8.RuneSelf { // 登录 QQ 音乐
-			title = "登录 " + l.name
+	ui.Box(c).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Children(func() {
+		opacity := float32(1)
+		if l.scanned || l.finished || l.err != "" {
+			opacity = 0.12
 		}
-		switch {
-		case l.finished:
-			title, sub = "登录成功", l.scanner
-		case l.err != "":
-			sub = l.err
-		case l.scanned:
-			title = "扫描成功"
-			if sub == "" {
-				sub = "请在手机上确认登录"
-			}
-		case sub == "" && (l.code != nil || l.picture != nil):
-			sub = "用手机扫一扫登录"
-		case sub == "":
-			sub = "正在等待插件…"
+		tile := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity)
+		if code := l.code; code != nil {
+			tile.Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+		} else {
+			tile.Center().Children(func() { ui.Image(c, l.picture).Size(184, 184).Label("登录二维码") })
 		}
-		ui.Text(c, title).FontSize(20).FontWeight(700).TextAlign(ui.Center)
-		if sub != "" {
-			ui.Text(c, sub).FontSize(13).TextColor(p.muted).LineHeight(1.45).TextAlign(ui.Center)
-		}
-		again := func(label string) {
-			if l.err != "" && pillButton(c.Key("again"), iconRefresh, label, p.accent, p.onAccent).Clicked() {
-				a.openPluginLogin(l.p)
-			}
-		}
-		if l.code == nil && l.picture == nil {
+		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
 			if l.err != "" {
-				ui.Box(c).Margin(14, 0, 0, 0).Children(func() { again("重试") })
+				again("刷新二维码")
+				return
 			}
-			return
-		}
-		ui.Box(c).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Children(func() {
-			opacity := float32(1)
-			if l.scanned || l.finished || l.err != "" {
-				opacity = 0.12
+			if !l.scanned && !l.finished {
+				return
 			}
-			tile := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity)
-			if code := l.code; code != nil {
-				tile.Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-			} else {
-				tile.Center().Children(func() { ui.Image(c, l.picture).Size(184, 184).Label("登录二维码") })
+			if l.avatar != "" {
+				a.avatar(c, l.avatar, 72, p.press)
 			}
-			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
-				if l.err != "" {
-					again("刷新二维码")
-					return
-				}
-				if !l.scanned && !l.finished {
-					return
-				}
-				if l.avatar != "" {
-					a.avatar(c, l.avatar, 72, p.press)
-				}
-				if l.scanner != "" && !l.finished {
-					ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
-				}
-			})
+			if l.scanner != "" && !l.finished {
+				ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
+			}
 		})
 	})
 }

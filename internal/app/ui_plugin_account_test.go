@@ -107,12 +107,13 @@ func TestPluginWithoutAccount(t *testing.T) {
 	}
 }
 
-// Closing the dialog tells the plugin to stop waiting.
+// Closing the login window tells the plugin to stop waiting.
 func TestPluginLoginCloses(t *testing.T) {
 	a := newTestApp()
 	p := loadDemo(t, a, accountScript)
 	answered(a, p, nil)
 	ctx, cancel := context.WithCancel(t.Context())
+	a.login = loginState{open: true, pick: "demo"}
 	a.pluginUI.login = pluginLogin{open: true, p: p, name: "示例音源", cancel: cancel}
 	tt := ui.NewTester(a.view, 1100, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -120,9 +121,9 @@ func TestPluginLoginCloses(t *testing.T) {
 	if _, ok := tt.Find("登录示例音源"); !ok || ctx.Err() != nil {
 		t.Fatal("no dialog, or it stopped by itself")
 	}
-	a.pluginUI.login.open = false
+	a.login.open = false
 	settle(tt)
-	if ctx.Err() == nil {
+	if ctx.Err() == nil || a.pluginUI.login.open {
 		t.Error("the plugin still waits")
 	}
 }
@@ -291,6 +292,9 @@ func TestPluginAccountFrames(t *testing.T) {
 			p := loadDemo(t, a, accountScript)
 			answered(a, p, nil)
 			set(a, p)
+			if a.pluginUI.login.open {
+				a.login = loginState{open: true, pick: "demo"}
+			}
 			tt := ui.NewTester(a.view, 1100, 760)
 			tt.SetDark(dark)
 			tt.Frame()

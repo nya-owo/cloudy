@@ -248,15 +248,15 @@ func (a *app) startPlugins() {
 		plugin.SetOpenURL(func(string) error { return music.ErrUnsupported })
 	}
 	a.homeLoading = true
+	a.publishSourceStates() // for the worker, which loads them as they are
 	go func() {
 		installed, err := discoverPlugins(m.dir, m.data, m.host)
 		a.post(func() {
 			m.installed, m.err, m.busy = installed, err, false
 			// NetEase's route is the official plugin's alone; installed
 			// now, it takes over 1.x's login as it would at startup.
-			m.host.Register = func(p *plugin.Plugin) bool {
-				return p.Info().ID != accountSource || claimAccount(m.host, p) == nil
-			}
+			m.host.Register = a.registerPlugin
+			a.publishSourceStates()
 			a.offerNetEase()
 			a.refreshPluginPlayer()
 			a.bootAccount()
@@ -280,6 +280,16 @@ func (a *app) bootAccount() {
 	a.boot()
 }
 
+// registerPlugin says whether a plugin loaded after startup is a source:
+// one the listener has on, and NetEase's only as it takes the account.
+func (a *app) registerPlugin(p *plugin.Plugin) bool {
+	id := p.Info().ID
+	if sourceStateOf(id) != stateOn {
+		return false
+	}
+	return id != accountSource || claimAccount(a.plugins.host, p) == nil
+}
+
 func pluginActive(p *plugin.Plugin) bool {
 	src, _ := sources.Of(music.Ref{Source: p.Info().ID})
 	return src == p
@@ -290,7 +300,7 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 	installed := map[string]*plugin.Plugin{}
 	h.Register = func(p *plugin.Plugin) bool {
 		info := p.Info()
-		if installed[info.ID] != nil {
+		if installed[info.ID] != nil || sourceStateOf(info.ID) != stateOn {
 			return false
 		}
 		if info.ID == accountSource {

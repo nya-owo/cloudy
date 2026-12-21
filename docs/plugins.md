@@ -135,11 +135,12 @@ of a host. Ask for this rather than for `*`.
 
 A plugin that exports `signIn` has an account on its page in 设置 › 插件: who
 is signed in, as `account` says, with 登录 or (with `signOut`) 退出登录. Don't
-make settings for these. Cloudy asks `account` again after either, when the
+make settings for these. It is in the login window too, among the sources
+down its left, beside NetEase. Cloudy asks `account` again after either, when the
 page opens, and when the plugin calls `host.emit("accountChanged")` (with
 `emit` in `services`), as when a session expired.
 
-`signIn({signal})` runs for up to 10 minutes while a dialog shows what
+`signIn({signal})` runs for up to 10 minutes while the login window shows what
 `host.signInPrompt` was given last:
 
 - `qr` is text Cloudy makes a QR code of; `qrImage`, for a service that
@@ -150,8 +151,23 @@ page opens, and when the plugin calls `host.emit("accountChanged")` (with
   it. A new `qr` or `qrImage` starts over.
 
 Answer the `Account`. Throw `setup` with a message when a setting is missing:
-the message shows in the dialog. Closing the dialog aborts `signal`: pass it
-to `fetch` and stop polling.
+the message shows in the login window. Closing it, or picking another source,
+aborts `signal`: pass it to `fetch` and stop polling.
+
+### On, only for matching, off
+
+The listener sets each plugin, on its page, to one of three:
+
+- **启用** (on), as plugins are at first.
+- **只用于匹配** (only for matching), only for a plugin that exports both
+  `search` and `lyrics`. It is in neither the search, the home page nor the
+  login window, and its songs don't play. Cloudy calls it only for a song of
+  the listener's own with no lyrics: `search` by its name, artists and
+  length, then `lyrics` of the song if it is sure it is the same.
+- **停用** (off): the plugin doesn't run, and its settings don't show. Its
+  songs stay in the queue and the playlists, and say the plugin is off.
+
+The plugin loads again as it is switched, so it has nothing to do for this.
 
 `host.webSignIn({url, cookiesOf, until, userAgent})` shows a page in a window
 with nobody signed in, and forgets the page's cookies and storage after, so

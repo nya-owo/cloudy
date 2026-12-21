@@ -31,9 +31,23 @@ func SourceLabel(id string) string {
 	return id
 }
 
+// WhyMissing, if set, says why the plugin of an installed source isn't
+// one, as the listener turned it off: "" for none installed.
+var WhyMissing func(id string) string
+
 // MissingSongSource explains why a restored song has no provider.
 func MissingSongSource(id string) string {
-	return "这首歌来自" + SourceLabel(id) + "，它的插件还没有安装"
+	return "这首歌来自" + SourceLabel(id) + "，" + MissingWhy(id)
+}
+
+// MissingWhy is why the source of id isn't there, after its name.
+func MissingWhy(id string) string {
+	if WhyMissing != nil {
+		if why := WhyMissing(id); why != "" {
+			return why
+		}
+	}
+	return "它的插件还没有安装"
 }
 
 // IsZero reports whether r names nothing.

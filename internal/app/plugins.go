@@ -221,6 +221,8 @@ func (a *app) removePlugin(id string, clearLogin bool) error {
 			}
 			delete(m.installed, id)
 			delete(m.updates, id)
+			a.keepSourceState(id, stateOn) // installed again, it is on
+			a.publishSourceStates()
 			a.refreshPluginPages(id)
 			if active && id == accountSource {
 				a.signedIn(nil)

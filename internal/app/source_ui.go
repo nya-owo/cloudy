@@ -41,7 +41,7 @@ func (a *app) missingPage(r route) string {
 	case pagePlaylist, pageArtist, pageAlbum, pageUser, pagePodcast:
 		src, err := sources.Of(r.ref)
 		if err != nil {
-			return "此内容来自" + sourceName(r.ref.Source) + "，它的插件还没有安装"
+			return "此内容来自" + sourceName(r.ref.Source) + "，" + music.MissingWhy(r.ref.Source)
 		}
 		switch r.page {
 		case pagePlaylist:

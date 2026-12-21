@@ -42,6 +42,9 @@ type settings struct {
 	// SourceQuality is the level of each other source's songs, by the
 	// source's own name for it: Quality is the account source's.
 	SourceQuality map[string]string `json:"sourceQuality,omitempty"`
+	// SourceStates are how each source plugin runs, by its ID: matching
+	// or off. One on has none (source_states.go).
+	SourceStates map[string]string `json:"sourceStates,omitempty"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// Font is the font of the app's text (uiFonts): empty for the default.

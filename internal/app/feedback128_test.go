@@ -102,7 +102,7 @@ func TestNowPlayingWordsSwitch(t *testing.T) {
 func TestLoginDialogCookieFace(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.login = loginState{open: true, gen: 1}
+	a.login = loginState{open: true, gen: 1, pick: accountSource}
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Advance(time.Second)
 	if err := tt.Click("没有手机 App？使用 Cookie 登录"); err != nil {

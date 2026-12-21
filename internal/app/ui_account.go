@@ -17,7 +17,9 @@ import (
 // loginState is a QR code login under way.
 type loginState struct {
 	open     bool
-	gen      int // counts logins, to stop the polls of closed ones
+	gen      int    // counts logins, to stop the polls of closed ones
+	pick     string // the source the window shows (ui_login_window.go)
+	leaving  bool   // signing out is asked about
 	code     *qr.Code
 	scanned  bool // someone scanned the code, and confirms on their phone
 	scanner  string
@@ -123,11 +125,15 @@ func (a *app) signedIn(prof *music.Account) {
 
 func (a *app) openLogin() {
 	if !installedSource(accountSource) {
+		if first := a.loginSources(); len(first) > 0 {
+			a.openLoginFor(first[0].id)
+			return
+		}
 		a.open(route{page: pageHome})
 		return
 	}
 	a.closePrivateMessages()
-	a.login = loginState{open: true, gen: a.login.gen + 1}
+	a.login = loginState{open: true, gen: a.login.gen + 1, pick: accountSource}
 	gen := a.login.gen
 	ctx, cancel := context.WithCancel(context.Background())
 	go a.watchLogin(ctx, cancel, gen)
@@ -196,7 +202,7 @@ func (a *app) watchLogin(ctx context.Context, cancel func(), gen int) {
 		case <-time.After(2 * time.Second):
 		}
 		a.post(func() {
-			if gen != a.login.gen || !a.login.open {
+			if gen != a.login.gen || !a.login.open || a.login.pick != accountSource {
 				cancel()
 			}
 		})
@@ -254,66 +260,63 @@ func (a *app) signOutDialog(c *ui.Context) {
 	})
 }
 
-// loginDialog shows the QR code to scan with the NetEase app on a phone.
-func (a *app) loginDialog(c *ui.Context) {
+// neteaseLogin is NetEase's side of the login window: the QR code to scan
+// with its app on a phone.
+func (a *app) neteaseLogin(c *ui.Context, panel ui.Element) {
 	p := a.pal
 	l := &a.login
-	a.dialog(c, "login", 0.35, &l.open, func(panel ui.Element) {
-		a.dialogPane(panel, 26, false)
-		panel.Width(340).Padding(28, 28, 26, 28).Gap(6).AlignItems(ui.Center)
-		if l.cookie && !l.finished {
-			a.cookieLogin(c, panel)
-			return
-		}
-		title, sub := "扫码登录", "打开"+accountSourceName()+" App，扫一扫登录"
-		switch {
-		case l.finished:
-			title, sub = "登录成功", "欢迎回来，"+a.profileName()
-		case l.err != "":
-			sub = l.err
-		case l.scanned:
-			title, sub = "扫描成功", "请在手机上确认登录"
-		}
-		ui.Text(c, title).FontSize(20).FontWeight(700)
-		ui.Text(c, sub).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).Margin(0, 0, 14, 0)
+	if l.cookie && !l.finished {
+		a.cookieLogin(c, panel)
+		return
+	}
+	title, sub := "扫码登录", "打开"+accountSourceName()+" App，扫一扫登录"
+	switch {
+	case l.finished:
+		title, sub = "登录成功", "欢迎回来，"+a.profileName()
+	case l.err != "":
+		sub = l.err
+	case l.scanned:
+		title, sub = "扫描成功", "请在手机上确认登录"
+	}
+	ui.Text(c, title).FontSize(20).FontWeight(700)
+	ui.Text(c, sub).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).Margin(0, 0, 14, 0)
 
-		ui.Box(c).Size(212, 212).Radius(14).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Children(func() {
-			if l.code != nil {
-				code := l.code
-				opacity := float32(1)
-				if l.scanned || l.finished || l.err != "" {
-					opacity = 0.12
-				}
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).
-					Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-			} else if l.err == "" {
-				// On white whatever the appearance, as the code is.
-				s := shimmer{base: ui.RGBA(0, 0, 0, 0.08), sheen: ui.RGBA(0, 0, 0, 0.03)}.in(c)
-				qrSkeleton(c, s, 14).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+	ui.Box(c).Size(212, 212).Radius(14).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Children(func() {
+		if l.code != nil {
+			code := l.code
+			opacity := float32(1)
+			if l.scanned || l.finished || l.err != "" {
+				opacity = 0.12
 			}
-			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
-				switch {
-				case l.finished || l.scanned:
-					if bmp := bitmap(a.art.get(sizedImage(l.avatar, 160), false)); bmp != nil {
-						pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))
-						in := artIn(pic, bmp)
-						pic.Children(func() { artImage(c, bmp, 36, in) })
-					}
-					if l.scanner != "" {
-						ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
-					}
-				case l.err != "":
-					if pillButton(c.Key("refresh"), iconRefresh, "刷新二维码", p.accent, p.onAccent).Clicked() {
-						a.openLogin()
-					}
-				}
-			})
-		})
-		ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
-		if !l.finished && textLink(c.Key("to-cookie"), "没有手机 App？使用 Cookie 登录", p.muted).Clicked() {
-			l.cookie, l.cookieErr = true, ""
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).
+				Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+		} else if l.err == "" {
+			// On white whatever the appearance, as the code is.
+			s := shimmer{base: ui.RGBA(0, 0, 0, 0.08), sheen: ui.RGBA(0, 0, 0, 0.03)}.in(c)
+			qrSkeleton(c, s, 14).Absolute().Top(0).Left(0).Right(0).Bottom(0)
 		}
+		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
+			switch {
+			case l.finished || l.scanned:
+				if bmp := bitmap(a.art.get(sizedImage(l.avatar, 160), false)); bmp != nil {
+					pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))
+					in := artIn(pic, bmp)
+					pic.Children(func() { artImage(c, bmp, 36, in) })
+				}
+				if l.scanner != "" {
+					ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
+				}
+			case l.err != "":
+				if pillButton(c.Key("refresh"), iconRefresh, "刷新二维码", p.accent, p.onAccent).Clicked() {
+					a.openLogin()
+				}
+			}
+		})
 	})
+	ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
+	if !l.finished && textLink(c.Key("to-cookie"), "没有手机 App？使用 Cookie 登录", p.muted).Clicked() {
+		l.cookie, l.cookieErr = true, ""
+	}
 }
 
 // cookieLogin is the other face of the login dialog: a field for the
@@ -436,7 +439,7 @@ func (a *app) profileName() string {
 // dropdown to open their page or the settings or sign out, or a way to
 // sign in.
 func (a *app) accountRow(c *ui.Context) {
-	if !installedSource(accountSource) {
+	if !installedSource(accountSource) && len(a.loginSources()) == 0 {
 		return
 	}
 	p := a.pal
@@ -450,7 +453,11 @@ func (a *app) accountRow(c *ui.Context) {
 			ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
 				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
 			})
-			ui.Text(c, "登录"+accountSourceName()).FontSize(13).FontWeight(500).TextColor(p.muted)
+			label := "登录" + accountSourceName()
+			if !installedSource(accountSource) { // the plugins' accounts, in the login window
+				label = "音源账号"
+			}
+			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.muted)
 		})
 		if b.Clicked() {
 			a.openLogin()
@@ -507,6 +514,13 @@ func (a *app) accountItems(c *ui.Context, open bool) {
 		a.growFrom("settings", row, 14)
 		a.accountOpen = false
 		a.openSettings()
+	}
+	if len(a.loginSources()) > 1 {
+		if row := a.menuItem(c, iconPuzzle, "音源账号…", ""); row.Clicked() && open {
+			a.growFrom("login", row, 14)
+			a.accountOpen = false
+			a.openLoginFor(accountSource)
+		}
 	}
 	ui.Box(c.Key("account-line")).Height(0.5).Margin(4, 8).Background(pop.edge)
 	if row := a.menuItem(c, iconSignOut, "退出登录…", ""); row.Clicked() && open {
