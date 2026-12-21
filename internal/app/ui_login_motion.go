@@ -669,7 +669,7 @@ func (a *app) scannedFace(c *ui.Context, picture, name string) {
 			pic.Children(func() { artImage(c, bmp, 36, in) })
 		}
 	} else {
-		ui.Box(c).Size(64, 64).Radius(32).Center().Background(ink.Alpha(0.14)).Children(func() {
+		ui.Box(c).Size(64, 64).Radius(64/2).Center().Background(ink.Alpha(0.14)).Children(func() {
 			ui.Icon(c, iconPhone).Size(28, 28).TextColor(ink)
 		})
 	}

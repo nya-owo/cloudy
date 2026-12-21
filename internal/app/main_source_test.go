@@ -107,7 +107,7 @@ func TestLoginWindowMain(t *testing.T) {
 	a.plugins.mainSwitching = false
 	a.profile = &music.Account{ID: "u1", Name: "小红"}
 	settle(tt)
-	if !tt.HasText("主平台 · 小红") {
+	if !tt.HasText("（主平台）：小红") {
 		t.Error("the list doesn't say which is the main source")
 	}
 	list := a.loginSources()
