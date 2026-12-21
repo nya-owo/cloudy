@@ -407,6 +407,7 @@ type app struct {
 	sideDrawer    bool         // the settings' drawer of what the sidebar shows is open
 	sideSort      sideSort     // an item dragged to a new place in it
 	homeDrawer    bool         // the settings' drawer of the home page's sections is open
+	homePart      homePart     // the part of the home page the settings change
 	homeSort      sideSort     // a section dragged to a new place in it
 	queueAdding   bool         // the queue's drawer of playlists to add it to is open
 	radar         radarState   // NetEase's radars on the home page

@@ -228,7 +228,7 @@ func (a *app) sideMenu(label string) [][]menuAction {
 // editSidebar opens the settings where the sidebar's contents are, their
 // list open.
 func (a *app) editSidebar() {
-	a.sideDrawer = true
+	a.sideDrawer, a.homePart = true, partSide
 	a.openSettingsAt(settingsHome)
 }
 
@@ -298,19 +298,12 @@ func (a *app) sideManager(c *ui.Context, ink paneInk) {
 	}
 	words := func(it sideItem) {
 		ui.Icon(c, it.icon).Size(16, 16).TextColor(ink.muted).Shrink(0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, it.label).FontSize(13.5).FontWeight(600).TextColor(ink.text).SingleLine()
-			desc := "入口"
-			switch {
-			case it.fixed:
-				desc = "入口 · 始终显示"
-			case it.group:
-				desc = "歌单分组"
-			}
-			ui.Text(c, desc).FontSize(12).TextColor(ink.muted).SingleLine()
-		})
+		ui.Text(c, it.label).FontSize(14).TextColor(ink.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		if it.fixed {
+			ui.Text(c, "始终显示").FontSize(12).TextColor(ink.muted).Shrink(0).Margin(0, 6, 0, 0)
+		}
 	}
-	const rowH, rowGap = float32(52), float32(6)
+	const rowH, rowGap = float32(42), float32(4)
 	const step = rowH + rowGap
 	d := &a.sideSort
 	if d.dragging && !slices.Contains(shown, d.id) {

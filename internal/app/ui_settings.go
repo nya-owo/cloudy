@@ -518,7 +518,8 @@ func (k *settingsKit) plainRow(r settingRow, first bool, control func()) {
 			}
 		}).
 		Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+			// Three characters at least, whatever its control asks for.
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(44).Gap(3).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					label := ui.Text(c, r.label).FontSize(14).Shrink(1).MinWidth(0)
 					// Said as the pointer rests on its name, not anywhere on
@@ -998,129 +999,129 @@ func scaleLabel(v float64) string {
 	return fmt.Sprintf("%d%%", int(math.Round(v*10))*10)
 }
 
-// settingsThemeGroup chooses the theme and its colors.
-func (a *app) settingsThemeGroup(k *settingsKit) {
+// themeRows choose the theme, its colors, what the window is made of and
+// the app's icon.
+func (a *app) themeRows(k *settingsKit) {
 	c, ink, s := k.c, k.ink, &a.settings
-	k.group("主题", func() {
-		k.row("外观", "浅色、深色，或跟着系统切换", func() {
-			modes := []string{"light", "dark", "system"}
-			i := 0
-			for k, m := range modes {
-				if m == s.Appearance {
-					i = k
-				}
+	k.row("深浅", "浅色、深色，或跟着系统切换", func() {
+		modes := []string{"light", "dark", "system"}
+		i := 0
+		for k, m := range modes {
+			if m == s.Appearance {
+				i = k
 			}
-			if k.pickIcons("appearance", &i, []*ui.SVG{iconSun, iconMoon, iconMonitor}, "浅色", "深色", "跟随系统") {
-				// The new theme grows out of the segment chosen: the choice
-				// is the setting's at once, the theme the window's once the
-				// window as it was is kept (applyAppearance, in changed).
-				s.Appearance = modes[i]
-				a.revealTheme(a.mk.segAt, a.changed)
-			}
-		})
-		// One row for where the accent comes from: a color of ours, the
-		// desktop's, the cover's or one of the listener's own, a swatch
-		// each, the one chosen ringed.
-		k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以"+onSystem("跟随", "主题色")+"、当前歌曲的封面，或自己调一个颜色", func() {
-			dark := c.Theme().Dark
-			base := paletteFor(c.Theme())
-			cover := s.AccentCover
-			ui.Row(c.Key("accents")).Gap(2).AlignItems(ui.Center).Children(func() {
-				for _, ac := range accentColors {
-					fill := base.accent
-					if ac.hex != "" {
-						fill = accentFor(ui.Hex(ac.hex), dark)
-					}
-					if a.accentSwatch(c.Key("accent-"+ac.id), ink, "主题色："+ac.label, !cover && s.Accent == ac.hex, func(b ui.Element) { b.Background(fill) }) {
-						s.Accent, s.AccentCover = ac.hex, false
-						a.changed()
-					}
+		}
+		if k.pickIcons("appearance", &i, []*ui.SVG{iconSun, iconMoon, iconMonitor}, "浅色", "深色", "跟随系统") {
+			// The new theme grows out of the segment chosen: the choice
+			// is the setting's at once, the theme the window's once the
+			// window as it was is kept (applyAppearance, in changed).
+			s.Appearance = modes[i]
+			a.revealTheme(a.mk.segAt, a.changed)
+		}
+	})
+	a.materialRow(k)
+	// One row for where the accent comes from: a color of ours, the
+	// desktop's, the cover's or one of the listener's own, a swatch
+	// each, the one chosen ringed.
+	k.row("主题色", "窗口和侧栏的底色、按钮与高亮都跟着它；也可以"+onSystem("跟随", "主题色")+"、当前歌曲的封面，或自己调一个颜色", func() {
+		dark := c.Theme().Dark
+		base := paletteFor(c.Theme())
+		cover := s.AccentCover
+		ui.Row(c.Key("accents")).Wrap().Gap(2).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+			for _, ac := range accentColors {
+				fill := base.accent
+				if ac.hex != "" {
+					fill = accentFor(ui.Hex(ac.hex), dark)
 				}
-				ui.Box(c.Key("accent-rule")).Size(1, 16).Margin(0, 6).Background(ink.line)
-				if a.sysAccent != "" || s.Accent == accentSystem {
-					sys := base.accent
-					if a.sysAccent != "" {
-						sys = accentFor(ui.Hex(a.sysAccent), dark)
-					}
-					if a.accentSwatch(c.Key("accent-system"), ink, onSystem("跟随", "主题色"), !cover && s.Accent == accentSystem, func(b ui.Element) {
-						b.Background(sys).Center().Children(func() { ui.Icon(c, iconMonitor).Size(11, 11).TextColor(white) })
-					}) {
-						s.Accent, s.AccentCover = accentSystem, false
-						a.changed()
-					}
-				}
-				art := ""
-				if tr := a.pl.Current(); tr != nil {
-					art = tr.Album.ImageURL
-				}
-				if a.accentSwatch(c.Key("accent-cover"), ink, "跟随当前歌曲的封面", cover, func(b ui.Element) {
-					if art == "" {
-						b.Background(ink.hover).Center().Children(func() { ui.Icon(c, iconDisc).Size(12, 12).TextColor(ink.muted) })
-						return
-					}
-					b.Children(func() { a.coverFill(c, art, 60, 11) })
-				}) {
-					s.AccentCover = !cover
+				if a.accentSwatch(c.Key("accent-"+ac.id), ink, "主题色："+ac.label, !cover && s.Accent == ac.hex, func(b ui.Element) { b.Background(fill) }) {
+					s.Accent, s.AccentCover = ac.hex, false
 					a.changed()
 				}
-				own := s.Accent != "" && s.Accent != accentSystem
-				for _, ac := range accentColors {
-					if ac.hex == s.Accent {
-						own = false
-					}
+			}
+			ui.Box(c.Key("accent-rule")).Size(1, 16).Margin(0, 6).Background(ink.line)
+			if a.sysAccent != "" || s.Accent == accentSystem {
+				sys := base.accent
+				if a.sysAccent != "" {
+					sys = accentFor(ui.Hex(a.sysAccent), dark)
 				}
-				var at ui.Rect
-				if a.accentSwatch(c.Key("accent-custom"), ink, "自定义主题色", !cover && own, func(b ui.Element) {
-					at = b.Bounds()
-					b.Draw(func(pt *ui.Painter, r ui.Rect) { colorWheel(pt, r) })
+				if a.accentSwatch(c.Key("accent-system"), ink, onSystem("跟随", "主题色"), !cover && s.Accent == accentSystem, func(b ui.Element) {
+					b.Background(sys).Center().Children(func() { ui.Icon(c, iconMonitor).Size(11, 11).TextColor(white) })
 				}) {
-					a.growFromRect("accent", at, at.H/2) // the picker flies out of the wheel
-					draft := base.accent
-					if hex := a.chosenAccent(); hex != "" {
-						draft = ui.Hex(hex)
-					}
-					a.settingsView.accentDraft = accentPick{open: true, color: draft}
-					a.redraw()
+					s.Accent, s.AccentCover = accentSystem, false
+					a.changed()
 				}
-			})
+			}
+			art := ""
+			if tr := a.pl.Current(); tr != nil {
+				art = tr.Album.ImageURL
+			}
+			if a.accentSwatch(c.Key("accent-cover"), ink, "跟随当前歌曲的封面", cover, func(b ui.Element) {
+				if art == "" {
+					b.Background(ink.hover).Center().Children(func() { ui.Icon(c, iconDisc).Size(12, 12).TextColor(ink.muted) })
+					return
+				}
+				b.Children(func() { a.coverFill(c, art, 60, 11) })
+			}) {
+				s.AccentCover = !cover
+				a.changed()
+			}
+			own := s.Accent != "" && s.Accent != accentSystem
+			for _, ac := range accentColors {
+				if ac.hex == s.Accent {
+					own = false
+				}
+			}
+			var at ui.Rect
+			if a.accentSwatch(c.Key("accent-custom"), ink, "自定义主题色", !cover && own, func(b ui.Element) {
+				at = b.Bounds()
+				b.Draw(func(pt *ui.Painter, r ui.Rect) { colorWheel(pt, r) })
+			}) {
+				a.growFromRect("accent", at, at.H/2) // the picker flies out of the wheel
+				draft := base.accent
+				if hex := a.chosenAccent(); hex != "" {
+					draft = ui.Hex(hex)
+				}
+				a.settingsView.accentDraft = accentPick{open: true, color: draft}
+				a.redraw()
+			}
 		})
-		// The app's icon as it runs: a preview of each, the one chosen
-		// ringed. The listener's own asks for a picture, and for another
-		// once it is the one chosen.
-		where := "任务栏"
-		if runtime.GOOS == "darwin" {
-			where = "程序坞"
-		}
-		k.row("应用图标", "Cloudy 开着时"+where+"里的图标，跟着浅色、深色换配色；桌面和开始菜单里的快捷方式不变", func() {
-			dark := c.Theme().Dark
-			ui.Row(c.Key("icons")).Gap(4).AlignItems(ui.Center).Children(func() {
-				for _, l := range iconLooks {
-					on := s.IconLook == l.id
-					var bmp *ui.Bitmap
-					label := "应用图标：" + l.label
-					tip := label
-					if l.id == "custom" {
-						_, bmp = readCustomIcon(a.customIconAt)
-						switch {
-						case bmp == nil:
-							label = "选一张图片做应用图标"
-						case on:
-							label = "换一张图片做应用图标"
-						}
-						tip = label + "\n" + customIconTip
-					} else {
-						bmp = brandBitmap(l.id, dark)
+	})
+	// The app's icon as it runs: a preview of each, the one chosen
+	// ringed. The listener's own asks for a picture, and for another
+	// once it is the one chosen.
+	where := "任务栏"
+	if runtime.GOOS == "darwin" {
+		where = "程序坞"
+	}
+	k.row("应用图标", "Cloudy 开着时"+where+"里的图标，跟着浅色、深色换配色；桌面和开始菜单里的快捷方式不变", func() {
+		dark := c.Theme().Dark
+		ui.Row(c.Key("icons")).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, l := range iconLooks {
+				on := s.IconLook == l.id
+				var bmp *ui.Bitmap
+				label := "应用图标：" + l.label
+				tip := label
+				if l.id == "custom" {
+					_, bmp = readCustomIcon(a.customIconAt)
+					switch {
+					case bmp == nil:
+						label = "选一张图片做应用图标"
+					case on:
+						label = "换一张图片做应用图标"
 					}
-					if a.iconSwatch(c.Key("icon-"+l.id), ink, label, tip, on, bmp) {
-						if l.id == "custom" && (bmp == nil || on) {
-							a.pickCustomIcon()
-							continue
-						}
-						s.IconLook = l.id
-						a.changed()
-					}
+					tip = label + "\n" + customIconTip
+				} else {
+					bmp = brandBitmap(l.id, dark)
 				}
-			})
+				if a.iconSwatch(c.Key("icon-"+l.id), ink, label, tip, on, bmp) {
+					if l.id == "custom" && (bmp == nil || on) {
+						a.pickCustomIcon()
+						continue
+					}
+					s.IconLook = l.id
+					a.changed()
+				}
+			}
 		})
 	})
 }

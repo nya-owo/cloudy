@@ -24,7 +24,7 @@ func TestGlobalGlassRequiresConfirmation(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.settingsView.open, a.settingsView.tab = true, settingsAppearance
 	a.settingsView.materialOpen = true
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := ui.NewTester(a.view, 1000, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	click := func(label string) {
@@ -202,6 +202,13 @@ func TestSettingsCategoryFrames(t *testing.T) {
 			save("播放页-1", settingsNowPlaying, dark, w, 1300, func(a *app) {
 				a.settings.Fog, a.settings.FogStyle, a.settings.Smoke, a.settings.NpCalm = true, "aurora", true, true
 			})
+			save("外观-1", settingsAppearance, dark, w, 1300, func(a *app) { a.settings.GlobalGlass = true })
+			save("外观-2", settingsAppearance, dark, w, 1300, func(a *app) {
+				s := &a.settings
+				s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels, s.BarDocked, s.UIZoom = false, false, false, false, true, 1.3
+			})
+			save("首页与侧栏-1", settingsHome, dark, w, 1300, func(a *app) { a.homePart = partDeck })
+			save("首页与侧栏-2", settingsHome, dark, w, 1300, func(a *app) { a.homePart, a.settings.SidebarSize = partSections, "huge" })
 			page := func(a *app) { a.support.page, a.support.fetched = true, true }
 			save("支持页", settingsAbout, dark, w, 1700, page)
 			save("感谢墙", settingsAbout, dark, w, 860, func(a *app) { page(a); a.support.all = true })

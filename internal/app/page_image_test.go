@@ -333,7 +333,7 @@ func TestPageGalleryRowToggles(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.tab = settingsAppearance
-	tt := ui.NewTester(a.settingsBody, 900, 1400)
+	tt := ui.NewTester(a.settingsBody, 900, 1900)
 	tt.Frame()
 	r, ok := tt.Find("自定义背景")
 	if !ok {

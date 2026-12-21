@@ -287,75 +287,57 @@ func (s *settings) material() int {
 	return -1
 }
 
-// materialThumb paints the picture of a material: a window, its
-// sidebar and its bar.
-func materialThumb(p *ui.Painter, r ui.Rect, kind int, tint ui.Color, dark bool) {
-	base, bar := ui.RGB(236, 236, 239), ui.RGBA(0, 0, 0, 0.1)
-	if dark {
-		base, bar = ui.RGB(42, 42, 46), white.Alpha(0.12)
+// materialNames are the presets, as they are called.
+var materialNames = []string{"纯色", "封面色", "液态玻璃"}
+
+// materialRow chooses the window's material, a preset; 自定义 sets each part
+// of it (materialGroup).
+func (a *app) materialRow(k *settingsKit) {
+	row, desc, now := k.row, "纯色、当前歌曲封面的颜色，或通透的液态玻璃；「自定义材质」可以分别设置每一处", a.settings.material()
+	if now < 0 {
+		row, desc = k.stateRow, "自定义"
 	}
-	main, side := base, base.Mix(ui.RGB(128, 128, 128), 0.1)
-	switch kind {
-	case materialCover:
-		main, side = base.Mix(tint, 0.3), base.Mix(tint, 0.42)
-	case materialGlass:
-		main, side = base.Mix(tint, 0.5), base.Mix(tint, 0.62)
-		bar = white.Alpha(0.3)
-	}
-	p.Fill(r, main, 8)
-	sw := r.W * 0.3
-	p.Fill(ui.Rect{X: r.X, Y: r.Y, W: sw, H: r.H}, side, 8)
-	line := white.Alpha(0.28)
-	if !dark {
-		line = ui.RGBA(0, 0, 0, 0.16)
-	}
-	for i := range 3 {
-		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 10 + float32(i)*9, W: sw - 16 - float32(i)*5, H: 3}, line, 1.5)
-	}
-	pill := ui.Rect{X: r.X + sw + 8, Y: r.Y + r.H - 17, W: r.W - sw - 16, H: 10}
-	p.Fill(pill, bar, 5)
-	if kind == materialGlass {
-		p.Stroke(pill, white.Alpha(0.55), 5, 1)
-	}
+	row("材质", desc, func() {
+		i := max(now, 0)
+		a.segmentedControl(k.c.Key("material"), &i, materialNames, now >= 0, func(i int) {
+			if i != now {
+				a.chooseMaterial(i)
+			}
+		})
+	})
 }
 
-// materialGroup chooses the window's material: a preset, or under
-// 自定义 each part of it.
+// chooseMaterial makes the window of the preset picked.
+func (a *app) chooseMaterial(picked int) {
+	s, sv := &a.settings, &a.settingsView
+	switch picked {
+	case materialGlass:
+		// Asked first, as its switch asks.
+		sv.confirmGlass = true
+		return
+	case materialFlat:
+		s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, false, false, false, false
+		s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
+	case materialCover:
+		s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, true, true, true, true
+		s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
+		a.leavePowerSaver()
+		if a.chosenAccent() != "" {
+			a.toast = "已改用封面色背景，所选主题色将不再显示"
+		}
+	}
+	a.changed()
+}
+
+// materialGroup is what lies behind the window's pages, and each part of its
+// material.
 func (a *app) materialGroup(k *settingsKit) {
 	c, s := k.c, &a.settings
 	sv := &a.settingsView
-	k.group("材质", func() {
-		k.block("材质 纯色 封面色 液态玻璃 玻璃 背景", func() {
-			tint, dark := a.thumbTint(), a.pal.dark
-			picked, ok := a.choiceCards(c, "material-cards", "材质", []string{"纯色", "封面色", "液态玻璃"}, s.material(), 3, func(i int) {
-				ui.Box(c.Key("material")).Height(thumbHeight).Draw(func(p *ui.Painter, r ui.Rect) {
-					materialThumb(p, r, i, tint, dark)
-				})
-			})
-			if !ok || picked == s.material() {
-				return
-			}
-			switch picked {
-			case materialGlass:
-				// Asked first, as its switch asks.
-				sv.confirmGlass = true
-				return
-			case materialFlat:
-				s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, false, false, false, false
-				s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
-			case materialCover:
-				s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, true, true, true, true
-				s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
-				a.leavePowerSaver()
-				if a.chosenAccent() != "" {
-					a.toast = "已改用封面色背景，所选主题色将不再显示"
-				}
-			}
-			a.changed()
-		})
+	k.group("背景", func() {
 		a.pageImageRows(k)
 		open := sv.materialOpen
-		k.opens("material-custom", "自定义材质", "自定义", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
+		k.opens("material-custom", "自定义材质", "自定义材质", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
 			sv.materialOpen = !open
 			a.redraw()
 		})
@@ -508,20 +490,21 @@ func (a *app) materialGroup(k *settingsKit) {
 		k.row("封面上的顶部遮罩", "在有封面的页面顶部铺一层淡淡的底色，让右上角的最小化、关闭按钮看得更清楚", func() {
 			k.toggle("top-veil", "封面上的顶部遮罩", &s.TopVeil, false, nil)
 		})
-		k.row("省电模式", "一键关闭玻璃、封面旋转、微光和动态背景；再关一次恢复原样", func() {
-			on := s.PowerSaver
-			if settingSwitch(c.Key("power-saver"), &on).Label("省电模式").Changed() {
-				a.setPowerSaver(on)
-			}
-		})
 	})
 }
 
 func (a *app) settingsAppearancePage(k *settingsKit) {
 	c, s := k.c, &a.settings
-	a.settingsThemeGroup(k)
+	k.lead("", func() {
+		if k.probe || k.searching {
+			a.themeRows(k)
+			return
+		}
+		a.lookPicture(k)
+		ui.Column(c.Key("look-pane")).Draw(func(p *ui.Painter, r ui.Rect) { a.barFill(p, r, k.ink, barLast) }).Children(func() { a.themeRows(k) })
+	})
 	a.materialGroup(k)
-	k.group("动效", func() {
+	k.group("动效与省电", func() {
 		k.row("界面动画", "精简时只保留淡入淡出", func() {
 			modes := []string{"", "lite", "off"}
 			i := 0
@@ -545,6 +528,12 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 		k.row("封面旋转", "播放时播放栏里的封面像黑胶一样转动", func() {
 			k.toggle("bar-spin", "播放栏封面旋转", &s.BarSpin, false, a.leavePowerSaver)
 		})
+		k.row("省电模式", "一键关闭玻璃、封面旋转、微光和动态背景；再关一次恢复原样", func() {
+			on := s.PowerSaver
+			if settingSwitch(c.Key("power-saver"), &on).Label("省电模式").Changed() {
+				a.setPowerSaver(on)
+			}
+		})
 	})
 	k.group("文字", func() {
 		k.row("界面缩放", "也可以按 Ctrl 加 + 或 - 调整，Ctrl 加 0 恢复", func() {
@@ -558,39 +547,6 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 			})
 		})
 		a.fontRows(c, k)
-	})
-}
-
-func (a *app) settingsHomePage(k *settingsKit) {
-	s := &a.settings
-	if accountExtensions().Discover != nil {
-		a.deckSettings(k)
-	}
-	k.group("侧边栏", func() {
-		a.sideSettings(k)
-		k.rowOf(settingRow{label: "侧边栏大小", desc: "歌单、专辑的封面和文字大小",
-			tip: "拖动侧边栏右边缘可以调整宽度，双击边缘恢复"}, func() {
-			labels := make([]string, len(sidebarSizes))
-			i := 0
-			for j, sz := range sidebarSizes {
-				labels[j] = sz.label
-				if sz.id == s.SidebarSize {
-					i = j
-				}
-			}
-			if k.pick("sidebar-size", "侧边栏大小", &i, labels...) {
-				s.SidebarSize = sidebarSizes[i].id
-				a.changed()
-			}
-		})
-		if accountExtensions().Library != nil {
-			k.row("列出全部歌单", "关闭时每组只列出前 8 个，其余在「我的主页」里", func() {
-				k.toggle("sidebar-all", "侧边栏列出全部歌单", &s.SidebarAll, false, func() { a.mineSidebar.expanded = nil })
-			})
-			k.row("歌单按最近播放排序", "「我喜欢的音乐」固定在最前，其余按在这台电脑上最近播放的先后排列；打开时不能拖动调整顺序", func() {
-				k.toggle("sidebar-recent", "侧边栏歌单按最近播放排序", &s.SidebarRecent, false, nil)
-			})
-		}
 	})
 }
 
