@@ -74,7 +74,7 @@ func (p *Player) streamOf(ctx context.Context, t music.Track, level string) (*St
 	if p.Media == nil {
 		return nil, music.ErrNoSource
 	}
-	st, err := p.Media.Stream(ctx, t.Ref(), level)
+	st, err := p.Media.Stream(music.WithTracks(ctx, t), t.Ref(), level)
 	if err != nil {
 		return nil, sourceErr(ctx, err)
 	}

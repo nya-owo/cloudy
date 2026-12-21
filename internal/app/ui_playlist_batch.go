@@ -158,7 +158,7 @@ func (a *app) setLikedAll(tracks []music.Track, like bool) {
 				return
 			default:
 			}
-			if err := likeSong(id, like); err != nil {
+			if err := likeSong(edits[id].track, like); err != nil {
 				failed++
 				reason = cmp.Or(refusal(err), reason)
 				a.post(func() {
@@ -560,14 +560,14 @@ func (a *app) songsBar(c *ui.Context, tracks []music.Track, liked bool, foregrou
 			// The choice stays until the songs are deleted.
 			a.confirmCloudDelete(a.chosenOf(tracks))
 		case canRemove && remove.Clicked():
-			ids := make([]music.Ref, 0, chosenN)
+			songs := make([]music.Track, 0, chosenN)
 			for _, tr := range a.chosenOf(tracks) {
 				if !tr.IsEpisode() {
-					ids = append(ids, tr.Ref())
+					songs = append(songs, tr)
 				}
 			}
 			a.growFrom("playlist-delete", remove, 999)
-			a.deleting = deleteDialog{open: true, id: pid, songs: ids, gen: a.accountGen}
+			a.deleting = deleteDialog{open: true, id: pid, songs: songs, gen: a.accountGen}
 		}
 		if pillButton(c.Key("batch-cancel"), nil, "取消", pal.hover.Over(pal.bg), pal.text).Clicked() {
 			a.cancelBatch()

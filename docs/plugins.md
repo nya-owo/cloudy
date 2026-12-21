@@ -209,11 +209,11 @@ These are mygo-music's, with the same names and parameters.
 | `liked` | `offset` | `Page` |
 | `recent` | | `Track[]` |
 | `isLiked` | `ids` | `{ [id]: boolean }` |
-| `like`, `likeEpisode` | `id`, `on` | |
+| `like`, `likeEpisode` | `id`, `on`, for `like` optional `extra` | |
 | `createPlaylist` | `name` | `Playlist` |
 | `renamePlaylist` | `id`, `name` | |
 | `deletePlaylist` | `id` | |
-| `addToPlaylist`, `removeFromPlaylist` | `id`, `trackIds` | |
+| `addToPlaylist`, `removeFromPlaylist` | `id`, `trackIds`, optional `extras` | |
 | `movePlaylistTrack` | `id`, `from`, `to` | |
 | `savePlaylist`, `saveAlbum`, `followArtist`, `subscribeShow` | `id`, `on` | |
 | `savedAlbums` | `offset` | `AlbumList` |
@@ -224,9 +224,9 @@ These are mygo-music's, with the same names and parameters.
 | `comments` | `trackId`, `offset` | `CommentPage` |
 | `likeComment` | `trackId`, `commentId`, `on` | |
 | `postComment` | `trackId`, `text` | `Comment` |
-| `lyrics` | `id` | `Lyrics` |
-| `played` | `id` | |
-| `stream` | `id`, `quality`, optional `avoid` (array of hostnames that served corrupt copies) | `Stream`, optionally with `md5` (MD5 of the entire audio file as 32 hexadecimal digits) |
+| `lyrics` | `id`, optional `extra` | `Lyrics` |
+| `played` | `id`, optional `extra` | |
+| `stream` | `id`, `quality`, optional `extra`, optional `avoid` (array of hostnames that served corrupt copies) | `Stream`, optionally with `md5` (MD5 of the entire audio file as 32 hexadecimal digits) |
 | `home`, `browse` | `page` for browse only | `Browse` (mygo-music's; Cloudy shows its own pages for a plugin of `discover`) |
 
 Cloudy doesn't play remote sources (`playback: "remote"`, the `remote*`
@@ -333,7 +333,7 @@ mean:
 | | `end` | `play`, `seconds`, `ended` | |
 | `listening` | `weekMinutes` | `start` (Unix ms of the week's Sunday, Beijing), `current` | `{ days: number[7], ok: boolean }` |
 | | `listens` | `cursor`, `size` | `{ listens: Listen[], next: string }` |
-| `download` | `stream` | `id`, `quality` | `Stream` |
+| `download` | `stream` | `id`, `quality`, optional `extra` | `Stream` |
 | `recognize` | `match` | `pcm` (base64 little-endian float32 mono samples), `rate` (Hz), or `fingerprint` and `duration` (seconds) with `fingerprintNCM1` | `Recognized[]` |
 | `messages` | `conversations` | `offset` | `ConversationsPage` |
 | | `history` | `user`, `before` | `HistoryPage` |
@@ -395,6 +395,11 @@ with.
 - **`extra`** of a track or playlist is the plugin's own JSON, which Cloudy
   keeps with it and gives back as it was. What only the plugin needs
   (prices, rights, flags) goes there, not into fields of its own.
+  `stream`, `lyrics`, `like`, `played` and `download.stream` get the song's
+  as `extra`; `addToPlaylist` and `removeFromPlaylist` get `extras`, those
+  of the songs by their ID. It only saves looking a song up: a song may
+  come without it (one from a link, or kept from before the plugin gave
+  any), or with an old one, so be able to do the call by `id` alone.
 - **Playing a song isn't leave to save it.** Cloudy downloads only a
   plugin's tracks of `download`, by what `download.stream` answers. Without
   the group, a plugin's songs play and aren't saved.

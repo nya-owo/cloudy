@@ -59,7 +59,7 @@ var tagDownload = func(item download.Item) bool {
 		}
 	}
 	if tr.Source != music.Local {
-		if l, err := sourceLyrics(tr.Ref()); err == nil && l.LRC != "" {
+		if l, err := sourceLyrics(tr); err == nil && l.LRC != "" {
 			tags.Lyrics = l.LRC
 			os.WriteFile(download.LyricsPath(item.Path), []byte(l.LRC), 0o644)
 		}

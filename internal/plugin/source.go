@@ -20,6 +20,23 @@ import (
 
 type args map[string]any
 
+// withExtra adds to a call about track id the extra the plugin gave with
+// it, where ctx carries it (music.WithTracks).
+func (a args) withExtra(ctx context.Context, id string) args {
+	if x, ok := music.ExtrasOf(ctx, id)[id]; ok {
+		a["extra"] = x
+	}
+	return a
+}
+
+// withExtras is withExtra for a call about several tracks, by their ID.
+func (a args) withExtras(ctx context.Context, ids []string) args {
+	if x := music.ExtrasOf(ctx, ids...); x != nil {
+		a["extras"] = x
+	}
+	return a
+}
+
 func (p *Plugin) Info() music.Info {
 	m := p.manifest
 	q := m.Cloudy.Qualities
@@ -131,7 +148,7 @@ func (s *Plugin) IsLiked(ctx context.Context, ids []string) (map[string]bool, er
 }
 
 func (s *Plugin) Like(ctx context.Context, id string, on bool) error {
-	return s.callContext(ctx, "like", args{"id": id, "on": on}, nil)
+	return s.callContext(ctx, "like", args{"id": id, "on": on}.withExtra(ctx, id), nil)
 }
 
 func (s *Plugin) LikeEpisode(ctx context.Context, id string, on bool) error {
@@ -151,11 +168,11 @@ func (s *Plugin) DeletePlaylist(ctx context.Context, id string) error {
 }
 
 func (s *Plugin) AddToPlaylist(ctx context.Context, id string, trackIDs []string) error {
-	return s.callContext(ctx, "addToPlaylist", args{"id": id, "trackIds": trackIDs}, nil)
+	return s.callContext(ctx, "addToPlaylist", args{"id": id, "trackIds": trackIDs}.withExtras(ctx, trackIDs), nil)
 }
 
 func (s *Plugin) RemoveFromPlaylist(ctx context.Context, id string, trackIDs []string) error {
-	return s.callContext(ctx, "removeFromPlaylist", args{"id": id, "trackIds": trackIDs}, nil)
+	return s.callContext(ctx, "removeFromPlaylist", args{"id": id, "trackIds": trackIDs}.withExtras(ctx, trackIDs), nil)
 }
 
 func (s *Plugin) SavePlaylist(ctx context.Context, id string, on bool) error {
@@ -207,15 +224,15 @@ func (s *Plugin) PostComment(ctx context.Context, trackID, text string) (*music.
 }
 
 func (s *Plugin) Lyrics(ctx context.Context, id string) (*music.Lyrics, error) {
-	return result[*music.Lyrics](ctx, s, "lyrics", args{"id": id})
+	return result[*music.Lyrics](ctx, s, "lyrics", args{"id": id}.withExtra(ctx, id))
 }
 
 func (s *Plugin) Played(ctx context.Context, t music.Track) error {
-	return s.callContext(ctx, "played", args{"id": t.ID}, nil)
+	return s.callContext(ctx, "played", args{"id": t.ID}.withExtra(music.WithTracks(ctx, t), t.ID), nil)
 }
 
 func (s *Plugin) Stream(ctx context.Context, id, quality string) (*music.Stream, error) {
-	params := args{"id": id, "quality": quality}
+	params := args{"id": id, "quality": quality}.withExtra(ctx, id)
 	if hosts := music.StreamAvoid(ctx); len(hosts) > 0 {
 		params["avoid"] = hosts
 	}
@@ -490,7 +507,7 @@ func (s listening) Listens(ctx context.Context, cursor string, size int) ([]musi
 type download struct{ *Plugin }
 
 func (s download) Stream(ctx context.Context, id, quality string) (*music.Stream, error) {
-	return s.Plugin.stream(ctx, "cloudy.download.stream", args{"id": id, "quality": quality})
+	return s.Plugin.stream(ctx, "cloudy.download.stream", args{"id": id, "quality": quality}.withExtra(ctx, id))
 }
 
 type recognize struct{ *Plugin }

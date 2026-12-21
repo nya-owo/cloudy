@@ -200,7 +200,7 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 	if src == nil {
 		return File{}, fmt.Errorf("这个音源不允许下载")
 	}
-	st, err := src.Stream(ctx, tr.ID, level)
+	st, err := src.Stream(music.WithTracks(ctx, tr), tr.ID, level)
 	if err != nil {
 		return File{}, err
 	}

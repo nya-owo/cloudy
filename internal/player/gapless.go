@@ -272,10 +272,10 @@ func (p *Player) fetchLyrics(t music.Track) ([]lyrics.Line, error) {
 	if p.Media == nil {
 		return FetchLyrics(t, nil)
 	}
-	return FetchLyrics(t, func(ref music.Ref) (*music.Lyrics, error) {
+	return FetchLyrics(t, func(t music.Track) (*music.Lyrics, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), lyricsTimeout)
 		defer cancel()
-		return p.Media.Lyrics(ctx, ref)
+		return p.Media.Lyrics(music.WithTracks(ctx, t), t.Ref())
 	})
 }
 
@@ -288,14 +288,14 @@ const lyricsTimeout = 5 * time.Second
 // has only the .lrc beside it, if any, or those written into it, which is
 // also what a downloaded song falls back to offline, or when NetEase has
 // none. The error is of's, where nothing else has any.
-func FetchLyrics(t music.Track, of func(music.Ref) (*music.Lyrics, error)) ([]lyrics.Line, error) {
+func FetchLyrics(t music.Track, of func(music.Track) (*music.Lyrics, error)) ([]lyrics.Line, error) {
 	if lines := ownLyrics(t); len(lines) > 0 {
 		return lines, nil
 	}
 	var err error
 	if online(t) && of != nil {
 		var got *music.Lyrics
-		if got, err = of(t.Ref()); err == nil {
+		if got, err = of(t); err == nil {
 			if lines := lyrics.FromSource(got); len(lines) > 0 {
 				return lines, nil
 			}

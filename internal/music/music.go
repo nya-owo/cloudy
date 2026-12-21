@@ -113,7 +113,8 @@ type Track struct {
 	// listener's own file. Cloudy's alone: a source's answer can't set it.
 	LocalPath string `json:"-"`
 
-	// Extra is the source's own, kept and given back to it as it was.
+	// Extra is the source's own, kept and given back to it as it was in the
+	// calls about the track (WithTracks).
 	Extra json.RawMessage `json:"extra,omitempty"`
 }
 

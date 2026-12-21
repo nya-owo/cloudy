@@ -99,7 +99,7 @@ func (a *app) flushLike(id music.Ref, e *likeEdit, now time.Time) {
 	a.likeNext = now.Add(likeRequestGap)
 	gen, like := a.accountGen, e.desired
 	go func() {
-		err := likeSong(id, like)
+		err := likeSong(e.track, like)
 		a.post(func() {
 			if a.likeEdits[id] == e {
 				a.likeAnswered(gen, id, like, err)

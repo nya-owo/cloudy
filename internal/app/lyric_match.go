@@ -99,7 +99,7 @@ func matchAt(ctx context.Context, p *plugin.Plugin, q songmatch.Query) ([]lyrics
 	if err != nil || match.Confidence != songmatch.Sure || match.Track == nil {
 		return nil, err
 	}
-	l, err := p.Lyrics(ctx, match.Track.ID)
+	l, err := p.Lyrics(music.WithTracks(ctx, *match.Track), match.Track.ID)
 	if err != nil {
 		return nil, err
 	}

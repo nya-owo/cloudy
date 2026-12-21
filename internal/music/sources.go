@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sync"
 )
@@ -68,6 +69,39 @@ func WithStreamAvoid(ctx context.Context, hosts []string) context.Context {
 func StreamAvoid(ctx context.Context) []string {
 	hosts, _ := ctx.Value(avoidKey{}).([]string)
 	return hosts
+}
+
+type extraKey struct{}
+
+// WithTracks carries what their source keeps with tracks (Track.Extra) to a
+// call that names them by ID, for the source to have it back.
+func WithTracks(ctx context.Context, tracks ...Track) context.Context {
+	extras := map[string]json.RawMessage{}
+	for _, t := range tracks {
+		if t.ID != "" && len(t.Extra) > 0 {
+			extras[t.ID] = t.Extra
+		}
+	}
+	if len(extras) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, extraKey{}, extras)
+}
+
+// ExtrasOf are the Extra that ctx carries of the tracks ids, by their ID:
+// nil for none.
+func ExtrasOf(ctx context.Context, ids ...string) map[string]json.RawMessage {
+	extras, _ := ctx.Value(extraKey{}).(map[string]json.RawMessage)
+	var out map[string]json.RawMessage
+	for _, id := range ids {
+		if x := extras[id]; len(x) > 0 {
+			if out == nil {
+				out = map[string]json.RawMessage{}
+			}
+			out[id] = x
+		}
+	}
+	return out
 }
 
 // Stream asks ref's source for its stream at quality.
