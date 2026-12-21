@@ -55,6 +55,7 @@ var (
 type loginMotion struct {
 	scene   string    // what the side shows
 	sceneAt time.Time // since when
+	scanAt  time.Time // when the code was scanned, or signed in straight from waiting
 	rows    map[string]int
 	panel   ui.Rect // the window, laid out last
 	tile    ui.Rect // the code's tile, laid out last
@@ -198,6 +199,9 @@ func (a *app) loginSee(c *ui.Context, side ui.Element, scene string) {
 		if m.scene != "" && a.motion != motionOff && !strings.HasSuffix(scene, ":done") {
 			m.sceneAt = now
 		}
+		if strings.HasSuffix(scene, ":scanned") || strings.HasSuffix(scene, ":done") && !strings.HasSuffix(m.scene, ":scanned") {
+			m.scanAt = now
+		}
 		m.scene = scene
 		if !strings.HasSuffix(scene, ":scanned") && !strings.HasSuffix(scene, ":done") {
 			m.filled = false
@@ -238,7 +242,7 @@ func (a *app) loginTileMotion(c *ui.Context, tile ui.Element, id string, scanned
 	surface := colorSurface(a.sourceColor(id))
 	k := float32(1)
 	if a.motion == motionFull {
-		k = part(c.Now().Sub(m.sceneAt), fillAfter, fillAfter+loginFill, easeOutQuint)
+		k = part(c.Now().Sub(m.scanAt), fillAfter, fillAfter+loginFill, easeOutQuint)
 		if k < 1 {
 			c.AnimationFrame()
 		}
@@ -411,24 +415,31 @@ func (a *app) loginDoneView(c *ui.Context) {
 	words := 1 - part(g, doneLeave, doneLeave+140*time.Millisecond, smoothstep01)
 	light := 0.16 * part(g, 0, 110*time.Millisecond, smoothstep01) * (1 - part(g, 320*time.Millisecond, doneFlood, smoothstep01))
 
-	flood := ui.Box(c.Key("login-flood")).Absolute().PassThrough().Opacity(shown)
+	// The round grows in the window's own corners, which hold it as it
+	// reaches them: never a square corner for a frame.
+	corners := ui.Box(c.Key("login-flood-in")).Absolute().Left(0).Top(0).Size(pw, ph).Radius(26).Clip().PassThrough().Opacity(shown)
 	left, top := cx-rad, cy-rad
 	if front >= 1 {
 		left, top = 0, 0
-		flood.Left(0).Top(0).Size(pw, ph).Radius(26).Clip()
-	} else {
-		flood.Left(left).Top(top).Size(2*rad, 2*rad).Radius(rad).Clip()
 	}
-	flood.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if light <= 0 || front >= 1 {
-			return
+	corners.Children(func() {
+		flood := ui.Box(c.Key("login-flood")).Absolute().PassThrough()
+		if front >= 1 {
+			flood.Left(0).Top(0).Size(pw, ph)
+		} else {
+			flood.Left(left).Top(top).Size(2*rad, 2*rad).Radius(rad).Clip()
 		}
-		in := max(rad-11, 0)
-		p.Stroke(ui.Rect{X: r.X + r.W/2 - in, Y: r.Y + r.H/2 - in, W: 2 * in, H: 2 * in}, white.Alpha(light), in, 18)
-	})
-	flood.Children(func() {
-		ui.Box(c).Absolute().Left(-left).Top(-top).Size(pw, ph).LinearGradient(colorSurface(d.color)).TextColor(white).Children(func() {
-			a.loginDoneFace(c, g, words, cy, ph)
+		flood.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if light <= 0 || front >= 1 {
+				return
+			}
+			in := max(rad-11, 0)
+			p.Stroke(ui.Rect{X: r.X + r.W/2 - in, Y: r.Y + r.H/2 - in, W: 2 * in, H: 2 * in}, white.Alpha(light), in, 18)
+		})
+		flood.Children(func() {
+			ui.Box(c).Absolute().Left(-left).Top(-top).Size(pw, ph).LinearGradient(colorSurface(d.color)).TextColor(white).Children(func() {
+				a.loginDoneFace(c, g, words, cy, ph)
+			})
 		})
 	})
 }
@@ -676,7 +687,7 @@ func (a *app) scannedFace(c *ui.Context, picture, name string) {
 		if !a.lm.filled {
 			return
 		}
-		t := c.Now().Sub(a.lm.sceneAt) - fillAfter
+		t := c.Now().Sub(a.lm.scanAt) - fillAfter
 		k := part(t, 120*time.Millisecond, 520*time.Millisecond, easeOutQuint)
 		if k < 1 {
 			c.AnimationFrame()

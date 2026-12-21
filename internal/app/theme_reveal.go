@@ -35,6 +35,7 @@ type themeReveal struct {
 // How long the round takes to cover the window, and the crossfade.
 const (
 	revealGrow = 460 * time.Millisecond
+	revealMain = 900 * time.Millisecond // the main source's, across the whole window from its foot: calmer
 	revealFade = 180 * time.Millisecond
 )
 
@@ -117,6 +118,9 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 		return
 	}
 	span := revealGrow
+	if r.other {
+		span = revealMain
+	}
 	if r.lite {
 		span = revealFade
 	}
@@ -139,6 +143,9 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 		k = 1 - (1-t)*(1-t)
 	}
 	grow := 1 - (1-t)*(1-t)*(1-t) // quick at first, settling at the far corner
+	if r.other {
+		grow = easeInOutCubic(t) // gathering, then settling: what the window shows changes whole
+	}
 	o := ui.Point{X: r.origin.X - box.X, Y: r.origin.Y - box.Y}
 	far := float32(0)
 	for _, corner := range [4]ui.Point{{}, {X: box.W}, {Y: box.H}, {X: box.W, Y: box.H}} {
