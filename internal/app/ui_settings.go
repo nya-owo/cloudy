@@ -766,6 +766,14 @@ func (k *settingsKit) choose(key, label, chosen string, labels []string, pick fu
 	}
 }
 
+// chooseLevel is choose for NetEase's levels, those that need a membership
+// marked: a plugin's 无损 is no business of 黑胶 VIP's.
+func (k *settingsKit) chooseLevel(key, label, chosen string, labels []string, pick func(i int)) {
+	k.a.selectNeeds = true
+	defer func() { k.a.selectNeeds = false }()
+	k.choose(key, label, chosen, labels, pick)
+}
+
 // toggle is the switch of a setting, calling then as it changes.
 func (k *settingsKit) toggle(key, label string, on *bool, disabled bool, then func()) {
 	if settingSwitch(k.c.Key(key), on).Label(label).Disabled(disabled).Changed() {
@@ -1196,11 +1204,34 @@ func (a *app) settingSlider(c *ui.Context, label string, v *float64, on bool, in
 // searching reports whether the settings show what a search found.
 func (v *settingsView) searching() bool { return strings.TrimSpace(v.query) != "" }
 
-// qualityFor is the level to stream source's songs at: the account
-// source's as 播放音质 says, another's as its own row says, or the middle
-// of the levels it offers until the listener picks one.
+// neteaseLevels says whether source's songs play at NetEase's levels, by
+// Settings.Quality: its own, and those of no other source.
+func neteaseLevels(source string) bool {
+	return source == music.NetEase || source == music.Local || source == ""
+}
+
+// levelsOf are the levels source's songs may play at, the lowest first, as
+// it names them: none for a source not installed, or that streams nothing.
+func levelsOf(source string) []music.Quality {
+	if neteaseLevels(source) {
+		qs := make([]music.Quality, len(qualityLevels))
+		for i, q := range qualityLevels {
+			qs[i] = music.Quality{ID: q.level, Label: q.label}
+		}
+		return qs
+	}
+	src, err := sources.Of(music.Ref{Source: source})
+	if err != nil || !src.Can("stream") {
+		return nil
+	}
+	return src.Info().Qualities
+}
+
+// qualityFor is the level to stream source's songs at: the one the listener
+// picked for it, or for a source other than NetEase the middle of the
+// levels it offers until they do.
 func (a *app) qualityFor(source string) string {
-	if source == music.NetEase || source == music.Local || source == "" {
+	if neteaseLevels(source) {
 		return a.settings.Quality
 	}
 	if q := a.settings.SourceQuality[source]; q != "" {

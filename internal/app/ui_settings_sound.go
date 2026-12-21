@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -209,58 +210,48 @@ func (q qualityChoice) now() string {
 
 // qualitySources are those there are, the account's first.
 func (a *app) qualitySources() []qualityChoice {
-	s := &a.settings
 	var out []qualityChoice
-	if installedSource(accountSource()) {
-		q := qualityChoice{name: accountSourceName(), chosen: 2, pick: func(i int) {
-			if why := a.levelLocked(qualityLevels[i].level); why != "" {
-				a.toast = why
-				return
+	add := func(info music.Info) {
+		levels, netease := levelsOf(info.ID), info.ID == music.NetEase
+		if len(levels) == 0 {
+			return
+		}
+		q := qualityChoice{name: info.Name, chosen: -1, pick: func(i int) {
+			if netease {
+				if why := a.levelLocked(levels[i].ID); why != "" {
+					a.toast = why
+					return
+				}
 			}
-			a.setQuality(qualityLevels[i].level)
+			a.setQuality(info.ID, levels[i].ID)
 		}}
-		for i, l := range qualityLevels {
-			q.labels = append(q.labels, l.label)
-			need := levelNeeds(l.level)
-			if need != "" {
-				need = "黑胶 " + need
-			}
-			q.needs = append(q.needs, need)
-			if l.level == s.Quality {
-				q.chosen = i
-			}
+		if netease {
+			q.chosen = 2 // what an unknown level plays as
 		}
-		out = append(out, q)
-	}
-	for _, src := range sources.All() {
-		info := src.Info()
-		if info.ID == music.NetEase || len(info.Qualities) == 0 || !src.Can("stream") {
-			continue
-		}
-		q := qualityChoice{name: info.Name, chosen: -1, pick: func(i int) { a.setSourceQuality(info.ID, info.Qualities[i].ID) }}
 		now := a.qualityFor(info.ID)
-		for i, l := range info.Qualities {
-			q.labels, q.needs = append(q.labels, l.Label), append(q.needs, "")
+		for i, l := range levels {
+			need := ""
+			if netease {
+				if need = levelNeeds(l.ID); need != "" {
+					need = "黑胶 " + need
+				}
+			}
+			q.labels, q.needs = append(q.labels, l.Label), append(q.needs, need)
 			if l.ID == now {
 				q.chosen = i
 			}
 		}
 		out = append(out, q)
 	}
+	if src, err := sources.Of(music.Ref{Source: accountSource()}); err == nil {
+		add(src.Info())
+	}
+	for _, src := range sources.All() {
+		if info := src.Info(); info.ID != accountSource() {
+			add(info)
+		}
+	}
 	return out
-}
-
-// setSourceQuality plays source's songs at level from now on.
-func (a *app) setSourceQuality(source, level string) {
-	s := &a.settings
-	if s.SourceQuality == nil {
-		s.SourceQuality = map[string]string{}
-	}
-	s.SourceQuality[source] = level
-	a.changed()
-	if t := a.pl.Current(); t != nil && t.Source == source {
-		a.pl.Requality()
-	}
 }
 
 // qualityLadder is a source's levels as steps, each to choose.
@@ -575,7 +566,11 @@ func (a *app) soundRows(k *settingsKit) {
 				chosen = q.labels[q.chosen]
 			}
 			k.row(label, "切换后立即生效；会员不够时，播放所能播放的最高音质", func() {
-				k.choose(fmt.Sprint("quality-", i), label, chosen, q.labels, q.pick)
+				choose := k.choose
+				if slices.ContainsFunc(q.needs, func(need string) bool { return need != "" }) {
+					choose = k.chooseLevel
+				}
+				choose(fmt.Sprint("quality-", i), label, chosen, q.labels, q.pick)
 			})
 		}
 		k.row("音量均衡", "按音源提供的响度调整音量，让每首歌听起来一样响", func() { a.normalizeSwitch(k) })

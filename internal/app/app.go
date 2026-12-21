@@ -347,6 +347,7 @@ type app struct {
 	keepRow               int                // the row of trackList to show at the top, coming back, or 0
 	dlLayout              downloadLayoutView // the settings' rows of how downloads are laid out
 	selectPlain           bool               // paneSelect is a value and its ⌄, as the settings' rows have it
+	selectNeeds           bool               // paneSelect marks the levels that need NetEase's membership
 	localFiles            atomic.Value       // the listener's files the player plays songs from (local_match.go)
 	plView                plView             // how the playlist open is searched and sorted
 	headGone              float32            // how far the page's header has scrolled away

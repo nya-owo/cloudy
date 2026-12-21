@@ -575,7 +575,7 @@ func (a *app) pumpDownload() {
 		return
 	}
 	tr, _ := q.next()
-	level, layout := a.downloadLevel(), a.downloadLayout()
+	level, layout := a.downloadLevel(tr.Source), a.downloadLayout()
 	q.run(tr, a.post, a.postQuiet(a.downloadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
 		item, err := fetchDownload(ctx, tr, level, dir, layout, progress)
 		if err == nil {

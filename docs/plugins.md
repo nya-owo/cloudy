@@ -50,8 +50,9 @@ Everything but `cloudy` and `color` is mygo-music's manifest. `color`, optional,
 - `qualities` are the levels of audio the plugin offers, the lowest first.
   设置 › 播放 has a row of the plugin's own for them, `<name>音质`, showing
   their labels; `stream` gets the chosen one's `id` as `quality`, the middle
-  one until the listener picks. The account source (NetEase) has 播放音质
-  instead. Without `qualities`, mygo-music's `standard`, `high` and
+  one until the listener picks. The main source's row is 播放音质 instead.
+  They are also 音质 in the menu of a song of the plugin's that plays, and
+  the level its songs download at. Without `qualities`, mygo-music's `standard`, `high` and
   `lossless`.
 - `services` are the host services below the plugin uses. Cloudy gives a
   plugin only those it names.

@@ -27,8 +27,12 @@ var downloadLevels = []struct {
 	{"jymaster", "超清母带"},
 }
 
-// downloadLevel is the level songs download at.
-func (a *app) downloadLevel() string {
+// downloadLevel is the level source's songs download at: 下载音质 names
+// NetEase's levels, so another source's come at the level they play at.
+func (a *app) downloadLevel(source string) string {
+	if !neteaseLevels(source) {
+		return a.qualityFor(source)
+	}
 	level := a.settings.DownloadQuality
 	if level == "" {
 		level = a.settings.Quality

@@ -254,7 +254,11 @@ func (a *app) songMenuLabeled(c *ui.Context, tr *music.Track, onDark bool, size 
 		// The details of what plays, which the sound effects shape too.
 		fx := menuAction{label: "音效", icon: iconWave, note: a.effectsNote(), do: a.openEffects}
 		// 下一首播放, or 再听一遍, under 音质 (the user, 2026-12-03).
-		first := append([]menuAction{fx, a.qualityAction(tr)}, a.nextActions(*tr)...)
+		first := []menuAction{fx}
+		if q := a.qualityAction(tr); len(q.sub[0]) > 1 {
+			first = append(first, q)
+		}
+		first = append(first, a.nextActions(*tr)...)
 		groups := append([][]menuAction{first}, extra...)
 		a.menuBelow(b, onDark, append(groups, a.songActionsNext(tr, music.Ref{}, false)...), a.songHead(tr))
 	}
@@ -292,24 +296,27 @@ func (a *app) songContext(el ui.Element, tr *music.Track, pid music.Ref) {
 	a.contextMenu(el, false, func() [][]menuAction { return a.songActions(tr, pid) }, a.songHead(tr))
 }
 
-// qualityAction is 音质 in the menu of tr, what plays: its levels, the one
-// chosen checked, each taking at once (#60). A song of the listener's cloud
-// drive streams as uploaded whatever their membership, so nothing of it is
-// locked or tagged (#253).
+// qualityAction is 音质 in the menu of tr, what plays: the levels of its own
+// source, the one chosen checked, each taking at once (#60). A song of the
+// listener's cloud drive streams as uploaded whatever their membership, so
+// nothing of it is locked or tagged (#253).
 func (a *app) qualityAction(tr *music.Track) menuAction {
-	cloud := tr != nil && tr.HasBadge(music.BadgeCloud)
+	source, cloud := "", false
+	if tr != nil {
+		source, cloud = tr.Source, tr.HasBadge(music.BadgeCloud)
+	}
+	now, note := a.qualityFor(source), ""
 	var levels []menuAction
-	note := ""
-	for _, q := range qualityLevels {
-		on := q.level == a.settings.Quality
+	for _, q := range levelsOf(source) {
+		on := q.ID == now
 		if on {
-			note = qualityShort(q.label)
+			note = qualityShort(q.Label)
 		}
-		tag, locked := levelNeeds(q.level), a.levelLocked(q.level)
-		if cloud {
-			tag, locked = "", ""
+		act := menuAction{label: q.Label, checked: on, do: func() { a.setQuality(source, q.ID) }}
+		if neteaseLevels(source) && !cloud {
+			act.tag, act.locked = levelNeeds(q.ID), a.levelLocked(q.ID)
 		}
-		levels = append(levels, menuAction{label: q.label, checked: on, tag: tag, locked: locked, do: func() { a.setQuality(q.level) }})
+		levels = append(levels, act)
 	}
 	return menuAction{label: "音质", icon: iconHeadset, note: note, sub: [][]menuAction{levels}}
 }
@@ -323,18 +330,33 @@ func qualityShort(label string) string {
 	return label
 }
 
-// setQuality streams at level from now on, what plays too, again from
-// where it is.
-func (a *app) setQuality(level string) {
-	if level == a.settings.Quality {
+// setQuality streams source's songs at level from now on, what plays too if
+// it is one of them, again from where it is.
+func (a *app) setQuality(source, level string) {
+	if level == a.qualityFor(source) {
 		return
 	}
-	a.settings.Quality = level
+	if neteaseLevels(source) {
+		a.settings.Quality = level
+	} else {
+		if a.settings.SourceQuality == nil {
+			a.settings.SourceQuality = map[string]string{}
+		}
+		a.settings.SourceQuality[source] = level
+	}
 	a.changed()
-	a.pl.Requality()
-	for _, q := range qualityLevels {
-		if q.level == level {
-			a.toast = "已切换为" + qualityShort(q.label) + "音质"
+	if t := a.pl.Current(); t != nil && (t.Source == source || neteaseLevels(t.Source) && neteaseLevels(source)) {
+		a.pl.Requality()
+	}
+	for _, q := range levelsOf(source) {
+		if q.ID != level {
+			continue
+		}
+		if neteaseLevels(source) {
+			a.toast = "已切换为" + qualityShort(q.Label) + "音质"
+		} else {
+			// A plugin's label may end in 音质 or 品质 itself.
+			a.toast = "音质已切换为" + qualityShort(q.Label)
 		}
 	}
 }

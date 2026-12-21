@@ -118,10 +118,11 @@ func svip(m music.MemberPlan) bool { return m.Name == "黑胶SVIP" }
 
 // levelLocked reports why level is of no use to who listens, or "": a
 // lossless level needs 黑胶VIP or SVIP and 超清母带 SVIP, so none of them
-// signed out. Signed in, it waits for NetEase to say what they hold.
+// signed out. Signed in, it waits for NetEase to say what they hold. With
+// another main source, whose account a.profile is, nothing is known of it.
 func (a *app) levelLocked(level string) string {
 	need := levelNeeds(level)
-	if need == "" {
+	if need == "" || accountSource() != music.NetEase {
 		return ""
 	}
 	name := "黑胶 VIP"

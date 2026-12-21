@@ -613,6 +613,10 @@ func (a *app) valueSelect(c *ui.Context, label string, selected *string, options
 // family, if given, is the font each option is shown in.
 func (a *app) paneSelect(c *ui.Context, label string, selected *string, options []string, family ...func(option string) string) bool {
 	before := *selected
+	needs := func(option string) {}
+	if a.selectNeeds {
+		needs = func(option string) { needsTag(c, option) }
+	}
 	font := func(e ui.Element, option string) {
 		if len(family) > 0 {
 			e.Font(family[0](option))
@@ -637,7 +641,7 @@ func (a *app) paneSelect(c *ui.Context, label string, selected *string, options 
 		sel.Trigger.MinWidth(0).MaxWidth(320).Height(32).PaddingX(10).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(label).Tooltip(*selected).
 			Background(sel.Trigger.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond})).Children(func() {
 			font(ui.Text(c, *selected).FontSize(14).SingleLine().Shrink(1).MinWidth(0).TextColor(ink.muted), *selected)
-			needsTag(c, *selected)
+			needs(*selected)
 			ui.Icon(c, iconDown).Size(12, 12).Shrink(0).TextColor(ink.faint).Rotate(sel.Trigger.AnimateTo("turn", turn, motionHover))
 		})
 	} else {
@@ -648,7 +652,7 @@ func (a *app) paneSelect(c *ui.Context, label string, selected *string, options 
 		sel.Trigger.MinWidth(112).MaxWidth(220).Height(32).PaddingX(14).Gap(8).Radius(999).Border(0.5, ink.line).AlignItems(ui.Center).FocusRing(false).Label(label).
 			Background(sel.Trigger.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond})).Children(func() {
 			font(ui.Text(c, *selected).FontSize(13).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(ink.text), *selected)
-			needsTag(c, *selected)
+			needs(*selected)
 			ui.Icon(c, iconUpDown).Size(13, 13).Shrink(0).TextColor(ink.faint)
 		})
 	}
@@ -667,7 +671,7 @@ func (a *app) paneSelect(c *ui.Context, label string, selected *string, options 
 					row := item(o).Height(rowH).PaddingX(10).Gap(8).Radius(14).AlignItems(ui.Center)
 					row.Children(func() {
 						font(ui.Text(c, o).FontSize(13).SingleLine().Grow(1).Shrink(1).MinWidth(0), o)
-						needsTag(c, o)
+						needs(o)
 						if o == *selected {
 							ui.Icon(c, iconCheck).Size(14, 14).Shrink(0).TextColor(a.pal.accent)
 						}

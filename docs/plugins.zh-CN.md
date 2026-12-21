@@ -51,7 +51,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `api`：这份规范的版本，现在是 1。Cloudy 只加载它认识的 `api`；更新的版本表示插件需要更新的 Cloudy。
 - `minVersion`：插件能用的最旧的 Cloudy 版本。
 - `extensions`：插件实现了下面哪些扩展组，以及写的是每组的哪个版本。插件有某个组、而且版本是 Cloudy 认识的，Cloudy 才显示这个组对应的页面和按钮。
-- `qualities`：插件提供的音质，从低到高排。设置 › 播放 里会有这个插件自己的一行「〈插件名〉音质」，按 `label` 显示；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。账号音源（网易云）用的是「播放音质」那一行。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
+- `qualities`：插件提供的音质，从低到高排。设置 › 播放 里会有这个插件自己的一行「〈插件名〉音质」，按 `label` 显示；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。主平台的那一行叫「播放音质」。播放这个插件的歌时，歌曲菜单的「音质」列的也是这些；下载它的歌也按这个音质。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
 - `services`：插件要用的宿主服务（见最后一节）。插件只能用它列出的服务。
 - `claims`：插件接管 Cloudy 以前自己保存的东西。目前只有 `netease`，即 Cloudy 1.x 存在系统钥匙串（或私有会话文件）里的网易云登录。只有官方插件（带 Cloudy 密钥签名的 `cloudy.sig`）能接管；没签名的插件写了 `claims` 会被忽略，插件照常加载。发布时把 `cloudy.sig` 放在 zip 旁边，内容是整个 zip 字节的 base64 Ed25519 签名。从文件夹安装的插件都算没签名。清单里叫 `official` 的字段一律忽略。
 

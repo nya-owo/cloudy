@@ -8,6 +8,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // 下载与缓存's picture is two shelves: the song cache as records on one, the
@@ -190,8 +192,8 @@ func (a *app) settingsStoragePage(k *settingsKit) {
 			a.pathChips(k)
 		}
 		a.downloadLayoutRows(k)
-		if accountExtensions().Download != nil {
-			k.row("下载音质", "可以和播放音质不同；无损、Hi-Res 与超清母带占用的空间大得多", func() {
+		if sourceExtensions(music.Ref{Source: music.NetEase}).Download != nil {
+			k.row("下载音质", "可以和播放音质不同，只用于网易云的歌，其他音源的歌按各自的播放音质下载；无损、Hi-Res 与超清母带占用的空间大得多", func() {
 				labels := make([]string, len(downloadLevels))
 				chosen := downloadLevels[0].label
 				for i, d := range downloadLevels {
@@ -200,7 +202,7 @@ func (a *app) settingsStoragePage(k *settingsKit) {
 						chosen = d.label
 					}
 				}
-				k.choose("download-quality", "下载音质", chosen, labels, func(i int) {
+				k.chooseLevel("download-quality", "下载音质", chosen, labels, func(i int) {
 					s.DownloadQuality = downloadLevels[i].level
 					a.changed()
 				})
