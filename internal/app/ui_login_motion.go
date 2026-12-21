@@ -13,8 +13,8 @@ import (
 
 // The login window's motion (#665), after Folia's. Each source has a color,
 // which the window takes on as it is picked. The side comes in anew as what
-// it shows changes; rings leave the code while it waits for a scan, and the
-// color fills the code's tile once it is scanned. A sign-in that goes
+// it shows changes; the code's modules come and go as particles
+// (ui_login_qr.go), and the color fills the code's tile once it is scanned. A sign-in that goes
 // through floods the window with the color, the account landing in it;
 // when that account is Cloudy's own, the window leaves and the account flies
 // out of it to the account row at the foot of the sidebar, which takes it
@@ -26,10 +26,9 @@ import (
 
 // How long the parts take.
 const (
-	loginRise   = 300 * time.Millisecond  // the side coming in, as what it shows changes
-	loginRings  = 4200 * time.Millisecond // a ring's way out of the code, waiting for a scan
-	loginFill   = 420 * time.Millisecond  // the color filling the code's tile, once scanned
-	loginReveal = 480 * time.Millisecond  // a code uncovered from its top left corner
+	loginRise   = 300 * time.Millisecond // the side coming in, as what it shows changes
+	loginFill   = 420 * time.Millisecond // the color filling the code's tile, once scanned
+	loginReveal = 480 * time.Millisecond // a code a plugin answers as a picture uncovered from its top left corner
 
 	// A sign-in gone through, from when it did: the color fills the
 	// window, the account lands, the window stays a moment and leaves, or
@@ -61,6 +60,7 @@ type loginMotion struct {
 	tile    ui.Rect // the code's tile, laid out last
 	face    ui.Rect // the account's picture on the side, laid out last
 	filled  bool    // the tile took the color, scanned
+	qr      qrTileState
 
 	done     loginDone
 	through  bool      // the window left as the account flew out, faded already
@@ -226,51 +226,27 @@ func (a *app) loginTint(c *ui.Context, id string) {
 	tint.LinearGradient(ui.LinearGradient{From: color, To: color.Alpha(0), Angle: 225, End: 0.62})
 }
 
-// loginRingsView draws the rings that leave the code while it waits for a
-// scan, in the source's color, under all else in the window.
-func (a *app) loginRingsView(c *ui.Context, id string) {
-	m := &a.lm
-	if a.motion != motionFull || !strings.HasSuffix(m.scene, ":code") || m.tile.W == 0 || m.panel.W == 0 {
-		return
-	}
-	color := a.sourceColor(id)
-	tile, panel := m.tile, m.panel
-	ui.Box(c.Key("login-rings")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := rectCenter(tile)
-		cx, cy = cx-panel.X+r.X, cy-panel.Y+r.Y
-		at := float32(p.Now().UnixMilli()%loginRings.Milliseconds()) / float32(loginRings.Milliseconds())
-		p.Clip(r, 26, func() {
-			for i := range 3 {
-				k := at + float32(i)/3
-				k -= float32(math.Floor(float64(k)))
-				grown := 1 - (1-k)*(1-k)*(1-k)
-				rad := tile.W / 2 * (1 + 2.4*grown)
-				shown := min(k/0.1, 1) * (1 - k) * 0.5
-				p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, color.Alpha(shown), rad, 1.25)
-			}
-		})
-		p.AnimationFrame()
-	})
-}
-
 // loginTileMotion moves the code's tile: it notes where the tile is, for
-// the rings and the flood, and while scanned fills it with the source's
-// color from its middle, under what stands on it.
+// the flood, and while scanned fills it with the source's color from its
+// middle, under what stands on it, once the modules gathered half way.
 func (a *app) loginTileMotion(c *ui.Context, tile ui.Element, id string, scanned bool) {
 	m := &a.lm
 	m.tile = tile.Bounds()
 	if !scanned || a.motion == motionOff {
 		return
 	}
-	m.filled = true
 	surface := colorSurface(a.sourceColor(id))
 	k := float32(1)
 	if a.motion == motionFull {
-		k = part(c.Now().Sub(m.sceneAt), 0, loginFill, easeOutQuint)
+		k = part(c.Now().Sub(m.sceneAt), fillAfter, fillAfter+loginFill, easeOutQuint)
 		if k < 1 {
 			c.AnimationFrame()
 		}
+		if k <= 0 {
+			return
+		}
 	}
+	m.filled = true
 	ui.Box(c.Key("login-fill")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
 		half := r.W / 2 * k
 		grown := ui.Rect{X: r.X + r.W/2 - half, Y: r.Y + r.H/2 - half, W: 2 * half, H: 2 * half}
@@ -695,6 +671,25 @@ func (a *app) scannedFace(c *ui.Context, picture, name string) {
 	if a.lm.filled {
 		ink = white
 	}
+	if a.motion == motionFull {
+		// It floats up as the color fills the tile, the code gathered.
+		if !a.lm.filled {
+			return
+		}
+		t := c.Now().Sub(a.lm.sceneAt) - fillAfter
+		k := part(t, 120*time.Millisecond, 520*time.Millisecond, easeOutQuint)
+		if k < 1 {
+			c.AnimationFrame()
+			ui.Column(c).AlignItems(ui.Center).Gap(10).Opacity(k).Translate(0, 10*(1-k)).Children(func() {
+				a.scannedFaceOf(c, ink, picture, name)
+			})
+			return
+		}
+	}
+	a.scannedFaceOf(c, ink, picture, name)
+}
+
+func (a *app) scannedFaceOf(c *ui.Context, ink ui.Color, picture, name string) {
 	if picture != "" {
 		if bmp := bitmap(a.art.get(sizedImage(picture, 160), false)); bmp != nil {
 			pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))

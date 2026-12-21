@@ -127,7 +127,6 @@ func (a *app) loginDialog(c *ui.Context) {
 		panel.TextColor(ink.text)
 		list := a.loginSources()
 		a.loginTint(c, l.pick)
-		a.loginRingsView(c, l.pick)
 		ui.Row(c).Size(720, 500).AlignItems(ui.Stretch).Children(func() {
 			a.loginColumn(c, ink, list)
 			side := ui.Column(c.Key("login-side")).Grow(1).MinWidth(0).Padding(28, 32, 26, 32).Gap(6).

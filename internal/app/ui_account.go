@@ -155,7 +155,7 @@ func (a *app) openLogin() {
 			prof, err = src.SignIn(ctx, func(p music.SignInPrompt) {
 				var code *qr.Code
 				if p.QR != "" {
-					code, _ = qr.Encode(p.QR, qr.M)
+					code, _ = qr.Encode(p.QR, qr.Q)
 				}
 				a.post(func() {
 					l := &a.login
@@ -295,25 +295,9 @@ func (a *app) neteaseLogin(c *ui.Context, panel ui.Element) {
 
 	tile := ui.Box(c.Key("login-tile")).Size(212, 212).Radius(14).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Clip()
 	a.loginTilePop(c, tile)
-	a.loginRevealOver(c, tile)
 	tile.Children(func() {
 		a.loginTileMotion(c, tile, music.NetEase, l.scanned || l.finished)
-		if l.code != nil {
-			code := l.code
-			opacity := float32(1)
-			if l.scanned || l.finished || l.err != "" {
-				opacity = 0.12
-			}
-			if a.lm.filled {
-				opacity = 0
-			}
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).
-				Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
-		} else if l.err == "" {
-			// On white whatever the appearance, as the code is.
-			s := shimmer{base: ui.RGBA(0, 0, 0, 0.08), sheen: ui.RGBA(0, 0, 0, 0.03)}.in(c)
-			qrSkeleton(c, s, 14).Absolute().Top(0).Left(0).Right(0).Bottom(0)
-		}
+		a.qrTile(c, music.NetEase, sourceName(music.NetEase), l.code, l.scanned || l.finished, l.err != "")
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
 			switch {
 			case l.finished || l.scanned:

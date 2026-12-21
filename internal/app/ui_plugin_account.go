@@ -252,7 +252,7 @@ func (a *app) openPluginLogin(p *plugin.Plugin) {
 			if s.QRImage != "" {
 				picture, bad = qrPicture(s.QRImage)
 			} else if s.QR != "" {
-				code, bad = qr.Encode(s.QR, qr.M)
+				code, bad = qr.Encode(s.QR, qr.Q)
 			}
 			a.post(func() {
 				if current() {
@@ -401,29 +401,31 @@ func (a *app) pluginLoginSide(c *ui.Context) {
 			a.openPluginLogin(l.p)
 		}
 	}
-	if l.code == nil && l.picture == nil {
-		if l.err != "" {
-			ui.Box(c).Margin(14, 0, 0, 0).Children(func() { again("重试") })
-		}
+	if l.code == nil && l.picture == nil && l.err != "" {
+		ui.Box(c).Margin(14, 0, 0, 0).Children(func() { again("重试") })
 		return
 	}
 	box := ui.Box(c.Key("login-tile")).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Clip()
 	a.loginTilePop(c, box)
-	a.loginRevealOver(c, box)
+	if l.code == nil {
+		a.loginRevealOver(c, box)
+	}
 	box.Children(func() {
-		a.loginTileMotion(c, box, l.p.Info().ID, l.scanned || l.finished)
-		opacity := float32(1)
-		if l.scanned || l.finished || l.err != "" {
-			opacity = 0.12
-		}
-		if a.lm.filled {
-			opacity = 0
-		}
-		tile := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity)
-		if code := l.code; code != nil {
-			tile.Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
+		id := l.p.Info().ID
+		a.loginTileMotion(c, box, id, l.scanned || l.finished)
+		if l.code != nil || l.picture == nil {
+			a.qrTile(c, id, l.name, l.code, l.scanned || l.finished, l.err != "")
 		} else {
-			tile.Center().Children(func() { ui.Image(c, l.picture).Size(184, 184).Label("登录二维码") })
+			opacity := float32(1)
+			if l.scanned || l.finished || l.err != "" {
+				opacity = 0.12
+			}
+			if a.lm.filled {
+				opacity = 0
+			}
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).Center().Children(func() {
+				ui.Image(c, l.picture).Size(184, 184).Label("登录二维码")
+			})
 		}
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
 			if l.err != "" {
