@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The lyrics in the Windows taskbar (#377): the line sung over its
@@ -22,14 +24,40 @@ type tbState struct {
 	scan   *tbScanner
 	layout tbLayout // what the scanner last found
 	want   float32  // how wide the content would be, in DIPs
-	placed tbRect   // where the window was put, in the taskbar's pixels
-	over   bool     // the pointer is over it
+	// winW is how wide the window is, in DIPs: as wide as the content at
+	// once as it grows, as it shrinks only once it has (tbView).
+	winW   float32
+	placed tbRect // where the window was put, in the taskbar's pixels
+	over   bool   // the pointer is over it
 	// pausedAt is when the song was paused: the lyrics leave the taskbar
 	// tbPauseHide later, as nothing is sung, unless the pointer is there.
 	pausedAt time.Time
 	// widthOf is the song and lyrics want was measured for.
 	widthOf tbWidthKey
+	swap    tbSwap
+	cover   tbCoverSwap
 }
+
+// tbSwap is the lines changing: the ones before going up and out as the
+// new ones rise in, as the desk lyrics' do.
+type tbSwap struct {
+	key, main, sub string // what shows
+	at             time.Time
+	oldMain        string // what showed before, going
+	oldSub         string
+}
+
+// tbCoverSwap is the cover changing with the song: the new one fading in
+// over the one before, growing to its size.
+type tbCoverSwap struct {
+	url, old string
+	at       time.Time
+}
+
+// How the cover and the width change with the song.
+const tbCoverFade = 450 * time.Millisecond
+
+var tbGlide = ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond}}
 
 type tbWidthKey struct {
 	id    string
@@ -113,9 +141,16 @@ func (a *app) placeTaskbarLyrics() {
 		}
 		t.placed = tbRect{}
 	}
-	want := t.want
+	want := t.winW
 	if want == 0 {
 		want = tbMinW
+	}
+	if !left {
+		// By the tray, as wide as the room, never resized: its right end
+		// stays put, and a window resized shows what it drew before by its
+		// left end for a frame, the buttons a little off. The lyrics glide
+		// in it (tbView).
+		want = tbMaxW
 	}
 	w := min(tbPx(want, l.dpi), room.w())
 	x := room.L
@@ -167,13 +202,15 @@ func (a *app) openTaskbarLyrics() {
 
 // tbLines returns what the taskbar lyrics show: the line sung and its
 // translation, or the line after it; the song and its artists before the
-// first line, between lines, while paused, or with no lyrics.
-func (a *app) tbLines() (main, sub string) {
+// first line, between lines, while paused, or with no lyrics. key changes
+// as what shows does, also for a line sung again in the same words.
+func (a *app) tbLines() (main, sub, key string) {
 	tr := a.pl.Current()
 	if tr == nil {
-		return mygo.App.Name(), ""
+		return mygo.App.Name(), "", ""
 	}
-	song := func() (string, string) { return tr.Name, tr.ArtistNames() }
+	id := tr.Source + ":" + tr.ID
+	song := func() (string, string, string) { return tr.Name, tr.ArtistNames(), id }
 	if !a.pl.Playing() {
 		return song()
 	}
@@ -183,13 +220,14 @@ func (a *app) tbLines() (main, sub string) {
 		return song()
 	}
 	l := &lines[cur]
+	key = fmt.Sprintf("%s:%d", id, cur)
 	switch {
 	case l.Translation != "":
-		return l.Text, l.Translation
+		return l.Text, l.Translation, key
 	case cur+1 < len(lines):
-		return l.Text, lines[cur+1].Text
+		return l.Text, lines[cur+1].Text, key
 	}
-	return l.Text, ""
+	return l.Text, "", key
 }
 
 // tbInk is the color of the taskbar lyrics' words: the taskbar's own, light
@@ -212,7 +250,10 @@ const (
 )
 
 // tbView is the taskbar lyrics: the cover, the two lines, and over the
-// pointer the song's buttons.
+// pointer the song's buttons. They keep to the side of the room they
+// start from, by the widgets or by the tray: as the song changes and the
+// lyrics grow or shrink to it, the cover there and the buttons stay put,
+// to be pressed again and again.
 func (a *app) tbView(c *ui.Context) {
 	a.floatTheme(c)
 	c.Root().Font(a.deskFamily())
@@ -220,68 +261,98 @@ func (a *app) tbView(c *ui.Context) {
 	pl := a.pl
 	tr := pl.Current()
 	ink := a.tbInk()
-	main, sub := a.tbLines()
+	main, sub, key := a.tbLines()
+	l := a.tb.layout
+	room, left := l.roomFor(a.settings.TaskbarLyricsSide)
 
-	root := ui.Row(c.Key("tb")).Fill().AlignItems(ui.Center).Padding(0, tbPad).Gap(tbGap)
-	over := root.Hovered()
-	if over != a.tb.over {
-		a.tb.over = over
-		if !over {
-			a.post(a.placeTaskbarLyrics) // paused long since: it goes now
-		}
+	root := ui.Row(c.Key("tb")).Fill().AlignItems(ui.Center)
+	if !left {
+		root.Justify(ui.End) // by the tray
 	}
-	root.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
-			// The app's menu, where the click is: the tray's own, or with
-			// no tray icon the system's.
-			if a.tray != nil {
-				a.toggleTrayPopup()
-			} else if win := a.tb.win; win != nil {
-				a.post(func() { a.trayMenu().Popup(win) })
-			}
-			return true
-		}
-		return a.scrollVolume(ev)
-	})
-	shown := root.AnimateTo("over", b2f(over), motionHover)
-	if shown > 0 && shown < 1 {
-		c.AnimationFrame()
-	}
-	root.Children(func() {
-		cover := ui.ButtonBase(c.Key("cover")).Size(tbCover, tbCover).Shrink(0).FocusRing(false).
-			Cursor(ui.CursorPointer).Label("打开 Cloudy")
-		if cover.Clicked() {
-			a.showMain()
-		}
-		cover.Children(func() {
-			if tr != nil && tr.Album.ImageURL != "" {
-				a.coverFill(c, tr.Album.ImageURL, int(math.Ceil(tbCover*3)), 8)
-			} else {
-				ui.Box(c).Size(tbCover, tbCover).Radius(8).Background(ink.Alpha(0.12))
-			}
-		})
-		words := ui.Column(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).Gap(1).PassThrough()
-		if shown > 0 {
-			words.Opacity(1 - 0.85*shown)
-		}
-		words.Children(func() {
-			ui.Text(c.Key("main"), main).FontSize(tbMainSize).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…")
-			if sub != "" {
-				ui.Text(c.Key("sub"), sub).FontSize(tbSubSize).FontWeight(500).TextColor(ink.Alpha(0.7)).SingleLine().Ellipsis("…")
-			}
-		})
-		if shown > 0 {
-			a.tbButtons(c, ink, shown)
-		}
-	})
 
 	// As wide as the song's longest line, between the shortest and the
-	// longest: the window follows (placeTaskbarLyrics), once a song, not
-	// a line, its buttons staying where they were.
-	if want := a.tbWidth(); math.Abs(float64(want-a.tb.want)) > 0.5 {
-		a.tb.want = want
+	// longest, gliding there as the song changes; the window, by the
+	// widgets, as wide at once as the lyrics grow, and narrower only once
+	// they have shrunk (by the tray it holds the room: placeTaskbarLyrics).
+	want := a.tbWidth()
+	a.tb.want = want
+	if l.ok && l.dpi > 0 {
+		// No wider than the room: the buttons at its end stay in it.
+		want = min(want, float32(room.w())*96/float32(l.dpi))
+	}
+	wide := want
+	if a.motion != motionOff {
+		wide = root.AnimateTo("w", want, tbGlide)
+	} else {
+		root.Jump("w", want)
+	}
+	gliding := math.Abs(float64(wide-want)) > 0.5
+	if gliding {
+		c.AnimationFrame()
+	}
+	if want > a.tb.winW+0.5 || (!gliding && math.Abs(float64(a.tb.winW-want)) > 0.5) {
+		a.tb.winW = want
 		a.post(a.placeTaskbarLyrics)
 	}
+
+	in, out := a.tbSwapping(c, main, sub, key)
+	inAlpha, inY, outAlpha, outY := a.deskSwapPose(in, out)
+
+	root.Children(func() {
+		body := ui.Row(c.Key("body")).Width(wide).Shrink(0).FillHeight().AlignItems(ui.Center).Padding(0, tbPad).Gap(tbGap)
+		// On the lyrics alone: by the tray, the window holds more than them.
+		body.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+				// The app's menu, where the click is: the tray's own, or with
+				// no tray icon the system's.
+				if a.tray != nil {
+					a.toggleTrayPopup()
+				} else if win := a.tb.win; win != nil {
+					a.post(func() { a.trayMenu().Popup(win) })
+				}
+				return true
+			}
+			return a.scrollVolume(ev)
+		})
+		over := body.Hovered()
+		if over != a.tb.over {
+			a.tb.over = over
+			if !over {
+				a.post(a.placeTaskbarLyrics) // paused long since: it goes now
+			}
+		}
+		shown := body.AnimateTo("over", b2f(over), motionHover)
+		if shown > 0 && shown < 1 {
+			c.AnimationFrame()
+		}
+		body.Children(func() {
+			cover := ui.ButtonBase(c.Key("cover")).Size(tbCover, tbCover).Shrink(0).FocusRing(false).
+				Cursor(ui.CursorPointer).Label("打开 Cloudy")
+			if cover.Clicked() {
+				a.showMain()
+			}
+			cover.Children(func() { a.tbCoverArt(c, tr, ink) })
+			words := ui.Box(c.Key("words")).Grow(1).Shrink(1).MinWidth(0).PassThrough()
+			if shown > 0 {
+				words.Opacity(1 - 0.85*shown)
+			}
+			words.Children(func() {
+				now := a.tbWords(c, "now", main, sub, ink)
+				if in < 1 {
+					now.Opacity(inAlpha).Translate(0, inY)
+				}
+				if out < 1 {
+					s := &a.tb.swap
+					a.tbWords(c, "was", s.oldMain, s.oldSub, ink).Absolute().Left(0).Right(0).Top(0).
+						Opacity(outAlpha).Translate(0, outY)
+				}
+			})
+			if shown > 0 {
+				a.tbButtons(c, ink, shown, left)
+			}
+		})
+	})
+
 	// Drawn again as the line changes, not on a clock.
 	if pl.Playing() {
 		lines, _ := a.shownLyrics()
@@ -294,11 +365,112 @@ func (a *app) tbView(c *ui.Context) {
 	}
 }
 
-// tbButtons are the song's buttons, over the words at the end of the
-// lyrics, coming in as the pointer does.
-func (a *app) tbButtons(c *ui.Context, ink ui.Color, shown float32) {
-	ui.Row(c.Key("buttons")).Absolute().Right(tbPad).Top(0).Bottom(0).AlignItems(ui.Center).Gap(tbButtonGap).
-		Opacity(shown).Children(func() {
+// tbWords are the two lines, main over sub.
+func (a *app) tbWords(c *ui.Context, key, main, sub string, ink ui.Color) ui.Element {
+	col := ui.Column(c.Key(key)).Gap(1).MinWidth(0).PassThrough()
+	col.Children(func() {
+		ui.Text(c.Key("main"), main).FontSize(tbMainSize).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…")
+		if sub != "" {
+			ui.Text(c.Key("sub"), sub).FontSize(tbSubSize).FontWeight(500).TextColor(ink.Alpha(0.7)).SingleLine().Ellipsis("…")
+		}
+	})
+	return col
+}
+
+// tbSwapping notes what shows, by key, and returns how far in the new lines
+// are and how far out the ones before, 1 for none changing: on the desk
+// lyrics' clock (deskSwapping), the song changing as a line does.
+func (a *app) tbSwapping(c *ui.Context, main, sub, key string) (in, out float32) {
+	s := &a.tb.swap
+	now := c.Now()
+	if key != s.key {
+		if s.key != "" && a.motion != motionOff && s.main != "" {
+			s.oldMain, s.oldSub, s.at = s.main, s.sub, now
+		} else {
+			s.at = time.Time{}
+		}
+		s.key = key
+	}
+	s.main, s.sub = main, sub
+	if s.at.IsZero() {
+		return 1, 1
+	}
+	dur, outDur := deskSwapIn, deskSwapOut
+	if a.motion != motionFull {
+		dur, outDur = deskSwapLiteIn, deskSwapLiteIn
+	}
+	gone := now.Sub(s.at)
+	if gone >= max(dur, outDur) {
+		s.at = time.Time{}
+		return 1, 1
+	}
+	c.AnimationFrame()
+	return clamp01(float32(gone) / float32(dur)), clamp01(float32(gone) / float32(outDur))
+}
+
+// tbCoverArt is the song's cover, the new one fading in over the one
+// before and growing to its size as the song changes.
+func (a *app) tbCoverArt(c *ui.Context, tr *music.Track, ink ui.Color) {
+	cv := &a.tb.cover
+	url := ""
+	if tr != nil {
+		url = tr.Album.ImageURL
+	}
+	now := c.Now()
+	if url != cv.url {
+		if a.motion != motionOff && a.tb.swap.key != "" {
+			cv.old, cv.at = cv.url, now
+		}
+		cv.url = url
+	}
+	in := float32(1)
+	if !cv.at.IsZero() {
+		if in = clamp01(float32(now.Sub(cv.at)) / float32(tbCoverFade)); in >= 1 {
+			cv.at = time.Time{}
+		} else {
+			c.AnimationFrame()
+		}
+	}
+	art := func(key, url string) ui.Element {
+		box := ui.Box(c.Key(key)).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		box.Children(func() {
+			if url != "" {
+				a.coverFill(c, url, int(math.Ceil(tbCover*3)), 8)
+			} else {
+				ui.Box(c).Size(tbCover, tbCover).Radius(8).Background(ink.Alpha(0.12))
+			}
+		})
+		return box
+	}
+	if in < 1 {
+		// Under the new one, whole: never a gap as that one loads.
+		art("was", cv.old)
+	}
+	now1 := art("now", url)
+	if in < 1 {
+		e := easeOutCubic(in)
+		s := 0.86 + 0.14*e
+		now1.Opacity(e).TransformOrigin(0.5, 0.5).Scale(s, s)
+	}
+}
+
+// tbButtons are the song's buttons, over the words, coming in as the
+// pointer does: its heart, as the mini player's, then the previous song,
+// play or pause, the next. They keep to the side that stays put: by the
+// cover on the left, at the end by the tray.
+func (a *app) tbButtons(c *ui.Context, ink ui.Color, shown float32, left bool) {
+	row := ui.Row(c.Key("buttons")).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).Gap(tbButtonGap).Opacity(shown)
+	if left {
+		row.Left(tbPad + tbCover + tbGap - (tbButton-16)/2)
+	} else {
+		row.Right(tbPad)
+	}
+	row.Children(func() {
+		if tr := a.pl.Current(); tr != nil && !heartless(tr) {
+			a.heartButton(c.Key("like"), tr, 16, ink, ui.Hex("#ff3b43"), iconHeart, iconHeartFill).Size(tbButton, tbButton)
+		} else {
+			ui.Box(c.Key("like")).Size(tbButton, tbButton) // the others where they always are
+		}
 		if iconButton(c.Key("prev"), iconPrev, 16, ink, "上一首").Size(tbButton, tbButton).Clicked() {
 			a.pl.Prev()
 		}
