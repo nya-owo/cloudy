@@ -19,7 +19,7 @@ const matchScript = `
 export const search = () => ({tracks: [
   {id: "1", name: "晴天", artists: [{id: "a", name: "周杰伦"}], duration: 269000},
   {id: "2", name: "晴天 (Live)", artists: [{id: "b", name: "某人"}], duration: 300000}]});
-export const lyrics = (id) => ({lrc: id === "1" ? "[00:01.00]故事的小黄花" : ""});`
+export const lyrics = ({id}) => ({lrc: id === "1" ? "[00:01.00]故事的小黄花" : ""});`
 
 // loadPlugin installs a plugin of manifest and script beside a's others,
 // loaded as Cloudy would after startup.
