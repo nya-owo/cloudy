@@ -309,6 +309,8 @@ type settingsKit struct {
 	plain bool
 	hits  int // rows that matched in a probe
 	rows  int // rows on the card being built
+	// radius is the corner of the card being built, where it is not 14.
+	radius float32
 }
 
 // A settingRow is a row of a setting, as it says it.
@@ -400,7 +402,7 @@ func (k *settingsKit) card(rows func()) {
 	fill, edge := k.a.cardColors()
 	card := ui.Column(k.c).Background(fill)
 	if k.plain {
-		card.Radius(14)
+		card.Radius(max(14, k.radius))
 	} else {
 		card.Radius(20).Border(0.5, edge)
 	}
@@ -1591,57 +1593,6 @@ func (a *app) settingsSystemPage(k *settingsKit) {
 			})
 		})
 	})
-}
-
-func (a *app) settingsAboutPage(k *settingsKit) {
-	s := &a.settings
-	k.group("", func() {
-		k.block("软件信息 版本 当前版本 检查更新 源码 原项目 开源 "+mygo.App.Version(), func() { a.aboutCard(k) })
-	})
-	k.group("支持作者", func() {
-		k.block(supportWords, func() { a.supportCard(k) })
-	})
-	a.talkGroup(k)
-	if a.updates {
-		k.group("更新", func() {
-			// When it last looked is the row's value; what it does, its
-			// tooltip.
-			checks := settingRow{label: "提醒新版本", desc: "每天检查一次是否有新版本"}
-			if s.UpdateChecked > 0 {
-				checks = settingRow{label: "提醒新版本", desc: "上次检查：" + commentTime(time.Unix(s.UpdateChecked, 0), time.Now()), keep: true, tip: "每天检查一次是否有新版本"}
-			}
-			k.rowOf(checks, func() {
-				k.toggle("update-checks", "提醒新版本", &s.UpdateChecks, false, nil)
-			})
-			// Installing in the background goes with the checks,
-			// which find what it installs.
-			k.sub("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你", s.UpdateChecks, func() {
-				k.toggle("update-downloads", "自动安装更新", &s.UpdateInstall, false, nil)
-			})
-			a.channelRow(k)
-			k.row("更新公告", "这一版的更新内容", func() {
-				if k.button("whats-new", "查看", nil, false, false).Clicked() {
-					a.openWhatsNew()
-				}
-			})
-			k.row("下载源", "自动：先连 GitHub，连不上再换镜像源；也可以固定用其中一个。无论从哪里下载，都会校验签名", func() {
-				sources := updateSources()
-				labels := make([]string, len(sources))
-				chosen := sources[0].label
-				for i, src := range sources {
-					labels[i] = src.label
-					if src.source == s.UpdateSource {
-						chosen = src.label
-					}
-				}
-				k.choose("update-source", "下载源", chosen, labels, func(i int) {
-					s.UpdateSource = sources[i].source
-					a.applyUpdateSource()
-					a.changed()
-				})
-			})
-		})
-	}
 }
 
 // settingSlider is a slider of a setting, from 0 to 1, with how far it is

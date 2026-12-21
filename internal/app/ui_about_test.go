@@ -8,7 +8,7 @@ import (
 )
 
 // 关于 gives the QQ group's number to copy, and keeps the message to write
-// closed under its row until it is opened.
+// closed until it is opened.
 func TestAboutTalk(t *testing.T) {
 	var copied string
 	was := copyText
@@ -24,13 +24,13 @@ func TestAboutTalk(t *testing.T) {
 	tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, 600)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText(qqGroup) || !tt.HasText("问题和建议") || !tt.HasText("诊断日志") {
+	if !tt.HasText(qqGroup) || !tt.HasText("问题和建议") || !tt.HasText("打开诊断日志") {
 		t.Fatal("交流与反馈 is not shown whole")
 	}
 	if tt.HasText("去 GitHub 反馈") {
 		t.Fatal("the message is open before it was asked for")
 	}
-	if err := tt.Click("复制"); err != nil {
+	if err := tt.Click("复制群号"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -42,7 +42,7 @@ func TestAboutTalk(t *testing.T) {
 	if tt.HasText("已复制") {
 		t.Fatal("已复制 stays")
 	}
-	if err := tt.Click("写反馈"); err != nil {
+	if err := tt.Click("写反馈…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)

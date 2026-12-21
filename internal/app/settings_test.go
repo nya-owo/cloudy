@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,14 +106,14 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 	}
 	choose("播放", settingsPlayback)
 	choose("关于", settingsAbout)
-	// 更新 is at the foot of the page, under 交流与反馈.
+	// How it updates is under the version.
 	scrollAbout := func(dy float32) {
 		pane, _ := tt.Find("关于设置项")
 		tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, dy)
 		tt.Advance(time.Second)
 		tt.Frame()
 	}
-	scrollAbout(2000)
+	scrollAbout(200)
 	toggle("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你")
 	if !a.settings.UpdateInstall {
 		t.Fatal("the update preference did not change")
@@ -134,32 +135,55 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 	}
 }
 
-// With NM_FRAMES set, saves each settings category at regular and compact sizes.
+// With NM_FRAMES set, saves each settings category in both themes, at the
+// widest and the narrowest the pane is, whole; NM_PAGE keeps to one of them.
 func TestSettingsCategoryFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
 	if dir == "" {
 		t.Skip()
 	}
-	for _, size := range []struct{ w, h int }{{1180, 780}, {880, 580}} {
-		for category := settingsAccount; category < settingsCategoryCount; category++ {
-			a := newTestApp()
-			a.settings = defaultSettings()
-			a.settingsView.open, a.updates = true, true
-			a.settingsView.tab = category
-			a.profile = &music.Account{ID: "1", Name: "试听者"}
-			tt := ui.NewTester(a.view, size.w, size.h)
-			tt.SetDark(true)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	save := func(name string, category settingsCategory, dark bool, w, h int, set func(a *app)) {
+		if only := os.Getenv("NM_PAGE"); only != "" && !strings.Contains(name, only) {
+			return
+		}
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settingsView.open, a.updates = true, true
+		a.settingsView.tab = category
+		a.profile = &music.Account{ID: "1", Name: "试听者"}
+		if set != nil {
+			set(a)
+		}
+		tt := ui.NewTester(a.view, w, h)
+		tt.SetDark(dark)
+		tt.SetScale(1.5)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		for range 4 {
 			tt.Frame()
-			name := fmt.Sprintf("settings-%d-%d.png", int(size.w), category)
-			f, err := os.Create(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
+			tt.Advance(time.Second)
+		}
+		tt.Frame()
+		theme := "light"
+		if dark {
+			theme = "dark"
+		}
+		f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-%s-%d.png", name, theme, w)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dark := range []bool{true, false} {
+		for _, w := range []int{1000, 880} {
+			for category := settingsAccount; category < settingsCategoryCount; category++ {
+				save(settingsCategories[category].label, category, dark, w, 1300, nil)
 			}
-			if err := png.Encode(f, tt.Image()); err != nil {
-				t.Fatal(err)
-			}
-			f.Close()
+			page := func(a *app) { a.support.page, a.support.fetched = true, true }
+			save("支持页", settingsAbout, dark, w, 1700, page)
+			save("感谢墙", settingsAbout, dark, w, 860, func(a *app) { page(a); a.support.all = true })
 		}
 	}
 }

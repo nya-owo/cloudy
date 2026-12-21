@@ -2,17 +2,17 @@ package app
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// supportEpoch is when the light of the page started drifting.
+// supportEpoch is when what repeats on the page, and in the settings' pictures,
+// began.
 var supportEpoch = time.Now()
 
-// The support page (支持 Cloudy): a card under 关于 opens it, in place of
+// The support page (支持 Cloudy): a strip under 关于 opens it, in place of
 // 关于's page, as does a line at the foot of 更新内容. It asks nothing of
 // anyone elsewhere: no popup, no dot, nothing given in return.
 
@@ -40,82 +40,10 @@ func supportBilibili() string {
 	return fmt.Sprintf("https://space.bilibili.com/%d", feedbackBilibiliUID)
 }
 
-// supportGlow paints soft rounds of color drifting in r, clipped to its
-// corners: the light of the card and of the page's head. t is in seconds.
-func (a *app) supportGlow(p *ui.Painter, r ui.Rect, radius float32, strength float32, t float64) {
-	accent := a.pal.accent
-	warm, cool := ui.Hex("#e2965c"), ui.Hex("#965cb4")
-	if !a.pal.dark {
-		strength *= 0.7
-	}
-	blobs := []struct {
-		x, y, size float32
-		c          ui.Color
-		a          float32
-		period     float64
-	}{
-		{0.12, 0.05, 0.62, accent, 0.42, 11},
-		{0.55, 0.85, 0.55, warm, 0.26, 14},
-		{1.02, 0.0, 0.5, cool, 0.28, 17},
-	}
-	p.Clip(r, radius, func() {
-		for i, b := range blobs {
-			ph := t/b.period*2*math.Pi + float64(i)
-			x := r.X + r.W*b.x + float32(math.Sin(ph))*18
-			y := r.Y + r.H*b.y + float32(math.Cos(ph*0.8))*10
-			size := max(r.W, r.H) * b.size * (1 + 0.06*float32(math.Sin(ph*1.3)))
-			// A shadow of a dot is a round of light, soft all the way out.
-			p.Shadow(ui.Rect{X: x, Y: y, W: 1, H: 1}, 0, 0, 0, size, size*0.12, b.c.Alpha(b.a*strength))
-		}
-	})
-}
-
-// supportMoves says whether the light drifts: in full motion, and not to
+// supportMoves says whether what repeats does: in full motion, and not to
 // save power.
 func (a *app) supportMoves() bool {
 	return a.motion == motionFull && !a.settings.PowerSaver
-}
-
-// supportCard is the card under 关于 that opens the page.
-func (a *app) supportCard(k *settingsKit) {
-	c, ink := k.c, k.ink
-	wall := a.supportWall()
-	row := ui.Row(c).Padding(18, 20).Gap(16).AlignItems(ui.Center)
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		a.supportGlow(p, r, 14, 0.45, p.Now().Sub(supportEpoch).Seconds())
-		if a.supportMoves() {
-			p.AnimationFrameRate(20)
-		}
-	})
-	row.Children(func() {
-		heartTile(c, 52, 14, 24)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "支持 Cloudy").FontSize(14).FontWeight(700)
-			ui.Text(c, "Cloudy 免费、开源、没有广告。如果它陪你听了很多歌，可以请 nya 喝杯奶茶，让它继续更新下去").
-				FontSize(12).TextColor(ink.muted).LineHeight(1.5)
-			// Who has, once someone has: nothing while the wall is empty.
-			n := len(wall.Supporters)
-			if n == 0 {
-				return
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(7, 0, 0, 0).Children(func() {
-				ui.Row(c).Children(func() {
-					for i, s := range wall.Supporters[:min(n, 3)] {
-						m := float32(-7)
-						if i == 0 {
-							m = 0
-						}
-						a.supportRound(c, s, 22, 10).Margin(0, 0, 0, m)
-					}
-				})
-				ui.Text(c, fmt.Sprintf("已有 %d 位朋友支持过", n)).FontSize(12).TextColor(ink.muted)
-			})
-		})
-		if fillButton(c.Key("support-open"), "去支持", supportIconNext, a.pal.accent, a.pal.onAccent, false).Clicked() {
-			a.support.page, a.support.all, a.support.shown = true, false, false
-			a.settingsView.scroll[settingsAbout].Y = 0
-		}
-	})
 }
 
 // heartTile is the heart on its round square, in the reds of the app.
@@ -220,5 +148,5 @@ func (a *app) supportLine(c *ui.Context, ink paneInk, then func()) {
 	}
 }
 
-// supportWords are what a search of the settings finds the card by.
-var supportWords = strings.Join([]string{"支持", "赞助", "捐赠", "打赏", "感谢墙", "收款码", "奶茶", "Cloudy"}, " ")
+// supportWords are what a search of the settings finds the strip by.
+var supportWords = strings.Join([]string{"支持", "赞助", "捐赠", "打赏", "感谢墙", "收款码", "咖啡", "奶茶", "Cloudy"}, " ")

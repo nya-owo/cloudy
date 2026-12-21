@@ -144,8 +144,8 @@ func TestSupportHalls(t *testing.T) {
 	}
 }
 
-// Past a hundred, the page shows the second hall, the first put away as a
-// strip that opens it in the whole wall, where a switch goes between them.
+// Past a hundred, the page shows the second hall, with a switch to the
+// first and back, in the page and in the whole wall.
 func TestSupportWallSecondHall(t *testing.T) {
 	a := newTestApp()
 	var sup []supporter
@@ -156,42 +156,51 @@ func TestSupportWallSecondHall(t *testing.T) {
 	a.settings = defaultSettings()
 	a.settings.WallHall = 1
 	a.settingsView.open, a.settingsView.tab = true, settingsAbout
-	tt := ui.NewTester(a.view, 1180, 820)
+	tt := ui.NewTester(a.view, 1180, 1700)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	later := func() {
+		tt.Advance(time.Second)
+		tt.Frame()
+		tt.Frame()
+	}
 	tt.Frame()
-	a.settingsView.scroll[settingsAbout].Y = 1000
-	tt.Advance(time.Second)
-	tt.Frame()
-	tt.Frame()
+	later()
 	if a.settings.WallHall != 2 {
 		t.Errorf("the page saw hall %d", a.settings.WallHall)
 	}
-	if !tt.HasText("首批 100 位支持者") || !tt.HasText("厅") || !tt.HasText("No.101 – 200") || !tt.HasText("105") || tt.HasText("012") || !tt.HasText("106") {
-		t.Fatal("no strip of the first hall, or not the second hall's names and next seat")
+	if _, ok := tt.Find("座位 105，友105"); !ok || !tt.HasText("106") || !tt.HasText("下一个座位") {
+		t.Fatal("not the second hall's seats, or not the next one's ticket")
 	}
-	if err := tt.Click("首批 100 位支持者，第一厅 · No.001 – 100 · 已满座"); err != nil {
+	if err := tt.Click("第一厅，已满座"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !a.support.all || a.support.hall != 1 || !tt.HasText("已满座") || !tt.HasText("012") {
-		t.Fatal("the strip does not open the first hall")
-	}
-	if err := tt.Click("第二厅 · 5 / 100"); err != nil {
+	later()
+	if err := tt.Click("座位 012，友12"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if a.support.hall != 2 || !tt.HasText("103") || tt.HasText("012") {
-		t.Error("the switch does not go to the second hall")
+	later()
+	if !tt.HasText("友12") || !tt.HasText("012") || !tt.HasText("第 1 排 12 座") {
+		t.Fatal("the seat clicked does not show on the ticket")
+	}
+	if err := tt.Click("进场看全部 105 位"); err != nil {
+		t.Fatal(err)
+	}
+	later()
+	if !a.support.all || a.support.hall != 1 || !tt.HasText("100 位全部入座，座位从此不再变动") {
+		t.Fatal("the whole wall does not open on the hall shown")
+	}
+	a.support.hall = 2
+	later()
+	if !tt.HasText("已入座 5 位，还剩 95 个座位") || !tt.HasText("友103") {
+		t.Error("the second hall does not list its names")
 	}
 }
 
-// A name cut short in its row shows whole when the row is clicked; past
-// twelve names, 查看全部 shows them all.
+// The whole wall lists every name; one clicked has its seat's ticket show,
+// and shows whole where its row cuts it short.
 func TestSupportWallNames(t *testing.T) {
 	a := newTestApp()
-	long := "꧁꫞「Six」☬「Seven」꫞꧂ 一个很长很长很长很长很长很长的名字"
+	long := "꧁꫞「Six」☬「Seven」꫞꧂ 一个很长很长很长很长很长很长很长很长的名字"
 	sup := []supporter{{Name: long, No: 1}}
 	for i := 2; i <= 14; i++ {
 		sup = append(sup, supporter{Name: fmt.Sprint("友", i), No: i})
@@ -199,44 +208,39 @@ func TestSupportWallNames(t *testing.T) {
 	a.support = supportState{read: true, fetched: true, page: true, data: supportData{Supporters: sup}}
 	a.settings = defaultSettings()
 	a.settingsView.open, a.settingsView.tab = true, settingsAbout
-	tt := ui.NewTester(a.view, 1180, 820)
+	tt := ui.NewTester(a.view, 1180, 1700)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
-	// Down to the names.
-	a.settingsView.scroll[settingsAbout].Y = 1000
 	tt.Frame()
+	if !tt.HasText("015") || !tt.HasText("第 1 排 15 座，留给你") {
+		t.Fatal("no ticket of the next seat")
+	}
+	if err := tt.Click("进场看全部 14 位"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	tt.Frame()
-	if !tt.HasText("前") || !tt.HasText("位支持者") || !tt.HasText("012") || tt.HasText("013") || !tt.HasText("下一个座位") || !tt.HasText("015") {
-		t.Fatal("no hall, or not the first twelve and the next seat")
+	if !a.support.all || !tt.HasText("友13") || !tt.HasText("友14") {
+		t.Fatal("the whole wall does not list every name")
 	}
 	if err := tt.Click("No.002 友2"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.support.name != 0 {
-		t.Error("a name shown whole opened")
+	if a.support.name != 0 || a.support.seat != 2 {
+		t.Error("a name shown whole opened, or its seat is not chosen")
 	}
 	if err := tt.Click("No.001 " + long); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.support.name != 1 || !tt.HasText("第 1 排 1 座") {
+	if a.support.name != 1 || !tt.HasText("No.001") {
 		t.Error("the name cut short does not show whole")
-	}
-	a.support.name = 0
-	tt.Frame()
-	if err := tt.Click("查看全部 14 位"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if !a.support.all || !tt.HasText("013") || !tt.HasText("014") {
-		t.Error("查看全部 does not show every name")
 	}
 }
 
-// The card under 关于 opens the page in its place; the page shows the
+// The strip under 关于 opens the page in its place; the page shows the
 // wall GitHub holds, and goes back; another category leaves it.
 func TestSupportPage(t *testing.T) {
 	a := newTestApp()
@@ -247,18 +251,18 @@ func TestSupportPage(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
-	if !tt.HasText("支持 Cloudy") || !tt.HasText("去支持") {
-		t.Fatal("关于 has no support card")
+	if !tt.HasText("1 位朋友支持过 Cloudy") || !tt.HasText("去支持") {
+		t.Fatal("关于 has no support strip")
 	}
 	if err := tt.Click("去支持"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !a.support.page || !tt.HasText("让 Cloudy 一直唱下去") || !tt.HasText("云边的猫") || !tt.HasText("001") || !tt.HasText("38") {
+	if !a.support.page || !tt.HasText("让 Cloudy 一直唱下去") || !tt.HasText("002") || !tt.HasText("38") {
 		t.Fatal("the page does not show, or not the wall read")
 	}
-	if !tt.HasText("微信收款码\n还没有放") && !tt.HasText("扫码请 nya 喝杯奶茶") {
+	if !tt.HasText("微信收款码\n还没有放") && !tt.HasText("请 nya 喝杯咖啡") {
 		t.Fatal("no codes")
 	}
 	// The code is covered: a first click uncovers it, and only then does
