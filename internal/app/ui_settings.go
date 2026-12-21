@@ -952,7 +952,7 @@ func scaleLabel(v float64) string {
 // the app's icon.
 func (a *app) themeRows(k *settingsKit) {
 	c, ink, s := k.c, k.ink, &a.settings
-	k.row("深浅", "浅色、深色，或跟着系统切换", func() {
+	k.row("深浅", "外观用浅色、深色，或跟着系统切换", func() {
 		modes := []string{"light", "dark", "system"}
 		i := 0
 		for k, m := range modes {

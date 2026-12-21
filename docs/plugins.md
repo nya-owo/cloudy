@@ -94,8 +94,8 @@ under the plugin's name:
   locales.
 - `link`, if any, adds a button that opens where to get the value.
 - `page` is one of `playback` (播放), `nowPlaying` (播放页), `lyrics` (歌词),
-  `appearance` (外观), `home` (首页与侧栏), `storage` (下载与缓存) and
-  `shortcuts` (快捷键与窗口). Any other value, or none, keeps it on the
+  `appearance` (外观), `home` (首页与侧栏), `storage` (下载与缓存),
+  `shortcuts` (快捷键) and `system` (系统). Any other value, or none, keeps it on the
   plugin's page. Settings search finds it either way.
 - Text is written when the listener presses Enter or leaves the field.
   A plugin that exports `setSetting({key, value})` sees each value first and

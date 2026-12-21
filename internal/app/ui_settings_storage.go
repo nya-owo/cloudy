@@ -33,7 +33,7 @@ const (
 // shelf is a cache on its shelf: what stands on it, what it comes to of its
 // limit, that limit to choose, and 清除, which asks again.
 func (k *settingsKit) shelf(key, label, tip string, used int64, limitMB int, records bool, limits []string, chosen int, pick func(i int), clear func()) {
-	k.block(label+" 已用 上限 清除 占用空间", func() {
+	k.block(label+"上限 已用 清除 占用空间", func() {
 		a, c, ink := k.a, k.c, k.ink
 		first := k.rows == 1
 		n := shelfCovers

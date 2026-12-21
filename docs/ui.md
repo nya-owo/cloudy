@@ -8,7 +8,8 @@ it is:
 - **Practice**: what the code does now. Follow it rather than adding a new
   look; tightening it into a rule is the owner's call (see "Not decided yet").
 
-The settings' rows have their own rules in `AGENTS.md` ("Settings rows").
+The settings have their own rules in `AGENTS.md` ("Settings rows"): one
+picture to a page, of what it sets, and calm rows after it.
 
 ## Before you start
 

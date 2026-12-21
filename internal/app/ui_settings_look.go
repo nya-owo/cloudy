@@ -292,7 +292,7 @@ func (a *app) homePicture(k *settingsKit) {
 			if !discover {
 				// The page of a source with no recommendations.
 				for i := range 4 {
-					ui.Row(c.Key(i)).Gap(8).Opacity(0.5).Children(func() { tiles("t", i, 60) })
+					ui.Row(c.Key(i)).Gap(8).Opacity(0.5).Children(func() { tiles("t", i, 75) })
 				}
 				return
 			}

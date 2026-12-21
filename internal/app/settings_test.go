@@ -200,6 +200,8 @@ func TestSettingsCategoryFrames(t *testing.T) {
 			save("歌词-2", settingsLyrics, dark, w, 1300, func(a *app) {
 				a.settings.DeskLyrics, a.settings.DeskVertical, a.settings.DeskStyle, a.settings.LyricPerspective = true, true, "outline", true
 			})
+			save("歌词-3", settingsLyrics, dark, w, 1000, func(a *app) { a.settings.LyricPerspective, a.settings.LyricTilt = true, 1 })
+			save("歌词-4", settingsLyrics, dark, w, 1000, func(a *app) { a.settings.LyricPerspective = true })
 			save("播放页-1", settingsNowPlaying, dark, w, 1300, func(a *app) {
 				a.settings.Fog, a.settings.FogStyle, a.settings.Smoke, a.settings.NpCalm = true, "aurora", true, true
 			})

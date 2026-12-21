@@ -230,10 +230,14 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 		}
 		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() {
 			at := barLast
-			if s.Fog && (own || scene.latent) || k.searching {
+			if s.Fog && (own || scene.latent) {
 				at = barMiddle
 			}
-			ui.Column(c.Key("scenes")).Draw(func(p *ui.Painter, r ui.Rect) { a.barFill(p, r, k.ink, at) }).Children(func() { a.backdropCards(c) })
+			ui.Column(c.Key("scenes")).Draw(func(p *ui.Painter, r ui.Rect) {
+				if !k.searching { // found, it stands without the picture
+					a.barFill(p, r, k.ink, at)
+				}
+			}).Children(func() { a.backdropCards(c) })
 		})
 		k.sub("颜色跟随封面", "关闭时"+scene.label+"用自己的颜色；打开后用当前歌曲封面的颜色。每种背景各记各的", s.Fog && own, func() {
 			on := s.SceneCover[scene.id]

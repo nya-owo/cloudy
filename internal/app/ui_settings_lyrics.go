@@ -41,8 +41,20 @@ func (a *app) previewLines(c *ui.Context, size float32) ui.Element {
 		size *= float32(s.LyricScale)
 	}
 	lines := ui.Column(c.Key("lines")).MinWidth(0).Gap(size * 0.42).AlignItems(ui.Start).Justify(ui.Center).Font(a.lyricFamily())
-	if s.LyricPerspective {
-		lines.TransformOrigin(0, 0.5).RotateY(-19 * float32(s.LyricTilt)).Perspective(700)
+	// Their arc is Now Playing's (placeLine), the line sung at its
+	// rightmost.
+	tilt := lines.AnimateTo("tilt", b2f(s.LyricPerspective)*2*clamp01(float32(s.LyricTilt)), ui.Animation{Duration: deskMove})
+	bend := func(line ui.Element, i int) {
+		if tilt < 0.01 {
+			return
+		}
+		r, dy := size*5, float32(i-2)*size*1.3
+		dx := float32(math.Sqrt(float64(r*r - dy*dy)))
+		angle := float32(math.Atan2(float64(dy), float64(dx))) * (0.45 * 180 / math.Pi)
+		line.TransformOrigin(0, 0.5).Rotate(angle*tilt).Translate(-(r-dx)*tilt, 0)
+	}
+	if tilt > 0.01 {
+		lines.Padding(0, 0, 0, size*0.7*tilt).TransformOrigin(0, 0.5).RotateY(-19 * tilt).Perspective(700)
 	}
 	glow := float32(0)
 	if s.NpLight {
@@ -73,6 +85,7 @@ func (a *app) previewLines(c *ui.Context, size float32) ui.Element {
 			if s.LyricBlur || s.LyricPerspective {
 				blur = d * float32(0.3+1.6*s.LyricBlurLevel)
 			}
+			bend(line, i)
 			line.Blur(line.AnimateTo("blur", blur, ui.Animation{Duration: deskMove}))
 		}
 	})
