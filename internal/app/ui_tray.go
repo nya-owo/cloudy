@@ -2,6 +2,7 @@ package app
 
 import (
 	"image"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -10,7 +11,6 @@ import (
 
 const (
 	trayPopupWidth  = 288 // 240 DIP menu, with room for its transparent shadow
-	trayPopupHeight = 404
 	trayPopupMargin = 24
 	// trayPopupGap is between the icon and the card, not the window: the
 	// window's transparent margin reaches over it.
@@ -21,6 +21,13 @@ const (
 	// it reaches Y+Blur+Spread below the card, within trayPopupMargin.
 	trayShadowY, trayShadowBlur, trayShadowSpread = 8, 22, -8
 )
+
+var trayPopupHeight = func() int {
+	if runtime.GOOS == "windows" {
+		return 438
+	}
+	return 404
+}()
 
 // trayGlass reports whether the tray menu is glass: it follows 界面玻璃 (or
 // global glass), as the app's own menus do.
@@ -241,13 +248,21 @@ func (a *app) trayCommands() [][]trayCommand {
 	front := func(fn func()) func() {
 		return func() { mygo.App.Focus(); fn() }
 	}
+	midGroup := []trayCommand{
+		{icon: iconLyrics, label: "桌面歌词", status: lyricsState, run: a.toggleDeskLyrics},
+		{icon: iconLock, label: lockLabel, status: lockState, run: a.toggleDeskLock},
+	}
+	if runtime.GOOS == "windows" {
+		taskbarState := "已关闭"
+		if a.settings.TaskbarLyrics {
+			taskbarState = "已开启"
+		}
+		midGroup = append(midGroup, trayCommand{icon: iconLyrics, label: "任务栏歌词", status: taskbarState, run: a.toggleTaskbarLyrics})
+	}
+	midGroup = append(midGroup, trayCommand{icon: iconMiniWin, label: miniLabel, run: miniRun})
 	return [][]trayCommand{
 		{{icon: iconHome, label: "打开Cloudy", run: a.showMain}},
-		{
-			{icon: iconLyrics, label: "桌面歌词", status: lyricsState, run: a.toggleDeskLyrics},
-			{icon: iconLock, label: lockLabel, status: lockState, run: a.toggleDeskLock},
-			{icon: iconMiniWin, label: miniLabel, run: miniRun},
-		},
+		midGroup,
 		{
 			{icon: iconSettings, label: "设置…", run: front(a.openSettings)},
 			{icon: iconTrayUpdate, label: "检查更新…", run: front(a.checkForUpdates)},
@@ -299,7 +314,7 @@ func (a *app) trayPopupView(c *ui.Context) {
 				// takes as the app's glass takes the page.
 				ui.Box(c.Key("tray-behind")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(20).Clip().Children(func() {
 					ui.Image(c, a.trayBackdrop).Absolute().Top(-trayPopupMargin).Left(-trayPopupMargin).
-						Size(trayPopupWidth, trayPopupHeight)
+						Size(trayPopupWidth, float32(trayPopupHeight))
 				})
 			}
 			card := ui.Column(c.Key("tray-card")).Absolute().Top(0).Left(0).Right(0).Bottom(0)

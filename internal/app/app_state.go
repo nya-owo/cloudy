@@ -92,7 +92,8 @@ type settingsView struct {
 	searchBox    ui.Handle
 	searchScroll ui.ScrollState
 	dirty        bool                   // a slider moved, and the settings are not kept yet
-	accentDraft  accentPick             // the color well open, and the color it shows
+	accentDraft     accentPick             // the color well open, and the color it shows
+	lyricColorDraft lyricColorPick         // custom taskbar lyric color preset dialog
 	fontPick     fontPicker             // the dialog of the system's fonts
 	fontLang     int                    // the language of the fonts the settings show (fontLangs)
 	confirmGlass bool                   // asking before enabling global liquid glass
