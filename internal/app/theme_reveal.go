@@ -24,6 +24,7 @@ type themeReveal struct {
 	apply  func()   // changes the theme
 	lite   bool     // a crossfade, for 精简
 	dark   bool     // whether the theme was dark as it was chosen
+	other  bool     // what changes is not the theme (revealChange)
 
 	old     *ui.Canvas // the window as it was
 	applied time.Time  // when apply ran, the old window kept
@@ -48,6 +49,16 @@ func (a *app) revealTheme(from ui.Rect, apply func()) {
 	a.redraw()
 }
 
+// revealChange is revealTheme for a change of something else, the theme
+// staying as it is: the main source (makeMain), whose window is revealed
+// from its account row. It reveals what apply changed from the frame after.
+func (a *app) revealChange(from ui.Rect, apply func()) {
+	a.revealTheme(from, apply)
+	if r := a.reveal; r != nil && r.apply != nil && r.old == nil {
+		r.other = true
+	}
+}
+
 // revealFrame keeps the reveal going as the view builds: its start once
 // the theme changed, and its end. It sets the root's effect.
 func (a *app) revealFrame(c *ui.Context) {
@@ -61,7 +72,7 @@ func (a *app) revealFrame(c *ui.Context) {
 		a.reveal, r.old = nil, nil
 		return
 	case !r.applied.IsZero() && r.start.IsZero():
-		if c.Theme().Dark != r.dark {
+		if r.other || c.Theme().Dark != r.dark {
 			r.start = now
 		} else if now.Sub(r.applied) > 150*time.Millisecond {
 			// The theme stayed as it was, though the source said otherwise:
@@ -95,7 +106,7 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 			// The theme changes as its source is set: one that stayed as it
 			// was (深色 and 跟随系统 on a dark desktop) reveals nothing, and
 			// the window as it was must not hold the window still.
-			if mygo.Theme.IsDark() == r.dark && r.a.reveal == r {
+			if !r.other && mygo.Theme.IsDark() == r.dark && r.a.reveal == r {
 				r.a.reveal, r.old = nil, nil
 			}
 		})

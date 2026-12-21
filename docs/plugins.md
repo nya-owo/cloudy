@@ -39,7 +39,7 @@ it names, one JavaScript file, run in moejs.
 }
 ```
 
-Everything but `cloudy` is mygo-music's manifest. In `cloudy`:
+Everything but `cloudy` and `color` is mygo-music's manifest. `color`, optional, is the source's color as `#rrggbb` (such as `"#e5484d"`): the login window takes it on as the source is picked, and the account's marks are drawn in it. Without one they are a neutral grey. In `cloudy`:
 
 - `api` is this contract's version, 1. Cloudy loads a plugin whose `api` it
   knows; a newer one says the plugin wants a newer Cloudy.

@@ -46,7 +46,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 }
 ```
 
-除了 `cloudy`，其他字段都是 mygo-music 的清单格式。`cloudy` 里的字段：
+除了 `cloudy` 和 `color`，其他字段都是 mygo-music 的清单格式。`color` 是可选的音源颜色，写成 `#rrggbb`（比如 `"#e5484d"`）：登录窗口选中这个音源时窗口会带上这个颜色，账号的标记也用它画。不写就是中性的灰色。`cloudy` 里的字段：
 
 - `api`：这份规范的版本，现在是 1。Cloudy 只加载它认识的 `api`；更新的版本表示插件需要更新的 Cloudy。
 - `minVersion`：插件能用的最旧的 Cloudy 版本。

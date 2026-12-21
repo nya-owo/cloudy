@@ -128,9 +128,10 @@ type app struct {
 	myAlbumsErr    string
 	myAlbumsBusy   bool
 	login          loginState
-	accountOpen    bool      // the dropdown of the account row shows
-	accountMenuH   float32   // the account menu's full height, as last laid out
-	accountShut    time.Time // when a press outside put the account menu away
+	lm             loginMotion // the login window's motion (ui_login_motion.go)
+	accountOpen    bool        // the dropdown of the account row shows
+	accountMenuH   float32     // the account menu's full height, as last laid out
+	accountShut    time.Time   // when a press outside put the account menu away
 	dm             privateMessagesState
 	naming         nameDialog         // the name of a playlist asked for
 	deleting       deleteDialog       // whether to delete a playlist, asked

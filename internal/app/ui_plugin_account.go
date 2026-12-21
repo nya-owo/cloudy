@@ -280,6 +280,9 @@ func (a *app) openPluginLogin(p *plugin.Plugin) {
 				if s.prof != nil {
 					l.scanner, l.avatar = s.prof.Name, s.prof.ImageURL
 				}
+				if a.loginWentThrough(p.Info().ID, s.prof) {
+					return
+				}
 				time.AfterFunc(1200*time.Millisecond, func() {
 					a.post(func() {
 						if current() {
@@ -404,10 +407,17 @@ func (a *app) pluginLoginSide(c *ui.Context) {
 		}
 		return
 	}
-	ui.Box(c).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Children(func() {
+	box := ui.Box(c.Key("login-tile")).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Clip()
+	a.loginTilePop(c, box)
+	a.loginRevealOver(c, box)
+	box.Children(func() {
+		a.loginTileMotion(c, box, l.p.Info().ID, l.scanned || l.finished)
 		opacity := float32(1)
 		if l.scanned || l.finished || l.err != "" {
 			opacity = 0.12
+		}
+		if a.lm.filled {
+			opacity = 0
 		}
 		tile := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity)
 		if code := l.code; code != nil {
@@ -423,12 +433,11 @@ func (a *app) pluginLoginSide(c *ui.Context) {
 			if !l.scanned && !l.finished {
 				return
 			}
-			if l.avatar != "" {
-				a.avatar(c, l.avatar, 72, p.press)
+			name := l.scanner
+			if l.finished {
+				name = ""
 			}
-			if l.scanner != "" && !l.finished {
-				ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
-			}
+			a.scannedFace(c, l.avatar, name)
 		})
 	})
 }

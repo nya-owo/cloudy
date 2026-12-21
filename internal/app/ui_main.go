@@ -152,6 +152,7 @@ func (a *app) view(c *ui.Context) {
 	// Under the dialogs its songs' menus open.
 	a.songRecognitionDialog(c)
 	a.loginDialog(c)
+	a.accountFlightView(c)
 	a.playlistNameDialog(c)
 	a.stylePickerDialog(c)
 	a.deletePlaylistDialog(c)

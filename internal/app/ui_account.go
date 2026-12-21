@@ -189,7 +189,9 @@ func (a *app) openLogin() {
 				if prof != nil {
 					a.pickUp(a.uid())
 				}
-				a.closeLoginSoon(gen)
+				if !a.loginWentThrough(music.NetEase, prof) {
+					a.closeLoginSoon(gen)
+				}
 			case l.code == nil:
 				l.err = "无法获取二维码，请检查网络"
 				if why := cmp.Or(refusal(err), netTrouble(err)); why != "" {
@@ -291,12 +293,19 @@ func (a *app) neteaseLogin(c *ui.Context, panel ui.Element) {
 	ui.Text(c, title).FontSize(20).FontWeight(700)
 	ui.Text(c, sub).FontSize(13).TextColor(p.muted).TextAlign(ui.Center).Margin(0, 0, 14, 0)
 
-	ui.Box(c).Size(212, 212).Radius(14).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Children(func() {
+	tile := ui.Box(c.Key("login-tile")).Size(212, 212).Radius(14).Background(ui.RGB(255, 255, 255)).Border(1, p.hairline).Clip()
+	a.loginTilePop(c, tile)
+	a.loginRevealOver(c, tile)
+	tile.Children(func() {
+		a.loginTileMotion(c, tile, music.NetEase, l.scanned || l.finished)
 		if l.code != nil {
 			code := l.code
 			opacity := float32(1)
 			if l.scanned || l.finished || l.err != "" {
 				opacity = 0.12
+			}
+			if a.lm.filled {
+				opacity = 0
 			}
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Opacity(opacity).
 				Draw(func(pt *ui.Painter, r ui.Rect) { drawQR(pt, r, code, 14) })
@@ -308,14 +317,7 @@ func (a *app) neteaseLogin(c *ui.Context, panel ui.Element) {
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(10).Children(func() {
 			switch {
 			case l.finished || l.scanned:
-				if bmp := bitmap(a.art.get(sizedImage(l.avatar, 160), false)); bmp != nil {
-					pic := ui.Box(c).Size(72, 72).Radius(36).Shadow(0, 6, 16, -4, ui.RGBA(0, 0, 0, 0.3))
-					in := artIn(pic, bmp)
-					pic.Children(func() { artImage(c, bmp, 36, in) })
-				}
-				if l.scanner != "" {
-					ui.Text(c, l.scanner).FontSize(14).FontWeight(600).TextColor(ui.Hex("#1d1d1f"))
-				}
+				a.scannedFace(c, l.avatar, l.scanner)
 			case l.err != "":
 				if pillButton(c.Key("refresh"), iconRefresh, "刷新二维码", p.accent, p.onAccent).Clicked() {
 					a.openLogin()
@@ -391,7 +393,9 @@ func (a *app) importCookie() {
 				l.scanner, l.avatar = prof.Name, prof.ImageURL
 				a.signedIn(prof)
 				a.pickUp(neteaseNum(prof.ID))
-				a.closeLoginSoon(gen)
+				if !a.loginWentThrough(music.NetEase, prof) {
+					a.closeLoginSoon(gen)
+				}
 			}
 		})
 	}()
@@ -464,8 +468,10 @@ func (a *app) accountRow(c *ui.Context) {
 		}
 		a.accountOpen = false
 		b.Label("登录").Children(func() {
-			ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
-				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+			a.accountSlot(c, func() {
+				ui.Box(c).Size(26, 26).Radius(13).Background(p.press).Center().Children(func() {
+					ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+				})
 			})
 			label := "登录" + accountSourceName()
 			if !installedSource(accountSource()) { // the plugins' accounts, in the login window
@@ -496,7 +502,7 @@ func (a *app) accountRow(c *ui.Context) {
 // and name, and that it opens a menu.
 func (a *app) accountRowContent(c *ui.Context, prof *music.Account) {
 	p := a.pal
-	a.avatar(c, prof.ImageURL, 26, p.press)
+	a.accountSlot(c, func() { a.avatar(c, prof.ImageURL, 26, p.press) })
 	ui.Text(c, prof.Name).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 	if len(a.vip) > 0 {
 		memberTag(c, a.vip[0], true)
