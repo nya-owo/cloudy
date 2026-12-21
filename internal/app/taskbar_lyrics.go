@@ -471,8 +471,13 @@ func (a *app) tbSlide(c *ui.Context, s *deskSlideState, text string, size float3
 		return -1
 	}
 	off, moving := a.slideOn(s, c, text, w*f-room*deskScrollLead, w-room, room)
-	if moving {
+	switch {
+	case moving:
 		c.AnimationFrame()
+	case a.pl.Playing() && off < w-room:
+		// Nothing else redraws the bar while the line waits to slide
+		// (the desk has its fill), so look again soon.
+		c.After(100 * time.Millisecond)
 	}
 	return off
 }
