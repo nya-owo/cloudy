@@ -111,6 +111,7 @@ func TestAutomixRowDownloads(t *testing.T) {
 	a, _ := automixTestApp(t, false)
 	a.settings.setTransition(transitionSmart)
 	a.openSettingsAt(settingsPlayback)
+	a.settingsView.sound = soundTransition
 	tt := ui.NewTester(a.view, 1200, 900)
 	settle(tt)
 	if _, ok := tt.Find("完全体模型"); !ok {
@@ -174,6 +175,7 @@ func TestAutomixRowsFollowUse(t *testing.T) {
 		a.settings.setTransition(transitionSmart)
 		a.settings.AutomixUse = c.use
 		a.openSettingsAt(settingsPlayback)
+		a.settingsView.sound = soundTransition
 		tt := ui.NewTester(a.view, 1200, 900)
 		settle(tt)
 		_, useRow := tt.Find("使用完全体")
@@ -199,6 +201,7 @@ func TestAutomixDownloadAsksFirst(t *testing.T) {
 	}
 	a.settings.setTransition(transitionSmart)
 	a.openSettingsAt(settingsPlayback)
+	a.settingsView.sound = soundTransition
 	tt := ui.NewTester(a.view, 1200, 900)
 	settle(tt)
 	if err := tt.Click("下载"); err != nil {

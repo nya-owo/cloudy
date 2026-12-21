@@ -253,7 +253,7 @@ func TestPreviewPinsScrolledPast(t *testing.T) {
 	if a.previewPinned() {
 		t.Errorf("pinned before it is reached")
 	}
-	v.scroll[settingsNowPlaying].Y = 200
+	v.scroll[settingsNowPlaying].Y = 240
 	if !a.previewPinned() {
 		t.Errorf("not pinned scrolled past")
 	}

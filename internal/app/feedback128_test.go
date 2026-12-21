@@ -148,7 +148,7 @@ func TestHotCommentsSettings(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.open, a.settingsView.tab = true, settingsLyrics
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := ui.NewTester(a.view, 1100, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(time.Second)
 	toggle := func(label, desc string) {

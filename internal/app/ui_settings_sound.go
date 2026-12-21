@@ -1,0 +1,628 @@
+package app
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
+)
+
+// 播放's picture is the way a song's sound goes, from its file to the
+// ear: a node for each thing done to it on the way, the one chosen set in
+// the bar under them.
+
+// soundNode is one of them.
+type soundNode int
+
+const (
+	soundQuality soundNode = iota
+	soundNormalize
+	soundEffects
+	soundTransition
+	soundOutput
+)
+
+// The nodes' pictures, of 132 by 72, each going on from the one before.
+var soundArts = [...]string{
+	soundQuality:    "M0 36 H10 V24 H20 V13 H31 V25 H42 V38 H52 V50 H63 C74 60 80 58 88 40 S104 12 114 24 S124 36 132 36",
+	soundNormalize:  "M0 36 H8 M124 36 H132",
+	soundEffects:    "M0 36 C16 36 20 50 34 50 S52 16 68 16 S92 30 100 40 S118 36 132 36",
+	soundTransition: "M0 36 C10 36 10 16 24 16 H46 C70 16 68 56 92 56 M132 36 C122 36 122 16 108 16 H86 C62 16 64 56 40 56",
+	soundOutput:     "M0 36 H40 M40 26 H50 L64 14 V58 L50 46 H40 V26 M76 26 C84 31 84 41 76 46 M86 18 C99 27 99 45 86 54 M96 10 C114 23 114 49 96 62",
+}
+
+// Those of the ways one song goes on to the next, of 170 by 56.
+var transitionArts = [...]string{
+	transitionOff:   "M4 44 V16 H80 V44 M90 44 V16 H166 V44",
+	transitionFade:  "M4 14 H56 C84 14 92 46 112 46 M166 14 H114 C86 14 78 46 58 46",
+	transitionSmart: "M4 14 H70 L104 46 M166 14 H104 L70 46",
+}
+
+// pathIn is the path d, in a box of w by h, stretched to r. d has the
+// absolute commands of an SVG's M, L, H, V, C and S.
+func pathIn(d string, r ui.Rect, w, h float32) *ui.Path {
+	path := &ui.Path{}
+	var op byte
+	var in []float32
+	var at, ctl ui.Point
+	pt := func(i int) ui.Point { return ui.Point{X: r.X + in[i]*r.W/w, Y: r.Y + in[i+1]*r.H/h} }
+	for _, f := range strings.Fields(d) {
+		if f[0] >= 'A' && f[0] <= 'Z' {
+			op, f, in = f[0], f[1:], in[:0]
+		}
+		v, _ := strconv.ParseFloat(f, 32)
+		in = append(in, float32(v))
+		need := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4}[op]
+		if len(in) < need {
+			continue
+		}
+		switch op {
+		case 'M':
+			at = pt(0)
+			path.MoveTo(at.X, at.Y)
+		case 'L':
+			at = pt(0)
+			path.LineTo(at.X, at.Y)
+		case 'H':
+			at.X = r.X + in[0]*r.W/w
+			path.LineTo(at.X, at.Y)
+		case 'V':
+			at.Y = r.Y + in[0]*r.H/h
+			path.LineTo(at.X, at.Y)
+		case 'C', 'S':
+			first := ui.Point{X: 2*at.X - ctl.X, Y: 2*at.Y - ctl.Y}
+			if op == 'C' {
+				first = pt(0)
+			}
+			ctl, at = pt(need-4), pt(need-2)
+			path.CubeTo(first.X, first.Y, ctl.X, ctl.Y, at.X, at.Y)
+		}
+		in = in[:0]
+	}
+	return path
+}
+
+// drawSoundNode draws node n in r.
+func drawSoundNode(p *ui.Painter, r ui.Rect, n soundNode, color ui.Color) {
+	p.StrokePath(pathIn(soundArts[n], r, 132, 72), 2.25, color)
+	x := func(v float32) float32 { return r.X + v*r.W/132 }
+	switch n {
+	case soundNormalize:
+		// Loud and quiet, then all as loud.
+		for i, h := range []float32{14, 42, 22, 54, 10, 28, 28, 28, 28, 28} {
+			at := 18 + float32(i)*10
+			if i >= 5 {
+				at += 6
+			}
+			p.Fill(ui.Rect{X: x(at) - 3, Y: r.Y + (r.H-h)/2, W: 6, H: h}, color, 3)
+		}
+	case soundEffects:
+		for _, at := range []ui.Point{{X: 34, Y: 50}, {X: 68, Y: 16}, {X: 100, Y: 40}} {
+			p.Fill(ui.Rect{X: x(at.X) - 5, Y: r.Y + at.Y - 5, W: 10, H: 10}, color, 5)
+		}
+	}
+}
+
+// soundChain is the nodes, and what the one chosen has to set.
+func (a *app) soundChain(k *settingsKit) {
+	c, ink, s := k.c, k.ink, &a.settings
+	type node struct {
+		id          soundNode
+		name, value string
+		live        bool
+		set         func(k *settingsKit)
+	}
+	onOff := func(on bool) string { return pick2(on, "开", "关") }
+	var nodes []node
+	if srcs := a.qualitySources(); len(srcs) > 0 {
+		nodes = append(nodes, node{soundQuality, "音质", srcs[0].now(), true, func(k *settingsKit) { a.qualityLadder(k, srcs) }})
+	}
+	effects := "关"
+	if s.Effects.On {
+		effects = a.presetLabel()
+	}
+	nodes = append(nodes,
+		node{soundNormalize, "音量均衡", onOff(s.Normalize), s.Normalize, a.normalizePane},
+		node{soundEffects, "音效", effects, s.Effects.On, a.effectsPane},
+		node{soundTransition, "歌曲过渡", transitionLabels[s.transition()], s.transition() != transitionOff, a.transitionPane})
+	if outs := a.outputs(); len(outs) > 0 || exclusiveOffered {
+		out := "系统默认"
+		for _, o := range outs {
+			if o.ID == s.OutputDevice {
+				out = o.Name
+			}
+		}
+		nodes = append(nodes, node{soundOutput, "输出设备", out, true, a.outputPane})
+	}
+	chosen := nodes[0]
+	for _, n := range nodes {
+		if n.id == a.settingsView.sound {
+			chosen = n
+		}
+	}
+	k.lead("", func() {
+		ui.Row(c.Key("sound-chain")).AlignItems(ui.Stretch).Children(func() {
+			for i, n := range nodes {
+				on := n.id == chosen.id
+				b := ui.ButtonBase(c.Key(int(n.id))).Grow(1).Basis(0).MinWidth(0).Padding(14, 0, 12, 0).FocusRing(false).
+					Label(n.name + "，" + n.value).Selected(on).Background(ui.Transparent).TextColor(ink.text)
+				lit := b.AnimateTo("lit", pick2(on, float32(1), pick2(b.Hovered(), float32(0.4), 0)), motionHover)
+				color := b.AnimateColor("line", pick2(n.live, a.pal.accent, ink.faint), motionHover)
+				b.Draw(func(p *ui.Painter, r ui.Rect) {
+					fill := func() { p.Fill(r, ink.text.Alpha(pick2(a.pal.dark, float32(0.05), 0.07)*lit), 0) }
+					// The card's corners, on the first and the last.
+					if lit < 0.01 {
+						return
+					}
+					round := ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}
+					if i > 0 {
+						round.X, round.W = round.X-mainRadius, round.W+mainRadius
+					}
+					if i < len(nodes)-1 {
+						round.W += mainRadius
+					}
+					clipTop(p, round, mainRadius, fill)
+				})
+				b.Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
+						ui.Box(c).Height(72).Draw(func(p *ui.Painter, r ui.Rect) { drawSoundNode(p, r, n.id, color) })
+						ui.Text(c, n.name).FontSize(12.5).TextColor(ink.muted).TextAlign(ui.Center).SingleLine().Margin(8, 0, 0, 0)
+						ui.Text(c, n.value).FontSize(14).FontWeight(600).TextAlign(ui.Center).SingleLine().Margin(1, 8, 0, 8)
+					})
+				})
+				if b.Clicked() {
+					a.settingsView.sound = n.id
+				}
+			}
+		})
+		pane := ui.Column(c.Key("sound-pane").Key(int(chosen.id))).Draw(func(p *ui.Painter, r ui.Rect) { a.barFill(p, r, ink, barLast) })
+		pane.Children(func() {
+			n := k.rows
+			k.rows = 0
+			chosen.set(k)
+			k.rows = n
+		})
+	})
+}
+
+// A qualityChoice is a source whose songs' quality is chosen here: its
+// levels, what each needs, and the one chosen.
+type qualityChoice struct {
+	name   string
+	labels []string // as 无损（FLAC）
+	needs  []string // as 黑胶 VIP, or ""
+	chosen int
+	pick   func(i int)
+}
+
+func (q qualityChoice) now() string {
+	if q.chosen < 0 || q.chosen >= len(q.labels) {
+		return "默认"
+	}
+	return qualityShort(q.labels[q.chosen])
+}
+
+// qualitySources are those there are, the account's first.
+func (a *app) qualitySources() []qualityChoice {
+	s := &a.settings
+	var out []qualityChoice
+	if installedSource(accountSource()) {
+		q := qualityChoice{name: accountSourceName(), chosen: 2, pick: func(i int) {
+			if why := a.levelLocked(qualityLevels[i].level); why != "" {
+				a.toast = why
+				return
+			}
+			a.setQuality(qualityLevels[i].level)
+		}}
+		for i, l := range qualityLevels {
+			q.labels = append(q.labels, l.label)
+			need := levelNeeds(l.level)
+			if need != "" {
+				need = "黑胶 " + need
+			}
+			q.needs = append(q.needs, need)
+			if l.level == s.Quality {
+				q.chosen = i
+			}
+		}
+		out = append(out, q)
+	}
+	for _, src := range sources.All() {
+		info := src.Info()
+		if info.ID == music.NetEase || len(info.Qualities) == 0 || !src.Can("stream") {
+			continue
+		}
+		q := qualityChoice{name: info.Name, chosen: -1, pick: func(i int) { a.setSourceQuality(info.ID, info.Qualities[i].ID) }}
+		now := a.qualityFor(info.ID)
+		for i, l := range info.Qualities {
+			q.labels, q.needs = append(q.labels, l.Label), append(q.needs, "")
+			if l.ID == now {
+				q.chosen = i
+			}
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
+// setSourceQuality plays source's songs at level from now on.
+func (a *app) setSourceQuality(source, level string) {
+	s := &a.settings
+	if s.SourceQuality == nil {
+		s.SourceQuality = map[string]string{}
+	}
+	s.SourceQuality[source] = level
+	a.changed()
+	if t := a.pl.Current(); t != nil && t.Source == source {
+		a.pl.Requality()
+	}
+}
+
+// qualityLadder is a source's levels as steps, each to choose.
+func (a *app) qualityLadder(k *settingsKit, srcs []qualityChoice) {
+	c, ink, sv := k.c, k.ink, &a.settingsView
+	at := min(sv.soundSource, len(srcs)-1)
+	q := srcs[at]
+	k.row("播放音质", "切换后立即生效；会员不够时，播放所能播放的最高音质。每个音源各记各的", func() {
+		if len(srcs) == 1 {
+			return
+		}
+		names := make([]string, len(srcs))
+		for i, s := range srcs {
+			names[i] = s.name
+		}
+		if len(srcs) <= 3 {
+			if k.pick("quality-source", "音源", &at, names...) {
+				sv.soundSource = at
+			}
+			return
+		}
+		k.choose("quality-source", "音源", names[at], names, func(i int) { sv.soundSource = i })
+	})
+	dark := a.pal.dark
+	n := len(q.labels)
+	ui.Row(c.Key("ladder").Key(at)).Height(138).Padding(0, 12, 14, 12).AlignItems(ui.End).Children(func() {
+		for i, label := range q.labels {
+			name, rate := qualityShort(label), ""
+			if name != label {
+				rate = strings.Trim(label[len(name):], "（）")
+			}
+			on := i == q.chosen
+			b := ui.ButtonBase(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(0, 4, 0, 4).AlignItems(ui.End).FocusRing(false).
+				Label("播放音质：" + label).Selected(on).Background(ui.Transparent).TextColor(ink.text)
+			if q.needs[i] != "" {
+				b.Tooltip("需要" + q.needs[i])
+			}
+			fill := ui.Hex(pick2(dark, "#48474f", "#d9d8df"))
+			switch {
+			case on:
+				fill = a.pal.accent
+			case i < q.chosen:
+				fill = fill.Mix(a.pal.accent, 0.42)
+			}
+			if b.Hovered() {
+				fill = fill.Mix(white, 0.12)
+			}
+			fill = b.AnimateColor("fill", fill, motionHover)
+			h := float32(56)
+			if n > 1 {
+				h = 22 + 46*float32(math.Pow(float64(i)/float64(n-1), 0.85))
+			}
+			b.Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+					if q.needs[i] != "" {
+						ui.Text(c, q.needs[i]).FontSize(11).TextColor(ink.muted).TextAlign(ui.Center).SingleLine().Margin(0, 0, 3, 0)
+					}
+					ui.Box(c).Height(h).Radius(8).Background(fill)
+					ui.Text(c, name).FontSize(13).FontWeight(pick2(on, 600, 400)).TextAlign(ui.Center).SingleLine().Margin(5, 0, 0, 0)
+					ui.Text(c, rate).FontSize(11.5).LineHeight(1.3).TextColor(ink.muted).TextAlign(ui.Center).SingleLine()
+				})
+			})
+			if b.Clicked() {
+				q.pick(i)
+			}
+		}
+	})
+}
+
+// normalizePane is 音量均衡: four songs as loud as they are, or all as loud.
+func (a *app) normalizePane(k *settingsKit) {
+	c, s := k.c, &a.settings
+	k.row("音量均衡", "按音源提供的响度调整音量，让每首歌听起来一样响", func() { a.normalizeSwitch(k) })
+	shape := []float32{.4, .7, .5, .9, 1, .6, .8, 1, .7, .5, .8, .45}
+	ui.Row(c.Key("loudness")).Padding(4, 16, 16, 16).Gap(12).Children(func() {
+		for i, song := range []struct {
+			name string
+			loud float32
+		}{{"民谣", 26}, {"摇滚", 82}, {"钢琴", 36}, {"电子", 70}} {
+			loud := song.loud
+			if s.Normalize {
+				loud = 54
+			}
+			col := ui.Column(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Gap(6)
+			loud = col.AnimateTo("loud", loud, ui.Snappy)
+			color := col.AnimateColor("color", pick2(s.Normalize, a.pal.accent, k.ink.faint), motionHover)
+			col.Children(func() {
+				ui.Box(c).Height(84).Draw(func(p *ui.Painter, r ui.Rect) {
+					x := r.X + (r.W-float32(len(shape))*9+4)/2
+					for j, h := range shape {
+						h *= loud
+						p.Fill(ui.Rect{X: x + float32(j)*9, Y: r.Y + (r.H-h)/2, W: 5, H: h}, color, 2.5)
+					}
+				})
+				ui.Text(c, song.name).FontSize(12).TextColor(k.ink.muted).TextAlign(ui.Center)
+			})
+		}
+	})
+}
+
+func (a *app) normalizeSwitch(k *settingsKit) {
+	k.toggle("normalize", "音量均衡", &a.settings.Normalize, false, func() { a.pl.SetVolume(a.volume) })
+}
+
+// effectsPane is 音效: the curve of what is on.
+func (a *app) effectsPane(k *settingsKit) {
+	c, ink, s := k.c, k.ink, &a.settings
+	a.effectsRow(k)
+	ui.Column(c.Key("curve")).Padding(0, 16, 12, 16).Gap(4).Children(func() {
+		box := ui.Box(c).Height(112).Label("均衡曲线：" + a.presetLabel())
+		color := box.AnimateColor("color", pick2(s.Effects.On, a.pal.accent, ink.faint), motionHover)
+		bands := a.currentEffects().Bands
+		var shown [len(player.EffectBands)]float32
+		for i, g := range bands {
+			shown[i] = box.AnimateTo(fmt.Sprint("g", i), float32(g), ui.Snappy)
+		}
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			mid := r.Y + r.H/2
+			p.Fill(ui.Rect{X: r.X, Y: mid - 0.5, W: r.W, H: 1}, ink.line, 0)
+			pts := make([]ui.Point, len(shown))
+			for i, g := range shown {
+				pts[i] = ui.Point{X: r.X + 6 + (r.W-12)*float32(i)/float32(len(shown)-1), Y: mid - max(-8, min(8, g))/8*(r.H/2-7)}
+			}
+			area := (&ui.Path{}).MoveTo(pts[0].X, mid).LineTo(pts[0].X, pts[0].Y)
+			curveThrough(area, pts)
+			area.LineTo(pts[len(pts)-1].X, mid).Close()
+			p.FillPath(area, color.Alpha(0.14))
+			p.StrokePath(curveThrough((&ui.Path{}).MoveTo(pts[0].X, pts[0].Y), pts), 2.5, color)
+			for _, pt := range pts {
+				p.Fill(ui.Rect{X: pt.X - 4, Y: pt.Y - 4, W: 8, H: 8}, color, 4)
+			}
+		})
+		ui.Row(c).Justify(ui.SpaceBetween).Children(func() {
+			for i, s := range []string{"31 Hz", "1 kHz", "16 kHz"} {
+				ui.Text(c.Key(i), s).FontSize(11.5).FontFeatures("tnum").TextColor(ink.muted)
+			}
+		})
+	})
+}
+
+// effectsRow is whether the effects are on, their preset, and the way to
+// all of them.
+func (a *app) effectsRow(k *settingsKit) {
+	s := &a.settings
+	// On, the preset is the row's value; off, what it is, its tooltip.
+	row, desc := k.row, "均衡器与预设音效，对所有歌曲生效"
+	if s.Effects.On {
+		row, desc = k.stateRow, a.presetLabel()
+	}
+	row("音效", desc, func() {
+		if b := k.button("effects-open", "打开均衡器…", nil, false, false); b.Clicked() {
+			a.growFrom("effects", b, 14)
+			a.openEffects()
+		}
+		if settingSwitch(k.c.Key("effects-on"), &s.Effects.On).Label("开启音效").Changed() {
+			a.effectsChanged()
+		}
+	})
+}
+
+// The ways one song goes on to the next, as they are called, and what each
+// does.
+var (
+	transitionLabels = []string{"关闭", "淡入淡出", "智能混音"}
+	transitionTips   = []string{
+		"一首放完再放下一首",
+		"每首歌快结束时渐渐变轻，下一首渐渐响起",
+		"像 DJ 一样接歌：先听两首歌的节奏和结尾，再自动决定是在鼓点上直接切过去，还是慢慢叠过去；两首速度接近时会对齐鼓点。不会盖住最后一句歌词，专辑里连着的歌照原样播放",
+	}
+)
+
+func (a *app) chooseTransition(i int) {
+	a.settings.setTransition(i)
+	a.changed()
+	a.useAutomix()
+}
+
+// transitionPane is 歌曲过渡: each way of it a card.
+func (a *app) transitionPane(k *settingsKit) {
+	c, ink := k.c, k.ink
+	now := a.settings.transition()
+	fill, _ := a.cardColors()
+	ui.Row(c.Key("transitions")).Padding(16, 16, 12, 16).Gap(10).Children(func() {
+		for i, name := range transitionLabels {
+			on := i == now
+			b := ui.ButtonBase(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(12).Radius(14).FocusRing(false).
+				Label("歌曲过渡：" + name).Selected(on).Tooltip(transitionTips[i]).Background(fill).TextColor(ink.text)
+			color := b.AnimateColor("line", pick2(on, a.pal.accent, ink.muted), motionHover)
+			if b.Hovered() && !on {
+				b.Background(ink.hover)
+			}
+			ring := b.AnimateTo("ring", b2f(on), motionHover)
+			b.Draw(func(p *ui.Painter, r ui.Rect) {
+				if ring > 0.01 {
+					p.Stroke(r, a.pal.accent.Alpha(ring), 14, 2)
+				}
+			})
+			b.Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
+					ui.Box(c).Height(56).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.StrokePath(pathIn(transitionArts[i], r, 170, 56), 2.25, color)
+						if i == transitionSmart {
+							// The beats, met in the middle.
+							for _, x := range []float32{22, 42, 87, 132, 152} {
+								top := pick2(x == 87, float32(20), 26)
+								p.Fill(ui.Rect{X: r.X + x*r.W/170 - 2, Y: r.Y + top, W: 4, H: 46 - top}, color, 2)
+							}
+						}
+					})
+					ui.Text(c, name).FontSize(14).FontWeight(600).TextAlign(ui.Center).SingleLine()
+				})
+			})
+			if b.Clicked() && !on {
+				a.chooseTransition(i)
+			}
+		}
+	})
+	a.transitionRows(k)
+}
+
+// transitionRows are what the way chosen has to set.
+func (a *app) transitionRows(k *settingsKit) {
+	s := &a.settings
+	a.automixRow(k, s.transition() == transitionSmart)
+	k.sub("使用完全体", "打开后，换歌前后约两分钟，后台会额外占用 400 MB～1 GB 内存", s.transition() == transitionSmart && a.automixReady(), func() {
+		k.toggle("automix-use", "使用完全体", &s.AutomixUse, false, a.useAutomix)
+	})
+	k.sub("鼓点加花", "换歌前，上一首的鼓越敲越密、越来越快，在下一首进来的那一刻落下", a.automixInUse(), func() {
+		k.toggle("build-up", "鼓点加花", &s.BuildUp, false, nil)
+	})
+	k.sub("淡入淡出时长", "两首歌最多重叠的时间；歌很短时会缩短，不超过一首的四分之一", s.transition() == transitionFade, func() {
+		labels := make([]string, len(crossfadeChoices))
+		chosen := ""
+		for i, n := range crossfadeChoices {
+			labels[i] = fmt.Sprintf("%d 秒", n)
+			if n == a.crossfadeSec() {
+				chosen = labels[i]
+			}
+		}
+		k.choose("crossfade-sec", "淡入淡出时长", chosen, labels, func(i int) {
+			s.CrossfadeSec = crossfadeChoices[i]
+			a.changed()
+		})
+	})
+}
+
+// outputPane is 输出设备: a card for each device, and 独占模式.
+func (a *app) outputPane(k *settingsKit) {
+	c, ink, s := k.c, k.ink, &a.settings
+	outs := a.outputs()
+	type card struct{ id, name, said string }
+	cards := []card{{"", "跟随系统默认", ""}}
+	gone := s.OutputDevice != ""
+	for _, o := range outs {
+		said := ""
+		if o.Default {
+			said = "系统默认"
+			cards[0].said = "现在是" + o.Name
+		}
+		cards = append(cards, card{o.ID, o.Name, said})
+		gone = gone && o.ID != s.OutputDevice
+	}
+	if len(outs) > 0 {
+		fill, _ := a.cardColors()
+		ui.Grid(c.Key("outputs")).Columns(3).Gap(10).Padding(16, 16, 12, 16).Children(func() {
+			for i, o := range cards {
+				on := o.id == s.OutputDevice
+				b := ui.ButtonBase(c.Key(i)).MinHeight(80).MinWidth(0).Padding(12, 14).Radius(14).FocusRing(false).Justify(ui.Start).AlignItems(ui.Start).
+					Label("输出设备：" + o.name).Selected(on).Tooltip(o.name).Background(fill).TextColor(ink.text)
+				if b.Hovered() && !on {
+					b.Background(ink.hover)
+				}
+				ring := b.AnimateTo("ring", b2f(on), motionHover)
+				b.Draw(func(p *ui.Painter, r ui.Rect) {
+					if ring > 0.01 {
+						p.Stroke(r, a.pal.accent.Alpha(ring), 14, 2)
+					}
+				})
+				b.Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(c, o.name).FontSize(13.5).FontWeight(600).MaxLines(2)
+						if o.said != "" {
+							ui.Text(c, o.said).FontSize(12).TextColor(ink.muted).SingleLine()
+						}
+					})
+				})
+				if b.Clicked() && !on {
+					s.OutputDevice = o.id
+					a.applyOutput()
+					a.changed()
+				}
+			}
+		})
+	}
+	if gone && len(outs) > 0 {
+		k.rowOf(settingRow{label: "所选设备不可用", desc: "暂时从系统默认设备播放", keep: true}, func() {})
+	}
+	a.exclusiveRow(k)
+}
+
+// soundRows are the chain's settings as rows, for the search.
+func (a *app) soundRows(k *settingsKit) {
+	s := &a.settings
+	k.group("音质与声音", func() {
+		for i, q := range a.qualitySources() {
+			label := "播放音质"
+			if i > 0 || !installedSource(accountSource()) {
+				label = q.name + "音质"
+			}
+			chosen := ""
+			if q.chosen >= 0 {
+				chosen = q.labels[q.chosen]
+			}
+			k.row(label, "切换后立即生效；会员不够时，播放所能播放的最高音质", func() {
+				k.choose(fmt.Sprint("quality-", i), label, chosen, q.labels, q.pick)
+			})
+		}
+		k.row("音量均衡", "按音源提供的响度调整音量，让每首歌听起来一样响", func() { a.normalizeSwitch(k) })
+		k.row("歌曲过渡", "一首歌放完、接上下一首的方式，只对歌曲生效；开启后手动切歌也会短暂淡入淡出", func() {
+			i := s.transition()
+			if k.pickTips("transition", &i, transitionTips, transitionLabels...) {
+				a.chooseTransition(i)
+			}
+		})
+		a.transitionRows(k)
+		a.effectsRow(k)
+		a.outputRow(k.c, k.row)
+		a.exclusiveRow(k)
+	})
+}
+
+// settingsPlaybackPage is 播放.
+func (a *app) settingsPlaybackPage(k *settingsKit) {
+	c, s := k.c, &a.settings
+	if k.probe || k.searching {
+		a.soundRows(k)
+	} else {
+		a.soundChain(k)
+	}
+	k.group("播放方式", func() {
+		k.row("单击歌曲时", "替换列表：播放这首歌所在的整个列表；插播：这首歌插到正在播放的歌后面马上播放，原来的列表不变。搜索结果里的歌总是插播，页头的「播放全部」总是替换列表", func() {
+			i := int(b2f(s.ClickAdds))
+			if k.pick("click-adds", "单击歌曲时", &i, "替换列表", "插播") {
+				s.ClickAdds = i == 1
+				a.changed()
+			}
+		})
+		// How long is left is the row's value; set none, what it does is
+		// its description.
+		sleepRow := k.row
+		if a.sleep.minutes != 0 || !a.sleep.at.IsZero() {
+			sleepRow = k.stateRow
+		}
+		a.sleepRow(c, sleepRow)
+		k.row("标出副歌", "在进度条上用浅色标出副歌，鼠标停在上面显示时间。音源没有标的歌，按歌词里重复的段落推测", func() {
+			k.toggle("chorus-marks", "在进度条上标出副歌", &s.ChorusMarks, false, nil)
+		})
+	})
+	k.group("播客", func() {
+		a.podcastSpeedRow(c, k.row)
+		if a.captionsShown() {
+			a.captionSettings(k)
+		}
+	})
+}

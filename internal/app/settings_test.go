@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -183,6 +184,24 @@ func TestSettingsCategoryFrames(t *testing.T) {
 			for category := settingsAccount; category < settingsCategoryCount; category++ {
 				save(settingsCategories[category].label, category, dark, w, 1300, nil)
 			}
+			for n := soundNormalize; n <= soundOutput; n++ {
+				save(fmt.Sprint("播放-", n), settingsPlayback, dark, w, 1300, func(a *app) {
+					a.settingsView.sound, a.settings.Effects.On = n, true
+					a.settings.setTransition(transitionSmart)
+					a.settings.EffectsPreset, a.settings.Effects.Bands = customPreset, [10]float64{-2, -2, -1, 1, 3, 4, 3.5, 1.5, 0, -1}
+					a.outputList = outputList{at: time.Now().Add(time.Hour), outs: []audio.Output{
+						{ID: "a", Name: "扬声器（Realtek(R) Audio）", Default: true}, {ID: "b", Name: "耳机（USB DAC）"}}}
+				})
+			}
+			save("歌词-1", settingsLyrics, dark, w, 1300, func(a *app) {
+				a.settingsView.lyricPlace, a.settings.DeskLyrics, a.settings.TaskbarLyrics = lyricsDesk, true, true
+			})
+			save("歌词-2", settingsLyrics, dark, w, 1300, func(a *app) {
+				a.settings.DeskLyrics, a.settings.DeskVertical, a.settings.DeskStyle, a.settings.LyricPerspective = true, true, "outline", true
+			})
+			save("播放页-1", settingsNowPlaying, dark, w, 1300, func(a *app) {
+				a.settings.Fog, a.settings.FogStyle, a.settings.Smoke, a.settings.NpCalm = true, "aurora", true, true
+			})
 			page := func(a *app) { a.support.page, a.support.fetched = true, true }
 			save("支持页", settingsAbout, dark, w, 1700, page)
 			save("感谢墙", settingsAbout, dark, w, 860, func(a *app) { page(a); a.support.all = true })
@@ -211,12 +230,8 @@ func TestSettingsEveryCategory(t *testing.T) {
 		}
 	}
 	for _, label := range []string{"律动效果", "桌面歌词字号", "歌词字号"} {
-		// The desk lyrics' are with the lyrics, the rest with Now Playing.
-		page := "播放页"
-		if label == "桌面歌词字号" {
-			page = "歌词"
-		}
-		if err := tt.Click("设置分类：" + page); err != nil {
+		// The desk lyrics' come with their place, chosen in the picture.
+		if err := tt.Click("设置分类：歌词"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()

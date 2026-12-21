@@ -2,7 +2,6 @@ package app
 
 import (
 	"math"
-	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -217,19 +216,25 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 	slider := func(label string, v *float64, on bool) {
 		k.sub(label, "", on, func() { a.settingSlider(c.Key(label), label, v, true, k.ink) })
 	}
-	if !k.probe && !k.searching {
-		if a.previewPinned() {
-			// Its place, kept, while it stays at the top of the view.
-			ui.Box(c.Key("np-preview-slot")).Height(previewHeight).Margin(18, 0, 0, 0).Draw(func(p *ui.Painter, r ui.Rect) { a.placePreview(r) })
-		} else {
-			a.nowPlayingPreview(c, false)
-		}
-	}
-	k.group("背景", func() {
-		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() { a.backdropCards(c) })
-		// Of the scene chosen alone: each keeps its own answer.
+	k.lead("", func() {
+		// The scene chosen alone: each keeps its own answer.
 		scene := backdropSceneOf(s.FogStyle)
 		_, own := sceneTints[scene.id]
+		if !k.probe && !k.searching {
+			if a.previewPinned() {
+				// Its place, kept, while it stays at the top of the view.
+				ui.Box(c.Key("np-preview-slot")).Height(previewHeight).Draw(func(p *ui.Painter, r ui.Rect) { a.placePreview(r) })
+			} else {
+				a.nowPlayingPreview(c, false)
+			}
+		}
+		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() {
+			at := barLast
+			if s.Fog && (own || scene.latent) || k.searching {
+				at = barMiddle
+			}
+			ui.Column(c.Key("scenes")).Draw(func(p *ui.Painter, r ui.Rect) { a.barFill(p, r, k.ink, at) }).Children(func() { a.backdropCards(c) })
+		})
 		k.sub("颜色跟随封面", "关闭时"+scene.label+"用自己的颜色；打开后用当前歌曲封面的颜色。每种背景各记各的", s.Fog && own, func() {
 			on := s.SceneCover[scene.id]
 			k.toggle("scene-cover-"+scene.id, scene.label+"颜色跟随封面", &on, false, func() {
@@ -257,139 +262,6 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 			k.toggle("np-calm", "播放页空闲时隐藏控件", &s.NpCalm, false, nil)
 		})
 	})
-	k.group("歌词", func() {
-		k.row("歌词排版", "滚动，或当前句居中、上下沿圆弧排开的透视", func() {
-			i := 0
-			if s.LyricPerspective {
-				i = 1
-			}
-			if k.pick("lyric-layout", "歌词排版", &i, "滚动", "透视") {
-				s.LyricPerspective = i == 1
-				a.changed()
-			}
-		})
-		k.sub("倾斜度", "0% 为直上直下", s.LyricPerspective, func() {
-			a.settingSlider(c.Key("lyric-tilt"), "倾斜度", &s.LyricTilt, s.LyricPerspective, k.ink)
-		})
-		k.sub("回弹强度", "0% 为平滑滚动", s.LyricPerspective, func() {
-			a.settingSlider(c.Key("lyric-bounce"), "回弹强度", &s.LyricBounce, s.LyricPerspective, k.ink)
-		})
-		k.row("模糊其余歌词", "离正在唱的一句越远越模糊", func() {
-			k.toggle("lyric-blur", "模糊其余歌词", &s.LyricBlur, false, nil)
-		})
-		// Only while some lyrics blur: the perspective ones always do.
-		blurs := s.LyricBlur || s.LyricPerspective
-		k.sub("模糊强度", "", blurs, func() {
-			a.settingSlider(c.Key("lyric-blur-level"), "模糊强度", &s.LyricBlurLevel, blurs, k.ink)
-		})
-		k.row("歌词字号", "鼠标移到播放页也能调", func() {
-			labels, values := scaleChoices(70, 160)
-			k.choose("lyric-scale", "歌词字号", scaleLabel(s.LyricScale), labels, func(i int) {
-				s.LyricScale = values[i]
-				a.changed()
-			})
-		})
-	})
-}
-
-func (a *app) settingsLyricsPage(k *settingsKit) {
-	s := &a.settings
-	k.group("歌词内容", func() {
-		k.row("原文下方", "意译是翻译，音译是日语、韩语等的读音；播放页歌词上方和播放栏的翻译按钮也能切换", func() {
-			under := a.lyricUnder()
-			a.segmentedControl(k.c.Key("lyric-under"), &under, lyricUnderLabels, true, a.setLyricUnder)
-		})
-		k.row("整行亮起", "打开后当前这一行整行一起亮起；关闭时跟唱高亮，唱到哪里亮到哪里（逐字）", func() {
-			k.toggle("np-words", "整行亮起", &s.NpWholeLines, false, nil)
-		})
-		k.row("其他来源逐字歌词", "音源只有逐行歌词时，从 AMLL 歌词库或酷狗找逐字歌词", func() {
-			k.toggle("more-words", "其他来源逐字歌词", &s.MoreWords, false, func() { moreWordsOn.Store(s.MoreWords) })
-		})
-		k.row("隐藏制作信息", "不显示作词、作曲、编曲等行", func() {
-			k.toggle("hide-credits", "隐藏制作信息", &s.HideCredits, false, nil)
-		})
-		if accountExtensions().Threads != nil {
-			k.row("热评模式", "歌词处换成这首歌的热门评论，一条接一条地轮换", func() {
-				// Turned on, it shows them all along; those who had them in
-				// the quiet parts only keep that.
-				k.toggle("hot-comments", "热评模式", &s.HotComments, false, func() { s.HotAll = s.HotComments })
-			})
-			k.sub("仅在间奏时显示热评", "只在前奏、间奏与尾奏时显示热评，有歌词的地方照常显示歌词", s.HotComments, func() {
-				quiet := !s.HotAll
-				k.toggle("hot-quiet", "仅在间奏时显示热评", &quiet, false, func() { s.HotAll = !quiet })
-			})
-		}
-		k.row("高清动态文字", "提升流光、云阶歌词放大和旋转时的清晰度，可能略微增加资源占用", func() {
-			k.toggle("stage-hires", "高清动态文字", &s.StageHiRes, false, nil)
-		})
-	})
-	k.group("桌面歌词", func() {
-		k.row("桌面歌词", "在其他窗口之上显示当前歌词", func() {
-			k.toggle("desk-lyrics", "桌面歌词", &s.DeskLyrics, false, a.applyDeskLyrics)
-		})
-		k.sub("样式", "鼠标移到歌词上点“样式”也能切换", s.DeskLyrics, func() {
-			labels := make([]string, len(deskStyles))
-			chosen := deskStyles[0].label
-			for i, d := range deskStyles {
-				labels[i] = d.label
-				if d.id == s.DeskStyle {
-					chosen = d.label
-				}
-			}
-			k.choose("desk-style", "桌面歌词样式", chosen, labels, func(i int) {
-				s.DeskStyle = deskStyles[i].id
-				a.changed()
-			})
-		})
-		k.sub("字号", "", s.DeskLyrics, func() {
-			labels, values := scaleChoices(int(deskScaleMin*100), int(deskScaleMax*100))
-			k.choose("desk-scale", "桌面歌词字号", scaleLabel(s.DeskScale), labels, func(i int) {
-				s.DeskScale = values[i]
-				a.changed()
-			})
-		})
-		k.sub("锁定", "鼠标穿过歌词，不挡住下面的内容", s.DeskLyrics, func() {
-			k.toggle("desk-lock", "锁定桌面歌词", &s.DeskLock, false, a.applyDeskLyrics)
-		})
-		k.sub("整行亮起", "打开后当前这一句整句一起亮起；关闭时唱到哪里亮到哪里（逐字）", s.DeskLyrics, func() {
-			whole := !s.DeskWords
-			k.toggle("desk-words", "整行亮起", &whole, false, func() { s.DeskWords = !whole })
-		})
-		k.sub("竖排", "歌词竖着排列，一字一行，翻译在左侧", s.DeskLyrics, func() {
-			vertical := s.DeskVertical
-			k.toggle("desk-vertical", "竖排桌面歌词", &vertical, false, func() { a.setDeskVertical(vertical) })
-		})
-		k.sub("停止播放时隐藏", "暂停或停止后自动隐藏，继续播放时再出现", s.DeskLyrics, func() {
-			k.toggle("desk-hide-stopped", "停止播放时隐藏桌面歌词", &s.DeskHideStopped, false, nil)
-		})
-		if runtime.GOOS == "windows" {
-			k.sub("全屏时也显示", "关闭时，玩全屏游戏或看全屏视频会自动隐藏桌面歌词，避免掉帧", s.DeskLyrics, func() {
-				k.toggle("desk-over-fullscreen", "全屏时也显示桌面歌词", &s.DeskOverFullscreen, false, nil)
-			})
-		}
-	})
-	if tbSupported {
-		k.group("任务栏歌词", func() {
-			k.row("任务栏歌词", "在 Windows 任务栏的空白处显示当前歌词，鼠标移上去可以切歌", func() {
-				k.toggle("taskbar-lyrics", "任务栏歌词", &s.TaskbarLyrics, false, a.applyTaskbarLyrics)
-			})
-			k.sub("位置", "自动：任务栏居中时放在开始按钮左边，靠左时放在托盘旁边", s.TaskbarLyrics, func() {
-				sides := []string{"", "left", "right"}
-				i := 0
-				for j, side := range sides {
-					if side == s.TaskbarLyricsSide {
-						i = j
-					}
-				}
-				if k.pick("taskbar-lyrics-side", "任务栏歌词位置", &i, "自动", "左侧", "右侧") {
-					s.TaskbarLyricsSide = sides[i]
-					a.tb.placed = tbRect{}
-					a.placeTaskbarLyrics()
-					a.changed()
-				}
-			})
-		})
-	}
 }
 
 // The materials the window is made of, as presets of the five switches
@@ -826,10 +698,11 @@ func (a *app) nowPlayingPreview(c *ui.Context, pinned bool) {
 	if scene.latent {
 		backdrop.tune = s.latentTune()
 	}
-	box := ui.Box(c.Key("np-preview")).Height(previewHeight).Radius(20).Background(white.Alpha(0.06)).Label("播放页预览")
-	if !pinned {
-		box.Margin(18, 0, 0, 0)
+	height, radius := float32(previewHeight), float32(0)
+	if pinned {
+		height, radius = pinnedHeight, 20
 	}
+	box := ui.Box(c.Key("np-preview")).Height(height).TextColor(white).Label("播放页预览")
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if !pinned {
 			a.placePreview(r)
@@ -881,67 +754,79 @@ func (a *app) nowPlayingPreview(c *ui.Context, pinned bool) {
 	if s.NpLight {
 		glow = float32(0.35 + 0.65*s.GlowLevel)
 	}
-	scale := float32(s.LyricScale)
-	if scale <= 0 {
-		scale = 1
-	}
+	smoke := s.Smoke
+	bar := func(p *ui.Painter, r ui.Rect) { drawPreviewBar(p, r, glow, smoke) }
+	name, artist, _ := a.sampleSong()
 	box.Children(func() {
 		if pv.canvas != nil {
-			ui.Image(c, pv.canvas.Bitmap()).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(20)
+			// The card's corners above, its own all round where it is pinned.
+			ui.Image(c, pv.canvas.Bitmap()).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(pick2(pinned, radius, mainRadius), pick2(pinned, radius, mainRadius), radius, radius)
 		}
-		ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, 36).Gap(32).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Width(132).Shrink(0).Gap(10).Children(func() {
-				ui.Box(c).Size(104, 104).Radius(14).Background(cover.Mix(white, 0.3)).Center().
-					Shadow(0, 10, 24, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
-					ui.Icon(c, iconSparkles).Size(30, 30).TextColor(white.Alpha(0.85))
+		if pinned {
+			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, 36).Gap(32).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Width(132).Shrink(0).Gap(10).Children(func() {
+					a.sampleCover(c, 104, 14).Shadow(0, 10, 24, 0, ui.RGBA(0, 0, 0, 0.35))
+					ui.Box(c).Height(12).Draw(bar)
 				})
-				// The bar: with the glow, and the smoke's point of light.
-				smoke := s.Smoke
-				ui.Box(c).Height(12).Draw(func(p *ui.Painter, r ui.Rect) {
-					y := r.Y + r.H/2
-					p.Fill(ui.Rect{X: r.X, Y: y - 1.5, W: r.W, H: 3}, white.Alpha(0.22), 1.5)
-					fill := ui.Rect{X: r.X, Y: y - 1.5, W: r.W * 0.42, H: 3}
-					if glow > 0 {
-						p.Shadow(fill, 1.5, 0, 0, 3+6*glow, 0, white.Alpha(0.55*glow))
-					}
-					p.Fill(fill, white, 1.5)
-					d := float32(7)
-					if smoke {
-						d = 9
-						tail := ui.Rect{X: fill.X + fill.W - 26, Y: y - 2, W: 26, H: 4}
-						p.Shadow(tail, 2, 0, 0, 12, 0, white.Alpha(0.35))
-					}
-					dot := ui.Rect{X: fill.X + fill.W - d/2, Y: y - d/2, W: d, H: d}
-					if smoke {
-						p.Shadow(dot, d/2, 0, 0, 9, 1, white.Alpha(0.75))
-					}
-					p.Fill(dot, white, d/2)
-				})
+				a.previewLines(c, 18).Grow(1).Shrink(1)
 			})
-			lines := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).AlignItems(ui.Start)
-			if s.LyricPerspective {
-				lines.TransformOrigin(0, 0.5).RotateY(-19 * float32(s.LyricTilt)).Perspective(700)
-			}
-			lines.Children(func() {
-				for i, text := range []string{"更早的一句歌词", "上一句歌词", "正在唱的这一句歌词", "下一句歌词", "再下一句歌词"} {
-					d := float32(i - 2)
-					if d < 0 {
-						d = -d
-					}
-					size, weight, alpha := 13*scale, 500, 0.62-0.26*(d-1)
-					if d == 0 {
-						size, weight, alpha = 17*scale, 700, 1
-					}
-					line := ui.Text(c.Key(i), text).FontSize(size).FontWeight(weight).TextColor(white.Alpha(alpha)).SingleLine()
-					blur := float32(0)
-					if d > 0 && (s.LyricBlur || s.LyricPerspective) {
-						blur = d * float32(0.6+2.4*s.LyricBlurLevel)
-					}
-					line.Blur(line.AnimateTo("blur", blur, ui.Animation{Duration: 220 * time.Millisecond}))
+			return
+		}
+		ui.Column(c).Absolute().Left(52).Top(32).Width(170).Children(func() {
+			a.sampleCover(c, 140, 14).Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.35))
+			ui.Text(c, name).FontSize(16).FontWeight(700).SingleLine().Margin(11, 0, 0, 0)
+			ui.Text(c, artist).FontSize(12.5).TextColor(white.Alpha(0.8)).SingleLine()
+		})
+		ui.Column(c).Absolute().Left(258).Right(20).Top(20).Height(200).Justify(ui.Center).Children(func() { a.previewLines(c, 25) })
+		ui.Box(c).Absolute().Left(52).Right(52).Bottom(50).Height(12).Draw(bar)
+		// Hidden while the pointer is away, as Now Playing's are, all but
+		// the play key.
+		ui.Row(c.Key("controls")).Absolute().Left(52).Right(52).Bottom(10).Height(32).AlignItems(ui.Center).Children(func() {
+			icon := func(svg *ui.SVG, size float32, stays bool) {
+				el := ui.Icon(c.Key(svg), svg).Size(size, size).Shrink(0)
+				if !stays {
+					el.Opacity(el.AnimateTo("rest", pick2(s.NpCalm && !box.Hovered(), float32(0), 1), ui.Animation{Duration: 400 * time.Millisecond}))
 				}
-			})
+			}
+			icon(iconHeart, 19, false)
+			ui.Spacer(c)
+			icon(iconPrev, 20, false)
+			ui.Box(c).Width(24)
+			icon(iconPause, 24, true)
+			ui.Box(c).Width(24)
+			icon(iconNext, 20, false)
+			ui.Spacer(c)
+			icon(iconVolume, 19, false)
 		})
 	})
+}
+
+// drawPreviewBar is Now Playing's progress in small: with the glow, and
+// the smoke's point of light.
+func drawPreviewBar(p *ui.Painter, r ui.Rect, glow float32, smoke bool) {
+	y := r.Y + r.H/2
+	p.Fill(ui.Rect{X: r.X, Y: y - 1.5, W: r.W, H: 3}, white.Alpha(0.22), 1.5)
+	fill := ui.Rect{X: r.X, Y: y - 1.5, W: r.W * 0.44, H: 3}
+	if glow > 0 {
+		p.Shadow(fill, 1.5, 0, 0, 3+6*glow, 0, white.Alpha(0.55*glow))
+	}
+	p.Fill(fill, white, 1.5)
+	d := float32(8)
+	end := fill.X + fill.W
+	if smoke {
+		d = 10
+		// The smoke trails off behind the light, wider as it thins.
+		for i, long := range []float32{34, 74, 128} {
+			long = min(long, fill.W)
+			tall := 7 + 4*float32(i)
+			p.Shadow(ui.Rect{X: end - long, Y: y - tall/2, W: long, H: tall}, tall/2, 0, -float32(i), 11+4*float32(i), 0, white.Alpha(0.42-0.1*float32(i)))
+		}
+	}
+	dot := ui.Rect{X: end - d/2, Y: y - d/2, W: d, H: d}
+	if smoke {
+		p.Shadow(dot, d/2, 0, 0, 9, 1, white.Alpha(0.75))
+	}
+	p.Fill(dot, white, d/2)
 }
 
 // latentSettings set 隐现 out, under its card while it is the backdrop
@@ -1012,8 +897,12 @@ func (a *app) latentRows(k *settingsKit, t *latentTune, shown bool) {
 	})
 }
 
-// previewHeight is the height of Now Playing in small.
-const previewHeight = 196
+// previewHeight is the height of Now Playing in small, and pinnedHeight
+// that of it at the top of the view.
+const (
+	previewHeight = 296
+	pinnedHeight  = 184
+)
 
 // placePreview notes where the preview, at r, stands in its page.
 func (a *app) placePreview(r ui.Rect) {
@@ -1023,11 +912,11 @@ func (a *app) placePreview(r ui.Rect) {
 	pv.placed = true
 }
 
-// previewPinned reports whether 播放页's page is scrolled past the top of
-// its preview, which then stays at the top of the view, above the settings
+// previewPinned reports whether 播放页's page is scrolled past its preview
+// but for as much of it as is pinned, which then stays at the top of the view, above the settings
 // that pass under it: what they change shows as they change it.
 func (a *app) previewPinned() bool {
 	v := &a.settingsView
 	return v.tab == settingsNowPlaying && !v.searching() && v.preview.placed &&
-		v.scroll[settingsNowPlaying].Y > v.preview.top
+		v.scroll[settingsNowPlaying].Y > v.preview.top+previewHeight-pinnedHeight
 }
