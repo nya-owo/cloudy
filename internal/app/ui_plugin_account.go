@@ -173,14 +173,19 @@ func (a *app) pluginEvent(id, topic string, _ json.RawMessage) {
 
 // pluginAccountRow is the account on the plugin's page.
 func (a *app) pluginAccountRow(k *settingsKit, p *plugin.Plugin) {
-	if !hasPluginAccount(p) {
-		return
+	if hasPluginAccount(p) {
+		a.pluginAccountRowAs(k, p, "账号")
 	}
+}
+
+// pluginAccountRowAs is that row called label.
+func (a *app) pluginAccountRowAs(k *settingsKit, p *plugin.Plugin, label string) {
+	id := p.Info().ID
 	s := a.pluginAccountOf(p)
 	if !s.asked {
 		a.askPluginAccount(p, nil)
 	}
-	k.row("账号", "", func() {
+	k.row(label, "", func() {
 		value, c := "未登录", k.c
 		switch {
 		case s.prof != nil:
@@ -199,10 +204,10 @@ func (a *app) pluginAccountRow(k *settingsKit, p *plugin.Plugin) {
 		ui.Text(c, value).FontSize(14).TextColor(k.ink.muted).SingleLine().Shrink(1).MinWidth(0).Margin(0, 6, 0, 4)
 		switch {
 		case s.prof != nil && p.Can("signOut"):
-			k.confirm("plugin-sign-out", "退出登录", s.leaving, func() { a.pluginSignOut(p) })
+			k.confirm("plugin-sign-out-"+id, "退出登录", s.leaving, func() { a.pluginSignOut(p) })
 		case s.prof == nil:
-			if k.button("plugin-sign-in", "登录", nil, false, false).Clicked() {
-				a.openLoginFor(p.Info().ID)
+			if k.button("plugin-sign-in-"+id, "登录", nil, false, false).Clicked() {
+				a.openLoginFor(id)
 			}
 		}
 	})

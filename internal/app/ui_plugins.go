@@ -18,9 +18,8 @@ import (
 	"github.com/nya-owo/cloudy/internal/plugin"
 )
 
-// The settings' 插件 page lists the plugins installed, each opening its
-// own settings, and a row that adds one. Whatever adds a
-// plugin, this page or a cloudy:// link, ends in one dialog over the app
+// The settings' 插件 page (ui_settings_sources.go) has the plugins installed
+// in a rack, the settings of the one chosen under it. Whatever adds a plugin, this page or a cloudy:// link, ends in one dialog over the app
 // that says what it is and asks before it goes in.
 
 var iconPuzzle = strokeIcon(`<path d="M9 4.5a2 2 0 0 1 4 0V6h3.5a1.5 1.5 0 0 1 1.5 1.5V11h-1.5a2 2 0 0 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 0 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9z"/>`)
@@ -29,8 +28,7 @@ var iconPuzzle = strokeIcon(`<path d="M9 4.5a2 2 0 0 1 4 0V6h3.5a1.5 1.5 0 0 1 1
 type pluginView struct {
 	removing, clearLogin bool
 	removeTarget         *plugin.Plugin
-	detail               string // the plugin whose page is open
-	scroll               ui.ScrollState
+	detail               string            // the plugin chosen on the plugins' page
 	drafts               map[string]string // plugin settings being typed
 	adding               bool              // the dialog that adds a plugin is open
 	repo                 string            // what is typed into it
@@ -56,33 +54,6 @@ var pluginServiceNames = map[string]string{
 	"playerState": "读取正在播放的歌和进度",
 	"emit":        "向 Cloudy 发送通知",
 	"audioClip":   "使用听歌识曲录下的片段",
-}
-
-func (a *app) settingsPluginsPage(k *settingsKit) {
-	m := &a.plugins
-	if !k.searching && m.installed[a.pluginUI.detail] != nil {
-		a.pluginDetails(k, a.pluginUI.detail)
-		return
-	}
-	list := a.pluginList()
-	k.group("", func() { // the page is named 插件 already
-		for _, p := range list {
-			a.pluginRow(k, p)
-		}
-		if m.installed == nil && m.busy {
-			k.stateRow("插件", "正在加载…", func() {})
-		}
-		k.addRow("add-plugin", "添加插件…", func() {
-			a.pluginUI.adding, a.pluginUI.asked = true, false
-		})
-	})
-	if k.searching { // what plugins keep on their own pages is found too
-		for _, item := range list {
-			if p := m.installed[item.Info.ID]; p != nil && pluginActive(p) {
-				a.pluginSettingGroup(k, p, item.Info.Name, ownPageSetting)
-			}
-		}
-	}
 }
 
 // pluginRow opens the settings of one installed plugin.
@@ -117,68 +88,12 @@ func (a *app) pluginRow(k *settingsKit, p installedPlugin) {
 	})
 }
 
+// showPlugin opens the plugins' page with plugin id chosen.
 func (a *app) showPlugin(id string) {
 	a.settingsView.tab = settingsPlugins
 	a.settingsView.query = ""
-	a.pluginUI.detail = id
-	a.pluginUI.scroll = ui.ScrollState{}
-	if s := a.pluginUI.accounts[id]; s != nil {
-		s.asked = false // asked again as the page shows
-	}
-}
-
-func (a *app) pluginDetails(k *settingsKit, id string) {
-	p := a.plugins.installed[id]
-	info := p.Info()
-	repo := p.Repository()
-	if repo == "" || strings.Contains(repo, ":") {
-		repo = "本地安装"
-	}
-	k.group("", func() { // the page is named after it
-		a.sourceStateRow(k, p)
-		a.pluginAccountRow(k, p)
-		k.stateRow("版本", info.Version, func() {})
-		k.stateRow("来源仓库", repo, func() {})
-		action := func(title, label string, danger bool, run func() error) {
-			k.row(title, "", func() {
-				if k.button(id+label, label, nil, false, danger).Clicked() {
-					if err := run(); err != nil {
-						a.say("plugin", pluginError(err))
-					}
-				}
-			})
-		}
-		if rel, checked := a.plugins.updates[id]; rel != nil {
-			action("插件更新", "更新到 "+rel.Version, false, func() error { return a.preparePluginUpdate(id) })
-		} else if repo != "本地安装" {
-			label := "检查更新"
-			if checked {
-				label = "已是最新版本，重新检查"
-			}
-			action("插件更新", label, false, func() error { return a.checkPluginUpdate(id) })
-		}
-		if len(p.Permissions().Process) > 0 {
-			on := !p.Granted()
-			label := "允许运行程序"
-			if !on {
-				label = "不再允许运行程序"
-			}
-			action("程序权限", label, false, func() error { return a.grantPlugin(id, on) })
-		}
-		action("移除", "卸载插件", true, func() error {
-			a.pluginUI.removing, a.pluginUI.clearLogin, a.pluginUI.removeTarget = true, false, p
-			return nil
-		})
-	})
-	if pluginActive(p) { // one that doesn't run takes no settings
-		a.pluginSettings(k, p)
-	}
-}
-
-// sourceStateRow switches how the plugin runs: on, only to match lyrics, or
-// off. The middle one is there only for a plugin that could.
-func (a *app) sourceStateRow(k *settingsKit, p *plugin.Plugin) {
-	k.row("音源", "", func() { a.sourceStatePick(k, p, "source-state-"+p.Info().ID) })
+	a.settingsView.scroll[settingsPlugins] = ui.ScrollState{}
+	a.choosePlugin(id)
 }
 
 // sourceStatePick is the switch itself, on the plugin's page and in the
@@ -203,12 +118,6 @@ func (a *app) sourceStatePick(k *settingsKit, p *plugin.Plugin, key string) {
 var settingsPages = map[string]settingsCategory{
 	"playback": settingsPlayback, "nowPlaying": settingsNowPlaying, "lyrics": settingsLyrics,
 	"appearance": settingsAppearance, "home": settingsHome, "storage": settingsStorage, "shortcuts": settingsShortcuts, "system": settingsSystem,
-}
-
-// pluginSettings are the settings a plugin declares in plugin.json for its
-// own page: those that name none of Cloudy's.
-func (a *app) pluginSettings(k *settingsKit, p *plugin.Plugin) {
-	a.pluginSettingGroup(k, p, "插件设置", ownPageSetting)
 }
 
 func ownPageSetting(st plugin.Setting) bool {

@@ -150,8 +150,6 @@ func (a *app) settingsScrolled() bool {
 	switch {
 	case v.searching():
 		return v.searchScroll.Y > 8
-	case v.tab == settingsPlugins && a.pluginUI.detail != "":
-		return a.pluginUI.scroll.Y > 8
 	}
 	return v.scroll[v.tab].Y > 8
 }
@@ -280,7 +278,6 @@ func (a *app) settingsNavItems(c *ui.Context, ink paneInk, searching bool) {
 			ui.Text(c, category.label).FontSize(14).FontWeight(weight)
 		})
 		if button.Clicked() {
-			a.pluginUI.detail = ""
 			a.settingsView.tab = settingsCategory(i)
 			a.keepNpGear(a.settingsView.tab)
 			a.settingsView.query = ""
@@ -785,10 +782,6 @@ func (a *app) settingsBody(c *ui.Context) {
 	k := &settingsKit{a: a, c: c, ink: a.inkOn(false), plain: true, query: strings.ToLower(strings.TrimSpace(a.settingsView.query))}
 	k.searching = k.query != ""
 	key, scroll, label := any(a.settingsView.tab), &a.settingsView.scroll[a.settingsView.tab], settingsCategories[a.settingsView.tab].label
-	if a.settingsView.tab == settingsPlugins && a.pluginUI.detail != "" {
-		key = a.pluginUI.detail
-		scroll = &a.pluginUI.scroll
-	}
 	if k.query != "" {
 		key, scroll, label = "search", &a.settingsView.searchScroll, "搜索"
 	}
@@ -837,12 +830,7 @@ func (a *app) settingsBody(c *ui.Context) {
 					a.enterAfterPaint(col, ui.Pose{Y: 8}, motionSwap)
 				}
 				col.Children(func() {
-					title := cat.label
-					if p := a.plugins.installed[a.pluginUI.detail]; a.settingsView.tab == settingsPlugins && p != nil {
-						k.back("back-plugins", "插件", func() { a.showPlugin("") })
-						title = p.Info().Name
-					}
-					ui.Text(c, title).FontSize(26).FontWeight(700).Margin(0, 40, 0, 4)
+					ui.Text(c, cat.label).FontSize(26).FontWeight(700).Margin(0, 40, 0, 4)
 					a.settingsPage(k, a.settingsView.tab)
 				})
 				return
@@ -914,45 +902,6 @@ func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 		a.settingsAboutPage(k)
 	}
 	a.pluginSettingsOn(k, category)
-}
-
-func (a *app) settingsAccountPage(k *settingsKit) {
-	c, ink := k.c, k.ink
-	// The account and what it is told of the plays: one card.
-	k.group(accountSourceName()+"账号", func() {
-		defer a.scrobbleRow(k)
-		if a.profile == nil {
-			k.row("未登录", "登录后，每日推荐与歌单将根据你的口味生成", func() {
-				if ui.PrimaryButton(c.Key("login"), "扫码登录").Clicked() {
-					a.settingsView.open = false
-					a.openLogin()
-				}
-			})
-			return
-		}
-		prof := a.profile
-		k.block("账号 登录 头像 昵称 退出登录 "+prof.Name, func() {
-			ui.Row(c).Padding(16, 20).Gap(14).AlignItems(ui.Center).Children(func() {
-				a.avatar(c, prof.ImageURL, 52, ink.press)
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Text(c, prof.Name).FontSize(16).FontWeight(700).SingleLine()
-					if len(a.vip) == 0 {
-						ui.Text(c, "已登录"+accountSourceName()).FontSize(12.5).TextColor(ink.muted)
-					}
-					for i, m := range a.vip {
-						ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
-							memberTag(c, m, false)
-							ui.Text(c, time.UnixMilli(m.Expires).Format("2006.01.02")+" 到期").FontSize(12).TextColor(ink.muted).SingleLine()
-						})
-					}
-				})
-				if b := k.button("logout", "退出登录", iconSignOut, false, true); b.Clicked() {
-					a.growFrom("sign-out", b, 14)
-					a.askSignOut()
-				}
-			})
-		})
-	})
 }
 
 // scrobbleRow is whether the plays count on NetEase, under the account.

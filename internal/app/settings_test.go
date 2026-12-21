@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/testmusic"
 )
 
 // Global glass takes effect only after confirmation, and can be turned off
@@ -209,6 +210,22 @@ func TestSettingsCategoryFrames(t *testing.T) {
 			})
 			save("首页与侧栏-1", settingsHome, dark, w, 1300, func(a *app) { a.homePart = partDeck })
 			save("首页与侧栏-2", settingsHome, dark, w, 1300, func(a *app) { a.homePart, a.settings.SidebarSize = partSections, "huge" })
+			t.Run("sources", func(t *testing.T) {
+				freshStates(t)
+				withSources(t)
+				sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource()}})
+				sourcesIn := func(a *app) {
+					for _, m := range []string{`{"id":"kuwo","name":"酷我","version":"0.1.0"}`, `{"id":"qq","name":"QQ 音乐","version":"1.0.0","settings":[{"key":"q","label":"默认请求音质","type":"select","options":[{"label":"高","value":"h"}]}]}`, matchPlugin, `{"id":"demo","name":"功能演示","version":"1.0.0","permissions":{"network":["api.example.com"]}}`, `{"id":"long","name":"名字很长很长的一个音源","version":"2.10.0"}`} {
+						p := loadPlugin(t, a, m, matchScript+accountScript)
+						answered(a, p, nil)
+					}
+					sourceStates.Store(&map[string]string{"words": "matching", "demo": "off"})
+				}
+				save("插件-1", settingsPlugins, dark, w, 1000, func(a *app) { sourcesIn(a); a.pluginUI.detail = "qq" })
+				save("插件-2", settingsPlugins, dark, w, 1000, func(a *app) { sourcesIn(a); a.pluginUI.detail = "demo" })
+				save("账号-1", settingsAccount, dark, w, 700, func(a *app) { sourcesIn(a) })
+				save("账号-2", settingsAccount, dark, w, 700, func(a *app) { a.profile = nil })
+			})
 			page := func(a *app) { a.support.page, a.support.fetched = true, true }
 			save("支持页", settingsAbout, dark, w, 1700, page)
 			save("感谢墙", settingsAbout, dark, w, 860, func(a *app) { page(a); a.support.all = true })
