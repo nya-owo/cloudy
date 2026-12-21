@@ -83,6 +83,31 @@ func clipTop(p *ui.Painter, r ui.Rect, radius float32, fn func()) {
 	})
 }
 
+// Where a bar stands on its card, for its corners.
+type barAt int
+
+const (
+	barMiddle barAt = iota
+	barFirst        // on a card of rows, over them
+	barLast         // at the foot of the card a page opens with
+)
+
+// barFill is the ground of a bar on a card, a tone apart from the card's:
+// what is chosen in a picture is set there.
+func (a *app) barFill(p *ui.Painter, r ui.Rect, ink paneInk, at barAt) {
+	c := ink.text.Alpha(pick2(a.pal.dark, float32(0.05), 0.07))
+	switch at {
+	case barFirst:
+		clipTop(p, r, 14, func() { p.Fill(r, c, 0) })
+	case barLast:
+		p.Clip(r, 0, func() {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y - mainRadius, W: r.W, H: r.H + mainRadius}, c, mainRadius)
+		})
+	default:
+		p.Fill(r, c, 0)
+	}
+}
+
 // rightArt draws a picture made w wide at the right edge of r, as tall as
 // r: in a narrower pane it loses its left, where the words are.
 func rightArt(p *ui.Painter, s *ui.SVG, r ui.Rect, w float32) {

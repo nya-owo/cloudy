@@ -112,7 +112,7 @@ func TestNowPlayingSpaceLeavesForegroundInput(t *testing.T) {
 	a.naming.open = false
 	tt.Frame()
 	tt.Advance(time.Second)
-	a.openSettingsAt(settingsSystem)
+	a.openSettingsAt(settingsShortcuts)
 	a.recordFor("play")
 	tt.Frame()
 	tt.Advance(time.Second)

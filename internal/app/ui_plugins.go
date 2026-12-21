@@ -202,7 +202,7 @@ func (a *app) sourceStatePick(k *settingsKit, p *plugin.Plugin, key string) {
 // name to show on. The account's is not one: it is NetEase's own.
 var settingsPages = map[string]settingsCategory{
 	"playback": settingsPlayback, "nowPlaying": settingsNowPlaying, "lyrics": settingsLyrics,
-	"appearance": settingsAppearance, "home": settingsHome, "storage": settingsStorage, "shortcuts": settingsSystem,
+	"appearance": settingsAppearance, "home": settingsHome, "storage": settingsStorage, "shortcuts": settingsShortcuts, "system": settingsSystem,
 }
 
 // pluginSettings are the settings a plugin declares in plugin.json for its

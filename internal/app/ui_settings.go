@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -24,6 +23,7 @@ const (
 	settingsAppearance
 	settingsHome
 	settingsStorage
+	settingsShortcuts
 	settingsSystem
 	settingsPlugins
 	settingsAbout
@@ -45,7 +45,8 @@ var settingsCategories = [...]struct {
 	{"外观", true, iconSun},
 	{"首页与侧栏", false, iconHome},
 	{"下载与缓存", true, iconDownload},
-	{"快捷键与窗口", false, iconKeyboard},
+	{"快捷键", false, iconKeyboard},
+	{"系统", false, iconMonitor},
 	{"插件", false, iconPuzzle},
 	{"关于", true, iconInfo},
 }
@@ -902,6 +903,8 @@ func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 		a.settingsHomePage(k)
 	case settingsStorage:
 		a.settingsStoragePage(k)
+	case settingsShortcuts:
+		a.settingsShortcutsPage(k)
 	case settingsSystem:
 		a.settingsSystemPage(k)
 	case settingsPlugins:
@@ -1290,144 +1293,6 @@ func (a *app) iconSwatch(c *ui.Context, ink paneInk, label, tip string, on bool,
 	return b.Clicked()
 }
 
-func (a *app) settingsStoragePage(k *settingsKit) {
-	s := &a.settings
-	k.group("下载", func() {
-		if accountExtensions().Download != nil {
-			k.row("下载音质", "可以和播放音质不同；无损、Hi-Res 与超清母带占用的空间大得多", func() {
-				labels := make([]string, len(downloadLevels))
-				chosen := downloadLevels[0].label
-				for i, d := range downloadLevels {
-					labels[i] = d.label
-					if d.level == s.DownloadQuality {
-						chosen = d.label
-					}
-				}
-				k.choose("download-quality", "下载音质", chosen, labels, func(i int) {
-					s.DownloadQuality = downloadLevels[i].level
-					a.changed()
-				})
-			})
-		}
-		folder := a.downloadFolder()
-		k.row("存放位置", "下载文件夹："+folder+"\n歌曲会写入歌名、歌手、封面和歌词", func() {
-			k.menu("download-folder", "下载文件夹", shortPath(folder), []string{"在资源管理器中打开", "更改位置…"}, func(i int) {
-				if i == 0 {
-					a.openDownloadFolder()
-				} else {
-					a.pickDownloadFolder()
-				}
-			})
-		})
-		a.downloadLayoutRows(k)
-	})
-	k.group("本地音乐", func() {
-		for _, dir := range s.LocalFolders {
-			k.row(filepath.Base(dir), dir, func() {
-				k.menu("local-"+dir, filepath.Base(dir), shortPath(dir), []string{"在资源管理器中打开", "从本地音乐移除"}, func(i int) {
-					if i == 0 {
-						mygo.Shell.OpenPath(dir)
-					} else {
-						a.removeLibraryFolder(dir)
-					}
-				})
-			})
-		}
-		k.addRow("local-add", "添加文件夹", a.pickLibraryFolder)
-		k.row("优先播放本地同名歌曲", "在线歌曲和本地音乐、下载文件夹里的文件歌名、歌手相同且时长相差 2 秒以内时，直接播放本地文件", func() {
-			k.toggle("prefer-local", "优先播放本地同名歌曲", &s.PreferLocal, false, a.noteLocalFiles)
-		})
-		if canRegisterOpenWith {
-			if a.openWithOn == nil {
-				on := openWithRegistered()
-				a.openWithOn = &on
-			}
-			k.row("用 Cloudy 打开音乐文件", "加入 MP3、FLAC 的「打开方式」；要设为默认播放器，请在系统的默认应用设置里选择 Cloudy", func() {
-				value, first := "未加入", "加入打开方式"
-				if *a.openWithOn {
-					value, first = "已加入", "从打开方式移除"
-				}
-				k.menu("open-with", "用 Cloudy 打开音乐文件", value, []string{first, "系统默认应用设置"}, func(i int) {
-					switch {
-					case i == 1:
-						mygo.Shell.OpenExternal("ms-settings:defaultapps")
-						return
-					case *a.openWithOn:
-						if err := unregisterOpenWith(); err != nil {
-							a.toast = "移除失败：" + err.Error()
-						} else {
-							a.toast = "已移除；如果 Cloudy 是默认播放器，请在系统的默认应用设置里换一个"
-						}
-					default:
-						if err := registerOpenWith(); err != nil {
-							a.toast = "添加失败：" + err.Error()
-						} else {
-							a.toast = "已添加：在音乐文件上右键「打开方式」就能选择 Cloudy"
-						}
-					}
-					on := openWithRegistered()
-					a.openWithOn = &on
-				})
-			})
-		}
-	})
-	k.group("缓存", func() {
-		k.cacheMeter("song-cache", "歌曲", a.cacheUsed, s.CacheMB, k.a.pal.accent, a.clearCache)
-		if a.art.disk != nil {
-			k.cacheMeter("other-cache", "图片", a.otherUsed, s.OtherCacheMB, k.ink.muted, a.clearOtherCache)
-		}
-		k.row("歌曲缓存上限", "听过的歌保存在本机，再听不用等也不耗流量；满了先删最久没听的，下载的歌不算在里面", func() {
-			labels := make([]string, len(cacheLimits))
-			chosen := cacheLimits[2].label
-			for i, l := range cacheLimits {
-				labels[i] = l.label
-				if l.mb == s.CacheMB {
-					chosen = l.label
-				}
-			}
-			k.choose("cache", "歌曲缓存上限", chosen, labels, func(i int) {
-				s.CacheMB = cacheLimits[i].mb
-				a.changed()
-				a.applyCacheLimit()
-			})
-		})
-		if a.art.disk != nil {
-			k.row("图片缓存上限", "专辑封面、头像等图片保存在本机，翻页和下次启动时不用重新下载", func() {
-				labels := make([]string, len(otherCacheLimits))
-				chosen := otherCacheLimits[2].label
-				for i, l := range otherCacheLimits {
-					labels[i] = l.label
-					if l.mb == s.OtherCacheMB {
-						chosen = l.label
-					}
-				}
-				k.choose("other-cache", "图片缓存上限", chosen, labels, func(i int) {
-					s.OtherCacheMB = otherCacheLimits[i].mb
-					a.changed()
-					a.applyOtherCacheLimit()
-				})
-			})
-		}
-		where := songCacheDir(s.CacheFolder)
-		k.row("存放位置", "缓存文件夹："+where+"；换位置时原来的缓存会被清除", func() {
-			actions := []string{"在资源管理器中打开", "更改位置…"}
-			if s.CacheFolder != "" {
-				actions = append(actions, "恢复默认位置")
-			}
-			k.menu("cache-folder", "缓存文件夹", shortPath(where), actions, func(i int) {
-				switch i {
-				case 0:
-					a.openCacheFolder()
-				case 1:
-					a.pickCacheFolder()
-				case 2:
-					a.setCacheFolder("")
-				}
-			})
-		})
-	})
-}
-
 // shortPath is a folder as a row's value says it: its last two names, the
 // whole of it in the row's tooltip and its menu.
 func shortPath(dir string) string {
@@ -1443,60 +1308,6 @@ func shortPath(dir string) string {
 	return strings.Join(parts, " › ")
 }
 
-// cacheMeter is a cache's row: how much of its room it takes, lit as the
-// segments of a level meter, what that comes to, and 清除, which asks again.
-func (k *settingsKit) cacheMeter(key, label string, used int64, limitMB int, lit ui.Color, clear func()) {
-	if !k.match(label+"缓存", "已用", "清除") {
-		return
-	}
-	if k.probe {
-		k.hits++
-		return
-	}
-	c, ink := k.c, k.ink
-	first := k.rows == 0
-	k.rows++
-	line := ink.line.Alpha(0.75)
-	words := cacheAmount(used) + " / " + cacheAmount(int64(limitMB)<<20)
-	switch {
-	case used < 0:
-		words = "正在计算…"
-	case limitMB == 0:
-		words = cacheAmount(used) + "，已关闭"
-	}
-	ui.Row(c.Key(key)).Padding(4, 12, 4, 16).Gap(16).MinHeight(52).AlignItems(ui.Center).
-		Draw(func(p *ui.Painter, b ui.Rect) {
-			if !first {
-				p.Fill(ui.Rect{X: b.X + 16, Y: b.Y, W: b.W - 16, H: 1}, line, 0)
-			}
-		}).
-		Children(func() {
-			ui.Text(c, label).FontSize(14).Width(44).Shrink(0)
-			ui.Box(c.Key("meter")).Grow(1).Shrink(1).MinWidth(96).Height(14).Label(label + "缓存 " + words).
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					const n, gap = 48, 2
-					w := (r.W - gap*(n-1)) / n
-					on := 0
-					if used > 0 && limitMB > 0 {
-						on = int(math.Ceil(float64(used) / float64(int64(limitMB)<<20) * n))
-						on = max(1, min(on, n))
-					}
-					for i := range n {
-						col := ink.press
-						if i < on {
-							col = lit
-						}
-						p.Fill(ui.Rect{X: r.X + float32(i)*(w+gap), Y: r.Y, W: w, H: r.H}, col, w/2)
-					}
-				})
-			// As wide in each row, for the meters to be as long.
-			ui.Row(c).Width(128).Shrink(0).Justify(ui.End).Children(func() {
-				ui.Text(c, words).FontSize(13).FontFeatures("tnum").TextColor(ink.muted).SingleLine()
-			})
-			k.confirm(key+"-clear", "清除", used <= 0, clear)
-		})
-}
-
 // cacheAmount says n bytes as the cache rows do: 76 MB, 1.2 GB, 2 GB.
 func cacheAmount(n int64) string {
 	if n >= 1<<30 {
@@ -1507,92 +1318,6 @@ func cacheAmount(n int64) string {
 		}
 	}
 	return fmt.Sprintf("%d MB", max(n, 0)>>20)
-}
-
-func (a *app) settingsSystemPage(k *settingsKit) {
-	s := &a.settings
-	a.shortcutsGroup(k)
-	k.group("启动", func() {
-		login := a.openAtLogin()
-		k.row("开机时启动", onSystem("登录", "后自动打开 Cloudy"), func() {
-			on := login
-			if settingSwitch(k.c.Key("open-at-login"), &on).Label("开机时启动").Changed() {
-				a.setOpenAtLogin(on)
-			}
-		})
-		k.sub("隐藏到托盘", "开机自动打开时不弹出窗口，从托盘图标打开", login, func() {
-			k.toggle("start-hidden", "开机启动时隐藏到托盘", &s.StartHidden, false, nil)
-		})
-	})
-	k.group("窗口", func() {
-		if runtime.GOOS == "darwin" {
-			k.row("在程序坞（Dock）中显示", "关掉后只留顶部菜单栏图标：窗口开着也不在程序坞和 Command-Tab 里，也没有 Cloudy 的菜单栏（⌘Q 不可用），从菜单栏图标打开窗口或退出", func() {
-				showInDock := s.AppIcon != "menubar"
-				k.toggle("show-in-dock", "在程序坞（Dock）中显示", &showInDock, false, func() {
-					s.AppIcon = "menubar"
-					if showInDock {
-						s.AppIcon = "dock-and-menubar"
-					}
-					a.applyTray()
-					a.syncDock()
-				})
-			})
-		}
-		k.row("点击关闭按钮时", "隐藏到托盘时音乐继续播放，从托盘图标打开", func() {
-			i := int(b2f(s.CloseQuits))
-			if k.pick("close-action", "点击关闭按钮时", &i, "隐藏到托盘", "退出") {
-				s.CloseQuits = i == 1
-				a.changed()
-			}
-		})
-		k.row("迷你窗口", "用一个置顶的小窗口代替主窗口；托盘菜单里也能打开", func() {
-			if k.button("mini", "打开", nil, false, false).Clicked() {
-				a.settingsView.open = false
-				a.showMini()
-			}
-		})
-		k.row("重置窗口位置", "桌面歌词和迷你窗口回到主屏幕的默认位置，找不到它们时用", func() {
-			if k.button("reset-spots", "重置", nil, false, false).Clicked() {
-				a.resetFloatSpots()
-				a.say("reset-spots", "桌面歌词和迷你窗口已回到默认位置")
-			}
-		})
-	})
-	// Only on macOS, the one with a notch player (#375): its greeting turns
-	// it on, and here it is turned off.
-	if a.notch != nil {
-		k.group("刘海播放器", func() {
-			k.row("显示刘海播放器", "像灵动岛一样，指针在屏幕顶部的刘海处停一下，展开迷你播放器", func() {
-				k.toggle("notch", "显示刘海播放器", &s.Notch, false, nil)
-			})
-			k.sub("播放时显示封面和波形", "显示在刘海两侧，可能遮挡刘海旁的菜单栏图标", s.Notch, func() {
-				k.toggle("notch-activity", "播放时显示封面和波形", &s.NotchActivity, false, nil)
-			})
-			k.sub("在没有刘海的屏幕上常驻", "关闭时，把指针推到屏幕顶部中央才会出现，不遮挡菜单栏", s.Notch, func() {
-				k.toggle("notch-virtual", "在没有刘海的屏幕上常驻", &s.NotchVirtual, false, nil)
-			})
-		})
-	}
-	k.group("任务栏与系统媒体", func() {
-		k.row("任务栏播放进度", "在任务栏图标上显示当前歌曲播放到哪里，暂停时显示为黄色", func() {
-			k.toggle("taskbar-progress", "任务栏播放进度", &s.TaskbarProgress, false, a.syncProgress)
-		})
-		choices := []string{"标准", "高清", "原图"}
-		sizes := []int{600, 1080, -1}
-		chosen := choices[0]
-		for i, n := range sizes {
-			if s.MediaCover == n {
-				chosen = choices[i]
-			}
-		}
-		k.row("系统媒体封面", "系统媒体控件和读取它的壁纸、小组件拿到的封面：标准 600 像素，高清 1080 像素；原图最清晰，但每首歌要多下载几 MB", func() {
-			k.choose("media-cover", "系统媒体封面清晰度", chosen, choices, func(i int) {
-				s.MediaCover = sizes[i]
-				a.changed()
-				a.useMediaCover(true)
-			})
-		})
-	})
 }
 
 // settingSlider is a slider of a setting, from 0 to 1, with how far it is

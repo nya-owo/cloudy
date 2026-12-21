@@ -102,4 +102,5 @@ type settingsView struct {
 	preview      npPreview              // Now Playing in small, at the head of its page
 	viewTop      float32                // the top of the page's view, as last laid out
 	glassPv      npPreview              // the glass in small, over the two sliders that set it
+	desk         deskAt                 // where Cloudy is on the desktop 系统 draws
 }

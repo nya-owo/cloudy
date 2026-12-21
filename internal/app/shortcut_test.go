@@ -146,7 +146,7 @@ func TestShortcutRecordedInItsRow(t *testing.T) {
 	unregisterShortcut = func(string) {}
 	defer func() { registerShortcut, unregisterShortcut = oldRegister, oldUnregister }()
 	a.applyGlobalKeys()
-	a.openSettingsAt(settingsSystem)
+	a.openSettingsAt(settingsShortcuts)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if !tt.HasText("再听一遍") {
@@ -193,7 +193,7 @@ func TestShortcutRowsFrames(t *testing.T) {
 					a.keys.taken = map[string]bool{"volume-up": true, "volume-down": true, "show": true}
 					a.keys.holder = "另一个 Cloudy"
 				}
-				a.openSettingsAt(settingsSystem)
+				a.openSettingsAt(settingsShortcuts)
 				tt := ui.NewTester(a.view, size.w, size.h)
 				tt.SetDark(dark)
 				tt.SetPreferences(ui.Preferences{ReduceMotion: true})

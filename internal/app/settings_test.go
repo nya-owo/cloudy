@@ -151,6 +151,8 @@ func TestSettingsCategoryFrames(t *testing.T) {
 		a.settingsView.open, a.updates = true, true
 		a.settingsView.tab = category
 		a.profile = &music.Account{ID: "1", Name: "试听者"}
+		a.art.disk = &artDisk{}
+		a.cacheUsed, a.otherUsed = 1331<<20, 164<<20
 		if set != nil {
 			set(a)
 		}
