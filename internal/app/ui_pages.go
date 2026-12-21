@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,10 @@ func (a *app) sectionLarge(c *ui.Context, title string) ui.Element {
 func (a *app) homePage(c *ui.Context) {
 	if a.noSource() {
 		a.addSourcePage(c)
+		return
+	}
+	if accountExtensions().Discover == nil && publicSource("charts") == "" {
+		a.mainHome(c)
 		return
 	}
 	loading := len(a.featured) == 0 && len(a.charts) == 0
@@ -90,6 +95,41 @@ func (a *app) homePage(c *ui.Context) {
 				a.recommendedPlaylists(c)
 			}
 		}
+	})
+}
+
+// mainHome is the home page where no source picks songs and playlists, as
+// a main source without Cloudy's discover: the listener's playlists there.
+func (a *app) mainHome(c *ui.Context) {
+	top, bottom := a.insets(c)
+	ui.Scroll(c.Key("home")).TrackScroll(&a.pageScroll).Grow(1).Padding(top+pageGap, pagePad, bottom+48, pagePad).ScrollbarInsets(top, 0, bottom, 0).Children(func() {
+		a.startMark(c)
+		defer a.endMark(c)
+		hello := greeting(c.Now())
+		if a.profile != nil {
+			hello += "，" + a.profile.Name
+		}
+		a.heading(c, hello, accountSourceName())
+		if a.profile == nil {
+			ui.Text(c, "登录"+accountSourceName()+"后，这里是你在那里的歌单").FontSize(13).TextColor(a.pal.muted)
+			ui.Row(c).Margin(14, 0, 0, 0).Children(func() {
+				if pillButton(c.Key("home-login"), nil, "登录", a.pal.accent, a.pal.onAccent).Clicked() {
+					a.openLogin()
+				}
+			})
+			return
+		}
+		a.section(c, "我的歌单")
+		lists := slices.Concat(a.mine, a.saved)
+		if len(lists) == 0 {
+			ui.Text(c, "还没有歌单").FontSize(13).TextColor(a.pal.muted)
+			return
+		}
+		ui.Grid(c.Key("home-mine")).Columns(a.columns(c, 168)).GapX(20).GapY(28).Children(func() {
+			for i := range lists {
+				a.playlistCard(c.Key(lists[i].ID), &lists[i])
+			}
+		})
 	})
 }
 

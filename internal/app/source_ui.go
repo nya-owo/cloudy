@@ -118,7 +118,7 @@ func (a *app) sideAvailable(id string) bool {
 	case "cloud":
 		return accountExtensions().Cloud != nil
 	case "mine", "saved":
-		return accountExtensions().Library != nil
+		return accountExtensions().Library != nil || src.Can("playlists")
 	case "albums":
 		return src.Can("savedAlbums")
 	}
