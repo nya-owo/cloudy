@@ -95,24 +95,25 @@ func (a *app) pluginRow(k *settingsKit, p installedPlugin) {
 	if p.Info.Official {
 		r.badge = "官方"
 	}
-	st := sourceStateOf(id)
 	switch {
-	case st != stateOn: // said at the right, as plain rows show no words below
+	case sourceStateOf(id) != stateOn: // its switch says so
 	case !p.Active:
 		r.desc, r.warn = "已安装，未启用", true
 		if id == accountSource && !p.Info.Official {
 			r.desc = "已安装，未启用：网易云只能由官方插件提供"
 		}
 	}
-	value := "v" + strings.TrimPrefix(p.Info.Version, "v")
-	if st != stateOn {
-		value = sourceStateWords(st)
-	}
-	if p.Update != nil {
-		value = "有新版本 " + p.Update.Version
-	}
 	r.opens = &rowOpens{key: "plugin-" + id, name: name, toggle: func() { a.showPlugin(id) }}
-	k.rowOf(r, func() { ui.Text(k.c, value).FontSize(13).TextColor(k.ink.muted) })
+	k.rowOf(r, func() {
+		if p.Update != nil {
+			ui.Text(k.c, "有新版本 "+p.Update.Version).FontSize(13).TextColor(k.ink.muted)
+		}
+		// How it runs is switched here, the most changed of what it has;
+		// its page opens from the rest of the row.
+		if plug := a.plugins.installed[id]; plug != nil {
+			a.sourceStatePick(k, plug, "source-state-list-"+id)
+		}
+	})
 }
 
 func (a *app) showPlugin(id string) {
@@ -181,6 +182,12 @@ func (a *app) pluginDetails(k *settingsKit, id string) {
 // sourceStateRow switches how the plugin runs: on, only to match lyrics, or
 // off. The middle one is there only for a plugin that could.
 func (a *app) sourceStateRow(k *settingsKit, p *plugin.Plugin) {
+	k.row("音源", "", func() { a.sourceStatePick(k, p, "source-state-"+p.Info().ID) })
+}
+
+// sourceStatePick is the switch itself, on the plugin's page and in the
+// list of plugins.
+func (a *app) sourceStatePick(k *settingsKit, p *plugin.Plugin, key string) {
 	id := p.Info().ID
 	states := []sourceState{stateOn, stateMatching, stateOff}
 	labels := []string{"启用", "只用于匹配", "停用"}
@@ -188,13 +195,11 @@ func (a *app) sourceStateRow(k *settingsKit, p *plugin.Plugin) {
 		states, labels = []sourceState{stateOn, stateOff}, []string{"启用", "停用"}
 	}
 	i := max(0, slices.Index(states, sourceStateOf(id)))
-	k.row("音源", "", func() {
-		if k.pick("source-state-"+id, "音源", &i, labels...) {
-			if err := a.setSourceState(id, states[i]); err != nil {
-				a.say("plugin", pluginError(err))
-			}
+	if k.pick(key, "音源", &i, labels...) {
+		if err := a.setSourceState(id, states[i]); err != nil {
+			a.say("plugin", pluginError(err))
 		}
-	})
+	}
 }
 
 // settingsPages are the pages of Cloudy's settings a plugin's setting may

@@ -82,14 +82,6 @@ func TestSourceStateOff(t *testing.T) {
 	if got := music.MissingSongSource("demo"); got != "这首歌来自demo，它的插件已停用" {
 		t.Errorf("its songs say %q", got)
 	}
-	tt := ui.NewTester(a.view, 1100, 760)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.showPlugin("")
-	settle(tt)
-	if !tt.HasText("已停用") {
-		t.Error("the plugin list doesn't say it is off")
-	}
-
 	a.keepSourceState("demo", stateOn)
 	a.publishSourceStates()
 	if _, kept := a.settings.SourceStates["demo"]; kept {
@@ -100,6 +92,27 @@ func TestSourceStateOff(t *testing.T) {
 	done()
 	if !installedSource("demo") {
 		t.Error("turned on again, it is no source")
+	}
+}
+
+// The list of plugins switches each in its row, without opening its page.
+func TestSourceStateInList(t *testing.T) {
+	freshStates(t)
+	a := newTestApp()
+	loadDemo(t, a, accountScript)
+	a.showPlugin("")
+	tt := ui.NewTester(a.view, 1100, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settle(tt)
+	if err := tt.Click("停用"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.pluginUI.detail != "" {
+		t.Error("switching it opened its page")
+	}
+	if a.settings.SourceStates["demo"] != "off" {
+		t.Error("the switch in the list did nothing")
 	}
 }
 
