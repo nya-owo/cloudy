@@ -121,7 +121,7 @@ func (a *app) preparePlugin(expected string, fetch func(string) (*plugin.Pending
 		switch {
 		case expected != "" && expected != id:
 			err = errors.New("更新的插件标识与已装版本不一致")
-		case id == accountSource && (!p.Official || p.Manifest.Cloudy.Claims != accountSource):
+		case id == music.NetEase && (!p.Official || p.Manifest.Cloudy.Claims != music.NetEase):
 			err = errReservedSource
 		case m.installed[id] != nil && filepath.Clean(m.installed[id].Dir()) != filepath.Join(m.dir, id):
 			err = errors.New("已装插件的目录名与标识不一致")
@@ -136,7 +136,7 @@ func (a *app) preparePlugin(expected string, fetch func(string) (*plugin.Pending
 		}
 		return func() {
 			m.pending = p
-			if expected == accountSource && p.Official && p.Repo == netEaseRepo && officialOrigin(m.installed[id]) {
+			if expected == music.NetEase && p.Official && p.Repo == netEaseRepo && officialOrigin(m.installed[id]) {
 				m.autoUpdate = false
 				if err := a.confirmPlugin(p, true); err != nil {
 					m.err = err
@@ -185,7 +185,7 @@ func (a *app) reloadPlugin(id, path string, prior error) (func(), error) {
 			delete(m.installed, id)
 		}
 		a.refreshPluginPages(id)
-		if id == accountSource {
+		if id == accountSource() {
 			if _, missing := sources.Of(accountRef("")); missing != nil {
 				a.signedIn(nil)
 			} else if a.profile == nil {
@@ -224,7 +224,7 @@ func (a *app) removePlugin(id string, clearLogin bool) error {
 			a.keepSourceState(id, stateOn) // installed again, it is on
 			a.publishSourceStates()
 			a.refreshPluginPages(id)
-			if active && id == accountSource {
+			if active && id == accountSource() {
 				a.signedIn(nil)
 			}
 		}, cleanup
@@ -302,7 +302,7 @@ func (a *app) pluginChecked(id string, p *plugin.Plugin, rel *plugin.Release) {
 		return
 	}
 	m.updates[id] = rel
-	if id == accountSource {
+	if id == music.NetEase {
 		m.autoUpdate = rel != nil && rel.Repo == netEaseRepo && officialOrigin(p)
 		a.tryOfficialUpdate()
 	}
@@ -314,8 +314,8 @@ func (a *app) tryOfficialUpdate() {
 		return
 	}
 	m.autoUpdate = false
-	if officialOrigin(m.installed[accountSource]) && m.updates[accountSource] != nil {
-		if err := a.preparePluginUpdate(accountSource); err != nil {
+	if officialOrigin(m.installed[music.NetEase]) && m.updates[music.NetEase] != nil {
+		if err := a.preparePluginUpdate(music.NetEase); err != nil {
 			m.err = err
 		}
 	}
@@ -329,14 +329,14 @@ func (a *app) refreshPluginPages(id string) {
 	if a.more.social.cs.source == id {
 		a.more.social.cs = commentState{}
 	}
-	if id == accountSource && (a.profile == nil || !installedSource(id)) {
+	if id == accountSource() && (a.profile == nil || !installedSource(id)) {
 		return
 	}
 	a.podcastTab = &podcastTab{}
 	if a.route.page == pagePodcasts {
 		a.loadPodcastTab()
 	}
-	if id == accountSource || publicSource("charts") != accountSource {
+	if id == accountSource() || publicSource("charts") != accountSource() {
 		a.charts = nil
 		a.loadHome()
 	}

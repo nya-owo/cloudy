@@ -90,7 +90,7 @@ func TestPrivateMediaRetry(t *testing.T) {
 
 // Cards and inline markers use the source's opaque IDs and explicit emoji group.
 func TestPrivateSourceContent(t *testing.T) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	src.Tracks["opaque"] = music.Track{ID: "opaque", Name: "song", Album: music.Album{ImageURL: "cover"}}
 	withSources(t, src)
 	m, err := loadPrivateMediaDetail("song", "opaque")
@@ -109,9 +109,9 @@ func TestPrivateSourceContent(t *testing.T) {
 		t.Fatalf("%+v %v", m, err)
 	}
 	al := &albumSource{asked: make(chan string, 1)}
-	al.ID = accountSource
+	al.ID = accountSource()
 	withSources(t, al)
-	if m, err := loadPrivateMediaDetail("album", "album-id"); err != nil || m.Title != accountSource || m.ID != "album-id" {
+	if m, err := loadPrivateMediaDetail("album", "album-id"); err != nil || m.Title != accountSource() || m.ID != "album-id" {
 		t.Fatalf("%+v %v", m, err)
 	}
 	set := privateEmojiSet([]music.SmallEmoji{{Marker: "[a+]", URL: "one"}, {Marker: "[b]", URL: "two", Classic: true}})

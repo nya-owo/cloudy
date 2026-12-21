@@ -66,7 +66,18 @@ const (
 )
 
 func hasPluginAccount(p *plugin.Plugin) bool {
-	return p.Info().ID != accountSource && pluginActive(p) && p.Can("signIn")
+	return p.Info().ID != accountSource() && pluginActive(p) && p.Can("signIn")
+}
+
+// signsInAsPlugin says whether the source of id signs in as plugins do, in
+// the login window: all but NetEase's as the main source, which has its own
+// face and the cookie.
+func (a *app) signsInAsPlugin(id string) bool {
+	p := a.plugins.installed[id]
+	if p == nil || !pluginActive(p) || !p.Can("signIn") {
+		return false
+	}
+	return id != accountSource() || id != music.NetEase
 }
 
 func (a *app) pluginAccountOf(p *plugin.Plugin) *pluginAccount {
@@ -109,6 +120,7 @@ func (a *app) askPluginAccount(p *plugin.Plugin, then func(*pluginAccount)) {
 					a.forgetSource(p.Info().ID)
 				}
 				s.prof, s.known = prof, true
+				a.mainAccountIs(p, prof)
 			}
 			if then != nil {
 				then(s)

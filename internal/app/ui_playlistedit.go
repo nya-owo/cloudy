@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -50,7 +49,7 @@ func (a *app) myID() string {
 	if a.profile == nil {
 		return ""
 	}
-	return strconv.FormatInt(a.uid(), 10)
+	return a.profile.ID
 }
 
 // editable returns the listener's playlist ref if they may edit its songs

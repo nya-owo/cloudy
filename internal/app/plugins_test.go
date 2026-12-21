@@ -105,8 +105,8 @@ func TestPluginFileSecrets(t *testing.T) {
 // A matching ID or a signature on its own is insufficient to claim an account.
 func TestPluginAccountGate(t *testing.T) {
 	var m plugin.Manifest
-	m.Cloudy.Claims = accountSource
-	info := music.Info{ID: accountSource, Official: true}
+	m.Cloudy.Claims = accountSource()
+	info := music.Info{ID: accountSource(), Official: true}
 	if !claimsNetEase(info, m) || claimsNetEase(info, plugin.Manifest{}) {
 		t.Fatal("claim")
 	}
@@ -138,14 +138,14 @@ func pluginFolder(t *testing.T, dir string) int64 {
 // A dropped-in impostor never gets the account route or its cookie.
 func TestPluginDiscoveryReserved(t *testing.T) {
 	dir := t.TempDir()
-	pluginFolder(t, filepath.Join(dir, accountSource))
+	pluginFolder(t, filepath.Join(dir, accountSource()))
 	v := testPluginSecrets{}
 	h := plugin.Host{Sources: &music.Sources{}, Secrets: pluginSecrets{v}}
 	installed, err := discoverPlugins(dir, t.TempDir(), h)
-	if err != nil || installed[accountSource] == nil {
+	if err != nil || installed[accountSource()] == nil {
 		t.Fatal("discovery", err)
 	}
-	installed[accountSource].Close()
+	installed[accountSource()].Close()
 	if src, err := h.Sources.Of(accountRef("")); err == nil || len(v) != 0 {
 		t.Fatal("reserved route or keyring changed", src)
 	}
@@ -154,7 +154,7 @@ func TestPluginDiscoveryReserved(t *testing.T) {
 // A broken chosen install must not send the user's next action to the built-in account.
 func TestPluginBrokenAccount(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, accountSource), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, accountSource()), 0700); err != nil {
 		t.Fatal(err)
 	}
 	h := plugin.Host{Sources: &music.Sources{}}
@@ -181,7 +181,7 @@ func TestPluginPendingIdentityAndTrash(t *testing.T) {
 	if p.Size != size || a.confirmPlugin(&plugin.Pending{}, true) == nil || a.plugins.pending != p {
 		t.Fatal("wrong proposal")
 	}
-	path := filepath.Join(dir, accountSource)
+	path := filepath.Join(dir, accountSource())
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("installed before confirmation")
 	}
@@ -264,7 +264,7 @@ func TestPluginClearLogin(t *testing.T) {
 	if len(secrets) != 1 || string(secrets["other"]) != "keep" {
 		t.Fatal("wrong keys cleared")
 	}
-	if files, _ := filepath.Glob(filepath.Join(data, accountSource, "*", "settings.json")); len(files) > 0 {
+	if files, _ := filepath.Glob(filepath.Join(data, accountSource(), "*", "settings.json")); len(files) > 0 {
 		t.Fatal("settings retained")
 	}
 }

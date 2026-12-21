@@ -16,14 +16,14 @@ func (s *qualitySource) Info() music.Info {
 // Each source streams at its own level, named as its plugin names them:
 // NetEase's level is never sent to another source.
 func TestQualityPerSource(t *testing.T) {
-	withSources(t, &accountStandIn{Source: testmusic.Source{ID: accountSource}}, &qualitySource{Source: testmusic.Source{ID: "other"}})
+	withSources(t, &accountStandIn{Source: testmusic.Source{ID: accountSource()}}, &qualitySource{Source: testmusic.Source{ID: "other"}})
 	a := newTestApp()
 	a.settings.Quality = "exhigh"
-	if a.qualityFor(accountSource) != "exhigh" || a.qualityFor("other") != "mid" || a.qualityFor(music.Local) != "exhigh" {
-		t.Fatalf("defaults: %q %q", a.qualityFor(accountSource), a.qualityFor("other"))
+	if a.qualityFor(accountSource()) != "exhigh" || a.qualityFor("other") != "mid" || a.qualityFor(music.Local) != "exhigh" {
+		t.Fatalf("defaults: %q %q", a.qualityFor(accountSource()), a.qualityFor("other"))
 	}
 	a.settings.SourceQuality = map[string]string{"other": "hi"}
-	if a.qualityFor("other") != "hi" || a.qualityFor(accountSource) != "exhigh" {
+	if a.qualityFor("other") != "hi" || a.qualityFor(accountSource()) != "exhigh" {
 		t.Fatal("one source's level changed the other's")
 	}
 	if a.qualityFor("gone") != "" {

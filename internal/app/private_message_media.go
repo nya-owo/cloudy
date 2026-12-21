@@ -12,7 +12,7 @@ var loadPrivateMediaDetail = func(kind, id string) (music.MessageMedia, error) {
 	m := music.MessageMedia{Kind: kind, ID: id}
 	switch kind {
 	case "song":
-		tracks, err := sourceDetails(accountSource, []string{id})
+		tracks, err := sourceDetails(accountSource(), []string{id})
 		if err != nil {
 			return m, err
 		}

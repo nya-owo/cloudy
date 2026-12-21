@@ -64,7 +64,7 @@ func (a *app) songActionsNext(t *music.Track, pid music.Ref, withNext bool) [][]
 			a.startDownload(song)
 		}}
 	}
-	if a.profile != nil && song.Source == accountSource && accountExtensions().Together != nil {
+	if a.profile != nil && song.Source == accountSource() && accountExtensions().Together != nil {
 		next = append([]menuAction{a.togetherAction(*t)}, next...)
 	}
 	groups := [][]menuAction{

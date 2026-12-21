@@ -138,13 +138,14 @@ func createAccountPlaylist(name string) (*music.Playlist, error) {
 // accountPlaylists are those the listener uid made and saved, at the
 // account's source.
 func accountPlaylists(uid int64) (made, saved []music.Playlist, err error) {
-	lib := accountExtensions().Library
-	if lib == nil {
-		return nil, nil, music.ErrUnsupported
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return lib.UserPlaylists(ctx, strconv.FormatInt(uid, 10))
+	lib := accountExtensions().Library
+	if lib == nil {
+		made, err = basePlaylists(ctx)
+		return made, nil, err
+	}
+	return lib.UserPlaylists(ctx, accountUser(uid))
 }
 
 // refusal is what a source said of why it refused what err is of, in its
@@ -204,13 +205,19 @@ func cmpID(x, y string) int {
 	return strings.Compare(x, y)
 }
 
-// accountSource is the source the listener signs in to: NetEase's, until
-// they can choose.
-const accountSource = music.NetEase
+// accountSource is the main source: the one the listener signs in to as
+// Cloudy's account, whose library, hearts and picks Cloudy shows. It is
+// NetEase's unless they chose another (main_source.go).
+func accountSource() string {
+	if id := mainSource.Load(); id != nil {
+		return *id
+	}
+	return music.NetEase
+}
 
 // accountExtensions are the extensions of the account's source.
 func accountExtensions() music.Ext {
-	return sourceExtensions(music.Ref{Source: accountSource})
+	return sourceExtensions(music.Ref{Source: accountSource()})
 }
 
 // sourceContext gives a source's answer a while.
@@ -233,7 +240,7 @@ func discoverPlaylists(pick func(context.Context, music.Discover) ([]music.Playl
 // accountRef names id at the source the listener is signed in to, as their
 // own playlists are.
 func accountRef(id string) music.Ref {
-	return music.Ref{Source: accountSource, ID: id}
+	return music.Ref{Source: accountSource(), ID: id}
 }
 
 // listRef is the reference of one of the listener's own playlists.

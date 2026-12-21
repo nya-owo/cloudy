@@ -171,7 +171,7 @@ func (a *app) togetherPartnerName() string {
 // account's source, the room's, not a file of the listener's own or a
 // podcast's episode.
 func shareable(tr *music.Track) bool {
-	return tr != nil && tr.Source == accountSource && tr.ID != "" && !tr.IsEpisode()
+	return tr != nil && tr.Source == accountSource() && tr.ID != "" && !tr.IsEpisode()
 }
 
 // roomSong is tr's ID in the room, "" when it cannot be shared.
@@ -705,7 +705,7 @@ func (a *app) togetherFollow(gen int, f *together.Follow, fresh bool) {
 		}
 		if len(missing) > 0 {
 			go func() {
-				tracks, err := sourceDetails(accountSource, missing)
+				tracks, err := sourceDetails(accountSource(), missing)
 				a.post(func() {
 					if gen != a.together.gen {
 						return

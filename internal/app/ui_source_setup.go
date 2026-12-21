@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/plugin"
 )
 
@@ -107,7 +108,7 @@ func (a *app) addSourcePage(c *ui.Context) {
 		ui.Text(c, "Cloudy 本身不带曲库。装一个音源插件，就能搜索、播放、管理歌单。").
 			FontSize(14).TextColor(a.pal.muted).LineHeight(1.5).Margin(0, 0, 20, 0)
 		fill, edge := a.cardColors()
-		turnedOff := a.plugins.installed[accountSource] != nil && sourceStateOf(accountSource) != stateOn
+		turnedOff := a.plugins.installed[music.NetEase] != nil && sourceStateOf(music.NetEase) != stateOn
 		ui.Row(c).MaxWidth(640).Padding(18, 20, 18, 20).Gap(14).AlignItems(ui.Center).
 			Radius(20).Background(fill).Border(0.5, edge).Children(func() {
 			ui.Icon(c, iconPuzzle).Size(20, 20).Shrink(0).TextColor(a.pal.accent)
@@ -121,7 +122,7 @@ func (a *app) addSourcePage(c *ui.Context) {
 				})
 				words := "搜索、播放、歌单、每日推荐、私信和一起听。用网易云账号登录"
 				if turnedOff {
-					words = "插件已安装，在「设置 › 插件」里" + sourceStateWords(sourceStateOf(accountSource))
+					words = "插件已安装，在「设置 › 插件」里" + sourceStateWords(sourceStateOf(music.NetEase))
 				}
 				ui.Text(c, words).FontSize(12.5).TextColor(a.pal.muted).LineHeight(1.4)
 			})
@@ -139,7 +140,7 @@ func (a *app) addSourcePage(c *ui.Context) {
 				b.Opacity(0.6)
 			case !b.Clicked():
 			case turnedOff:
-				if err := a.setSourceState(accountSource, stateOn); err != nil {
+				if err := a.setSourceState(music.NetEase, stateOn); err != nil {
 					a.say("plugin", pluginError(err))
 				}
 			default:

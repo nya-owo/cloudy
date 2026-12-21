@@ -193,7 +193,7 @@ func TestScrobbleToldOnlyAsDesktopClient(t *testing.T) {
 
 // A plugin's paired logs go as the plugin says, whatever came before.
 func TestScrobbleUsesSourceMode(t *testing.T) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	withSources(t, src)
 	if pairedScrobble() {
 		t.Fatal("reported a missing extension")
@@ -211,7 +211,7 @@ func TestScrobbleUsesSourceMode(t *testing.T) {
 // scrobbleSource stands in for the account's source, taking plays as the
 // web log (end only) or as the desktop client (paired).
 func scrobbleSource(t *testing.T, endOnly bool) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	src.ext.Scrobble = struct{ music.Scrobble }{}
 	src.ext.ScrobbleEndOnly = endOnly
 	withSources(t, src)

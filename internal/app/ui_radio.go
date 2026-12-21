@@ -234,7 +234,7 @@ func (a *app) trashFM() {
 // accountTrackID is tr's ID when it is a song of the account's source, the
 // radio's, or "".
 func accountTrackID(tr music.Track) string {
-	if tr.Source != accountSource {
+	if tr.Source != accountSource() {
 		return ""
 	}
 	return tr.ID

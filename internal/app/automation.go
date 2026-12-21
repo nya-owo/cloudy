@@ -815,13 +815,13 @@ func (a *app) automationState() automationState {
 	case automationEntityPage(r.page):
 		out.PageRef = refOf(r.ref)
 	default:
-		out.PageSource = accountSource
+		out.PageSource = accountSource()
 	}
 	if out.SongRecognition {
-		out.RecognitionSource = accountSource
+		out.RecognitionSource = accountSource()
 	}
 	if a.profile != nil {
-		out.User, out.UserRef = a.profile.Name, refOf(music.Ref{Source: accountSource, ID: a.profile.ID})
+		out.User, out.UserRef = a.profile.Name, refOf(music.Ref{Source: accountSource(), ID: a.profile.ID})
 	}
 	if f, open := audio.OutputFormat(); open {
 		out.Output = &automationOutput{Rate: f.Rate, Bits: f.Bits, Float: f.Float, Channels: f.Channels, Exclusive: f.Exclusive}
@@ -839,8 +839,8 @@ func (a *app) automationState() automationState {
 		out.Queue = append(out.Queue, describeAutomationTrack(track))
 	}
 	if t := &a.together; t.in {
-		out.Together = &automationTogether{Room: automationRef{Source: accountSource, ID: t.room.ID}, Connected: t.room.Connected,
-			Unstable: t.unstable, PanelOpen: t.open, TheirSong: refOf(music.Ref{Source: accountSource, ID: t.them.song}),
+		out.Together = &automationTogether{Room: automationRef{Source: accountSource(), ID: t.room.ID}, Connected: t.room.Connected,
+			Unstable: t.unstable, PanelOpen: t.open, TheirSong: refOf(music.Ref{Source: accountSource(), ID: t.them.song}),
 			TheirMS: t.them.posAt(time.Now()).Milliseconds()}
 		if m, ok := a.togetherPartner(); ok {
 			out.Together.Partner = m.Name

@@ -46,6 +46,7 @@ func (a *app) boot() {
 			prof = accountAtBoot()
 		}
 		a.post(func() {
+			a.plugins.mainSwitching = false
 			if gen == a.accountGen {
 				a.signedIn(prof)
 			}
@@ -87,6 +88,11 @@ func (a *app) signedIn(prof *music.Account) {
 	a.cancelRadioStart()
 	a.profile = prof
 	accountUID.Store(a.uid())
+	if prof != nil {
+		mainAccountID.Store(&prof.ID)
+	} else {
+		mainAccountID.Store(nil)
+	}
 	a.togetherSignedIn(prof)
 	a.mineSidebar = mineSidebar{}
 	a.loadMemberships(prof)
@@ -124,7 +130,7 @@ func (a *app) signedIn(prof *music.Account) {
 }
 
 func (a *app) openLogin() {
-	if !installedSource(accountSource) {
+	if !installedSource(accountSource()) {
 		if first := a.loginSources(); len(first) > 0 {
 			a.openLoginFor(first[0].id)
 			return
@@ -132,8 +138,12 @@ func (a *app) openLogin() {
 		a.open(route{page: pageHome})
 		return
 	}
+	if a.signsInAsPlugin(accountSource()) {
+		a.openLoginFor(accountSource())
+		return
+	}
 	a.closePrivateMessages()
-	a.login = loginState{open: true, gen: a.login.gen + 1, pick: accountSource}
+	a.login = loginState{open: true, gen: a.login.gen + 1, pick: accountSource()}
 	gen := a.login.gen
 	ctx, cancel := context.WithCancel(context.Background())
 	go a.watchLogin(ctx, cancel, gen)
@@ -177,7 +187,7 @@ func (a *app) openLogin() {
 				l.finished = true
 				a.signedIn(prof)
 				if prof != nil {
-					a.pickUp(neteaseNum(prof.ID))
+					a.pickUp(a.uid())
 				}
 				a.closeLoginSoon(gen)
 			case l.code == nil:
@@ -202,7 +212,7 @@ func (a *app) watchLogin(ctx context.Context, cancel func(), gen int) {
 		case <-time.After(2 * time.Second):
 		}
 		a.post(func() {
-			if gen != a.login.gen || !a.login.open || a.login.pick != accountSource {
+			if gen != a.login.gen || !a.login.open || a.login.pick != accountSource() {
 				cancel()
 			}
 		})
@@ -419,11 +429,15 @@ func drawQR(p *ui.Painter, r ui.Rect, code *qr.Code, pad float32) {
 	}
 }
 
-// uid is NetEase's number of the listener signed in, as Cloudy's own
-// files and NetEase's numeric calls key them; 0 signed out.
+// uid is the number of the listener signed in, as Cloudy's own files key
+// them: NetEase's own at NetEase, one made of their ID at another main
+// source (accountKey); 0 signed out.
 func (a *app) uid() int64 {
 	if a.profile == nil {
 		return 0
+	}
+	if src := accountSource(); src != music.NetEase {
+		return accountKey(src, a.profile.ID)
 	}
 	return neteaseNum(a.profile.ID)
 }
@@ -439,7 +453,7 @@ func (a *app) profileName() string {
 // dropdown to open their page or the settings or sign out, or a way to
 // sign in.
 func (a *app) accountRow(c *ui.Context) {
-	if !installedSource(accountSource) && len(a.loginSources()) == 0 {
+	if !installedSource(accountSource()) && len(a.loginSources()) == 0 {
 		return
 	}
 	p := a.pal
@@ -454,7 +468,7 @@ func (a *app) accountRow(c *ui.Context) {
 				ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
 			})
 			label := "登录" + accountSourceName()
-			if !installedSource(accountSource) { // the plugins' accounts, in the login window
+			if !installedSource(accountSource()) { // the plugins' accounts, in the login window
 				label = "音源账号"
 			}
 			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.muted)
@@ -519,7 +533,7 @@ func (a *app) accountItems(c *ui.Context, open bool) {
 		if row := a.menuItem(c, iconPuzzle, "音源账号…", ""); row.Clicked() && open {
 			a.growFrom("login", row, 14)
 			a.accountOpen = false
-			a.openLoginFor(accountSource)
+			a.openLoginFor(accountSource())
 		}
 	}
 	ui.Box(c.Key("account-line")).Height(0.5).Margin(4, 8).Background(pop.edge)

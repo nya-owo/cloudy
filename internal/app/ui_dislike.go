@@ -87,6 +87,6 @@ var dailyDislike = func(id string) (*music.Track, error) {
 		return nil, err
 	}
 	picked := []music.Track{*t}
-	music.FromSource(accountSource, picked)
+	music.FromSource(accountSource(), picked)
 	return &picked[0], err
 }

@@ -19,7 +19,7 @@ func (r route) searchSource() string {
 	if r.ref.Source != "" {
 		return r.ref.Source
 	}
-	return accountSource
+	return accountSource()
 }
 
 func sourceSearch(r route, limit, offset int) (music.SearchResult, error) {
@@ -80,7 +80,7 @@ func (a *app) search(q string) {
 	ref := a.searched.ref
 	if ref.Source == "" || !installedSource(ref.Source) {
 		ref = music.Ref{}
-		if id := publicSource("search"); id != accountSource {
+		if id := publicSource("search"); id != accountSource() {
 			ref.Source = id
 		}
 	}

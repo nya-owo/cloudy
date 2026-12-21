@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -17,20 +16,22 @@ var (
 
 // accountLikedIDs are all the songs uid likes, at the account's source.
 func accountLikedIDs(uid int64) ([]music.Ref, error) {
-	lib := accountExtensions().Library
-	if lib == nil {
-		return nil, music.ErrUnsupported
-	}
 	ctx, cancel := sourceContext()
 	defer cancel()
-	ids, err := lib.LikedIDs(ctx, strconv.FormatInt(uid, 10))
+	var ids []string
+	var err error
+	if lib := accountExtensions().Library; lib != nil {
+		ids, err = lib.LikedIDs(ctx, accountUser(uid))
+	} else {
+		ids, err = baseLikedIDs(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
 	out := make([]music.Ref, 0, len(ids))
 	for _, id := range ids {
 		if id != "" {
-			out = append(out, music.Ref{Source: accountSource, ID: id})
+			out = append(out, music.Ref{Source: accountSource(), ID: id})
 		}
 	}
 	return out, nil
@@ -103,7 +104,7 @@ func (a *app) libraryAnswered(gen, revision int, r libraryReply) {
 }
 
 func (a *app) isLikedPlaylist(id music.Ref) bool {
-	if id.Source != accountSource {
+	if id.Source != accountSource() {
 		return false
 	}
 	if pl := a.playlists[id]; pl != nil && pl.Fixed {

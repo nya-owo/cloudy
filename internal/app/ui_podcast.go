@@ -308,7 +308,7 @@ func (a *app) toggleSubscribe(ref music.Ref, d *podcastData) {
 				a.say("subscribe", "已取消订阅")
 			}
 			// The tab lists the account's podcasts.
-			if ref.Source != accountSource {
+			if ref.Source != accountSource() {
 				return
 			}
 			if sub {
@@ -493,7 +493,7 @@ func (a *app) loadPodcastTab() {
 		return
 	}
 	t.loading, t.err = true, ""
-	signedIn := a.profile != nil && publicSource("podcasts") == accountSource
+	signedIn := a.profile != nil && publicSource("podcasts") == accountSource()
 	var uid int64
 	if signedIn {
 		uid = a.uid()

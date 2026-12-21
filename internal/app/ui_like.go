@@ -42,7 +42,7 @@ func accountEpisodesLiked(refs []music.Ref) (map[music.Ref]bool, error) {
 	}
 	out := make(map[music.Ref]bool, len(liked))
 	for id, on := range liked {
-		out[music.Ref{Source: accountSource, ID: id}] = on
+		out[music.Ref{Source: accountSource(), ID: id}] = on
 	}
 	return out, nil
 }
@@ -87,7 +87,7 @@ func (a *app) toggleProgramLike(id music.Ref) {
 // file found on NetEase, is NetEase's song still, and can be liked, as in
 // NetEase's own apps (1.3.9 gave no heart to any file).
 func heartless(tr *music.Track) bool {
-	return tr.Source != accountSource || !installedSource(tr.Source)
+	return tr.Source != accountSource() || !installedSource(tr.Source)
 }
 
 func (a *app) isLiked(tr *music.Track) bool {

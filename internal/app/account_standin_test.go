@@ -11,7 +11,7 @@ import (
 // it: it can do all a NetEase source does and has every extension, but
 // answers nothing itself, for the tests stand in the app's own calls.
 // Cloudy itself starts with no source until the plugin registers.
-func init() { sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource}}) }
+func init() { sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource()}}) }
 
 type accountStandIn struct{ testmusic.Source }
 
@@ -22,7 +22,7 @@ func (s *accountStandIn) Info() music.Info {
 		music.ExtScrobble, music.ExtListening, music.ExtDownload, music.ExtRecognize, music.ExtMessages, music.ExtTogether} {
 		ext[g] = 1
 	}
-	return music.Info{ID: accountSource, Name: "网易云音乐", Extensions: ext, Official: true}
+	return music.Info{ID: accountSource(), Name: "网易云音乐", Extensions: ext, Official: true}
 }
 
 func (s *accountStandIn) Can(what string) bool { return !strings.HasPrefix(what, "remote") }

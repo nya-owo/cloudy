@@ -55,7 +55,7 @@ func commentable(tr *music.Track) bool {
 // commentComposer is the field to write a comment in, over the comments,
 // with its button to send it. Signed out, it asks the listener to sign in.
 func (a *app) commentComposer(c *ui.Context, cs *commentState) {
-	if cs.source != accountSource {
+	if cs.source != accountSource() {
 		return
 	}
 	ink := a.cmInk()
@@ -163,7 +163,7 @@ func commentFailure(err error) string {
 // deletes it: a first click asks, a second within a few seconds deletes.
 func (a *app) commentDelete(c *ui.Context, cs *commentState, cm *music.Comment) {
 	ink := a.cmInk()
-	if a.profile == nil || cs.source != accountSource || cm.AuthorID != a.profile.ID || cm.ID == "" {
+	if a.profile == nil || cs.source != accountSource() || cm.AuthorID != a.profile.ID || cm.ID == "" {
 		return
 	}
 	d := &cs.draft

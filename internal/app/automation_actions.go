@@ -76,7 +76,7 @@ func (s automationSrc) can(what string) bool { return s.src != nil && s.src.Can(
 
 // account reports whether s is the source the listener signs in to: the
 // pages of their own, hearts, 一起听 and 听歌识曲 are its alone for now.
-func (s automationSrc) account() bool { return s.src != nil && s.id == accountSource }
+func (s automationSrc) account() bool { return s.src != nil && s.id == accountSource() }
 
 func (s automationSrc) name() string {
 	if s.src == nil {

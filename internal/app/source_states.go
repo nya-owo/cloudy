@@ -69,10 +69,10 @@ func (a *app) publishSourceStates() {
 			matchers = append(matchers, p)
 		}
 	}
-	// NetEase's first, as most songs would be found there, then the others
+	// The main source's first, as most songs would be found there, then the others
 	// as the plugin list has them.
 	slices.SortFunc(matchers, func(x, y *plugin.Plugin) int {
-		xn, yn := x.Info().ID == accountSource, y.Info().ID == accountSource
+		xn, yn := x.Info().ID == accountSource(), y.Info().ID == accountSource()
 		if xn != yn {
 			if xn {
 				return -1
@@ -82,6 +82,12 @@ func (a *app) publishSourceStates() {
 		return strings.Compare(x.Info().ID, y.Info().ID)
 	})
 	useLyricMatchers(matchers)
+	// Once the plugins are known, as at startup, the account follows the
+	// main source; the first time, it is yet to load.
+	if old := accountSource(); a.settleMainSource() && a.plugins.mainSettled {
+		a.mainSourceChanged(old)
+	}
+	a.plugins.mainSettled = a.plugins.installed != nil
 }
 
 // setSourceState switches the source of id to st. The plugin loads again,

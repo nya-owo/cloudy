@@ -50,7 +50,7 @@ var (
 		ctx, cancel := sourceContext()
 		defer cancel()
 		songs, err := d.HistoryDaily(ctx, date)
-		music.FromSource(accountSource, songs)
+		music.FromSource(accountSource(), songs)
 		return songs, err
 	}
 )

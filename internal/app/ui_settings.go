@@ -105,7 +105,7 @@ func (a *app) changed() {
 
 // settingsPanel is the settings, a pane over the window while they are open.
 func (a *app) settingsPanel(c *ui.Context) {
-	if a.settingsView.open && a.settingsView.tab == settingsAccount && !installedSource(accountSource) {
+	if a.settingsView.open && a.settingsView.tab == settingsAccount && !installedSource(accountSource()) {
 		a.settingsView.tab = settingsPlayback
 	}
 	w, h := c.Size()
@@ -205,7 +205,7 @@ func (a *app) settingsNavItems(c *ui.Context, ink paneInk, searching bool) {
 	for i, category := range settingsCategories {
 		selected := a.settingsView.tab == settingsCategory(i) && !searching
 		account := settingsCategory(i) == settingsAccount
-		if account && !installedSource(accountSource) {
+		if account && !installedSource(accountSource()) {
 			continue
 		}
 		button := ui.ButtonBase(c.Key(category.label)).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
@@ -820,7 +820,7 @@ func (a *app) settingsBody(c *ui.Context) {
 func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 	switch category {
 	case settingsAccount:
-		if installedSource(accountSource) {
+		if installedSource(accountSource()) {
 			a.settingsAccountPage(k)
 		}
 	case settingsPlayback:
@@ -914,7 +914,7 @@ func (a *app) scrobbleRow(k *settingsKit) {
 func (a *app) settingsPlaybackPage(k *settingsKit) {
 	c, s := k.c, &a.settings
 	k.group("音质与声音", func() {
-		if installedSource(accountSource) {
+		if installedSource(accountSource()) {
 			k.rowOf(settingRow{label: "播放音质", desc: "无损与 Hi-Res 需要黑胶 VIP，超清母带需要黑胶 SVIP，切换后立即生效",
 				tip: "会员不够时，播放所能播放的最高音质"}, func() {
 				labels := make([]string, len(qualityLevels))
@@ -935,7 +935,7 @@ func (a *app) settingsPlaybackPage(k *settingsKit) {
 			})
 		}
 		for _, src := range sources.All() {
-			if info := src.Info(); info.ID != accountSource && len(info.Qualities) > 0 && src.Can("stream") {
+			if info := src.Info(); info.ID != music.NetEase && len(info.Qualities) > 0 && src.Can("stream") {
 				a.sourceQualityRow(k, info)
 			}
 		}
@@ -1624,7 +1624,7 @@ func (v *settingsView) searching() bool { return strings.TrimSpace(v.query) != "
 // source's as 播放音质 says, another's as its own row says, or the middle
 // of the levels it offers until the listener picks one.
 func (a *app) qualityFor(source string) string {
-	if source == accountSource || source == music.Local || source == "" {
+	if source == music.NetEase || source == music.Local || source == "" {
 		return a.settings.Quality
 	}
 	if q := a.settings.SourceQuality[source]; q != "" {

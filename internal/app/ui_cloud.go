@@ -31,7 +31,7 @@ var fetchCloud = func() (*music.CloudDrive, error) {
 	defer cancel()
 	d, err := cloud.List(ctx)
 	if err == nil {
-		music.FromSource(accountSource, d.Tracks)
+		music.FromSource(accountSource(), d.Tracks)
 	}
 	return d, err
 }

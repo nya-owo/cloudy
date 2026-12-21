@@ -187,10 +187,13 @@ type pluginManager struct {
 	onEvent    func(string, string, json.RawMessage)
 	snapshot   atomic.Value
 	stop       chan struct{}
+	// mainSettled says the main source was settled with the plugins known;
+	// mainSwitching, that its account is being read, after a switch.
+	mainSettled, mainSwitching bool
 }
 
 func claimsNetEase(info music.Info, m plugin.Manifest) bool {
-	return info.ID == accountSource && info.Official && m.Cloudy.Claims == accountSource
+	return info.ID == music.NetEase && info.Official && m.Cloudy.Claims == music.NetEase
 }
 
 // claimAccount lets p take NetEase's route: only the official plugin may,
@@ -287,7 +290,7 @@ func (a *app) registerPlugin(p *plugin.Plugin) bool {
 	if sourceStateOf(id) != stateOn {
 		return false
 	}
-	return id != accountSource || claimAccount(a.plugins.host, p) == nil
+	return id != music.NetEase || claimAccount(a.plugins.host, p) == nil
 }
 
 func pluginActive(p *plugin.Plugin) bool {
@@ -303,7 +306,7 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 		if installed[info.ID] != nil || sourceStateOf(info.ID) != stateOn {
 			return false
 		}
-		if info.ID == accountSource {
+		if info.ID == music.NetEase {
 			if err := claimAccount(h, p); err != nil {
 				if err != errReservedSource {
 					issue = err
@@ -323,8 +326,8 @@ func discoverPlugins(dir, data string, h plugin.Host) (map[string]*plugin.Plugin
 		installed[id] = p
 	}
 	// A broken installed plugin must not silently redirect account operations.
-	if installed[accountSource] == nil {
-		if _, err := os.Stat(filepath.Join(dir, accountSource)); err == nil {
+	if installed[music.NetEase] == nil {
+		if _, err := os.Stat(filepath.Join(dir, music.NetEase)); err == nil {
 			return installed, errors.New("网易云插件加载失败")
 		}
 	}

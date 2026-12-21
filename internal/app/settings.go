@@ -45,6 +45,9 @@ type settings struct {
 	// SourceStates are how each source plugin runs, by its ID: matching
 	// or off. One on has none (source_states.go).
 	SourceStates map[string]string `json:"sourceStates,omitempty"`
+	// MainSource is the ID of the source chosen as the main one, "" for
+	// NetEase's (main_source.go).
+	MainSource string `json:"mainSource,omitempty"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// Font is the font of the app's text (uiFonts): empty for the default.

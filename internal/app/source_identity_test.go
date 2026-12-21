@@ -405,7 +405,7 @@ func TestSourceDiscoverMissing(t *testing.T) {
 	if r := fetchHome(true); r.err != music.ErrNoSource || r.featured != nil {
 		t.Fatalf("home without a source %+v", r)
 	}
-	sources.Set(&testmusic.Source{ID: accountSource})
+	sources.Set(&testmusic.Source{ID: accountSource()})
 	if r := fetchHome(true); r.err != music.ErrUnsupported || r.featured != nil {
 		t.Fatalf("home of a source that discovers nothing %+v", r)
 	}
@@ -594,7 +594,7 @@ func TestSourcePodcastPage(t *testing.T) {
 	defer func() { sources = old }()
 	src := &showSource{Source: testmusic.Source{ID: "other"}}
 	sources.Set(src)
-	sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource}}) // ours keeps its heart
+	sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource()}}) // ours keeps its heart
 	theirs := music.Ref{Source: "other", ID: "5"}
 	page, err := sourceShow(theirs)
 	if err != nil || page.Show.Name != "他们的播客" || page.Episodes[0].Source != "other" {
@@ -654,7 +654,7 @@ func TestSourceLedgerIdentity(t *testing.T) {
 func TestLikeEditKeepsOtherSources(t *testing.T) {
 	a := newTestApp()
 	a.profile = &music.Account{}
-	ours := music.Track{Source: accountSource, ID: "7"}
+	ours := music.Track{Source: accountSource(), ID: "7"}
 	other := music.Track{Source: "other", ID: "7"}
 	list := &music.Playlist{Fixed: true, Tracks: []music.Track{other, ours}, TrackIDs: []string{"7", "7"}, TrackCount: 2}
 	foreign := &music.Playlist{Fixed: true, Tracks: []music.Track{other}, TrackIDs: []string{"7"}, TrackCount: 1}
@@ -683,7 +683,7 @@ func TestSessionKeepsLastStorableQueue(t *testing.T) {
 	path := isolateSessionPath(t)
 	isolateResumePath(t)
 	a := newTestApp()
-	song := music.Track{Source: accountSource, ID: "7"}
+	song := music.Track{Source: accountSource(), ID: "7"}
 	other := music.Track{Source: "other", ID: "8"}
 	a.pl.Cue([]music.Track{song})
 	a.saveSession()
@@ -753,12 +753,12 @@ func TestPodcastRequestsSeparatePages(t *testing.T) {
 
 // A plugin can refresh grey songs without exposing its private rights format.
 func TestPluginPlaybackHints(t *testing.T) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	withSources(t, src)
 	src.Tracks["7"] = music.Track{ID: "7", Name: "remote", Badges: []string{"new"}, Downloadable: new(true), Extra: json.RawMessage(`{"opaque":42}`)}
 	src.Tracks["8"] = music.Track{ID: "8", AvailabilityUnknown: true}
 	src.Tracks["9"] = music.Track{ID: "9", Unavailable: true, TakenDown: true}
-	songs, err := sourceDetails(accountSource, []string{"7", "8", "9"})
+	songs, err := sourceDetails(accountSource(), []string{"7", "8", "9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -766,13 +766,13 @@ func TestPluginPlaybackHints(t *testing.T) {
 	if _, ok := by[neteaseRef(8)]; ok {
 		t.Fatal("partial answer cached")
 	}
-	old := music.Track{Source: accountSource, ID: "7", Name: "kept", Unavailable: true, TakenDown: true}
+	old := music.Track{Source: accountSource(), ID: "7", Name: "kept", Unavailable: true, TakenDown: true}
 	before := []music.Track{old}
 	tr := withPrivileges(before, by)[0]
 	if !before[0].Unavailable || tr.Unavailable || tr.TakenDown || tr.Name != "kept" || !slices.Equal(tr.Badges, []string{"new"}) || tr.Downloadable == nil || !*tr.Downloadable || string(tr.Extra) != `{"opaque":42}` {
 		t.Fatalf("refresh: %+v", tr)
 	}
-	for _, song := range []music.Track{{Source: accountSource, ID: "7", LocalPath: "file"}, {Source: accountSource, ID: "7", EpisodeID: "10"}, {Source: "other", ID: "7"}} {
+	for _, song := range []music.Track{{Source: accountSource(), ID: "7", LocalPath: "file"}, {Source: accountSource(), ID: "7", EpisodeID: "10"}, {Source: "other", ID: "7"}} {
 		song.Unavailable = true
 		applyPrivilege(&song, by)
 		if !song.Unavailable {
@@ -781,7 +781,7 @@ func TestPluginPlaybackHints(t *testing.T) {
 	}
 	a := newTestApp()
 	a.privKnown = by
-	a.playGrey([]music.Track{{Source: accountSource, ID: "9", Unavailable: true}}, 0, func(music.Track) { t.Fatal("played unlicensed song") })
+	a.playGrey([]music.Track{{Source: accountSource(), ID: "9", Unavailable: true}}, 0, func(music.Track) { t.Fatal("played unlicensed song") })
 	if a.toast != "这首歌暂无版权" {
 		t.Fatal(a.toast)
 	}

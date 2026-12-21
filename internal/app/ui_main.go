@@ -874,7 +874,7 @@ type homeReply struct {
 // fetchHome asks the account's source for the home page; tests replace it.
 var fetchHome = func(signedIn bool) homeReply {
 	var r homeReply
-	if id := publicSource("charts"); id != "" && id != accountSource {
+	if id := publicSource("charts"); id != "" && id != accountSource() {
 		ctx, cancel := sourceContext()
 		defer cancel()
 		d := sourceExtensions(music.Ref{Source: id}).Discover
@@ -901,7 +901,7 @@ var fetchHome = func(signedIn bool) homeReply {
 	r.charts, err2 = d.Charts(ctx)
 	// Daily songs come signed out too, as in 1.x.
 	r.daily, _ = d.Daily(ctx)
-	music.FromSource(accountSource, r.daily)
+	music.FromSource(accountSource(), r.daily)
 	if signedIn {
 		r.rec, _ = d.Recommended(ctx)
 	}

@@ -455,7 +455,7 @@ func TestPrivateSendFailureWords(t *testing.T) {
 
 // A plugin's Messages extension is itself the inbox for the pane and invitations.
 func TestPluginInbox(t *testing.T) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	withSources(t, src)
 	client := &struct{ music.Messages }{}
 	src.ext.Messages = client
@@ -470,7 +470,7 @@ func (m sessionInbox) ForSession() music.Messages { return m.Messages }
 
 // The host takes a session snapshot before handing the inbox to a worker.
 func TestInboxBindsBeforeUse(t *testing.T) {
-	src := newDemoSource(accountSource)
+	src := newDemoSource(accountSource())
 	withSources(t, src)
 	bound := &struct{ music.Messages }{}
 	src.ext.Messages = sessionInbox{bound}

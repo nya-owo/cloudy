@@ -111,7 +111,7 @@ func albumArtists(al *music.Album) string {
 
 // albumSaved reports whether the listener saved the album ref.
 func (a *app) albumSaved(ref music.Ref) bool {
-	return ref.Source == accountSource && slices.ContainsFunc(a.myAlbums, func(al music.Album) bool { return al.ID == ref.ID })
+	return ref.Source == accountSource() && slices.ContainsFunc(a.myAlbums, func(al music.Album) bool { return al.ID == ref.ID })
 }
 
 // toggleAlbum saves the album of the account's source for the listener,

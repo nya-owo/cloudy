@@ -20,7 +20,7 @@ func TestHomeOfEarlierLogin(t *testing.T) {
 		return homeReply{
 			charts: []music.Playlist{{ID: "1"}},
 			rec:    []music.Playlist{{ID: fmt.Sprint(id)}},
-			daily:  []music.Track{{Source: accountSource, ID: fmt.Sprint(id)}},
+			daily:  []music.Track{{Source: accountSource(), ID: fmt.Sprint(id)}},
 		}
 	}
 	a := newTestApp()

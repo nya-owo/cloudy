@@ -49,7 +49,7 @@ var (
 		if err != nil || songs == nil {
 			return music.StyleSongs{}, err
 		}
-		music.FromSource(accountSource, songs.Tracks)
+		music.FromSource(accountSource(), songs.Tracks)
 		return *songs, nil
 	}
 	styleCategories = func() ([]music.StyleCategory, error) {

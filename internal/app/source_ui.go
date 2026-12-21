@@ -72,10 +72,10 @@ func (a *app) addSourceButton(c *ui.Context) {
 }
 
 func accountSourceName() string {
-	if !installedSource(accountSource) {
+	if !installedSource(accountSource()) {
 		return "音源"
 	}
-	return sourceName(accountSource)
+	return sourceName(accountSource())
 }
 
 // Public pages prefer the account source. Personal requests never fall back.
@@ -88,7 +88,7 @@ func publicSource(kind string) string {
 		return e != nil && (kind == "charts" && e.Discover != nil || kind == "podcasts" && e.Podcasts != nil)
 	}
 	if s, err := sources.Of(accountRef("")); err == nil && supports(s) {
-		return accountSource
+		return accountSource()
 	}
 	for _, s := range sources.All() {
 		if supports(s) {

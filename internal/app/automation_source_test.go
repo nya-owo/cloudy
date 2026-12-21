@@ -354,14 +354,14 @@ func TestAutomationSearchBySource(t *testing.T) {
 // it is, and app_state names it back; a source's own pages take the
 // source alone.
 func TestAutomationRoutes(t *testing.T) {
-	account := newDemoSource(accountSource, "playlist", "album", "artist", "show", "search")
+	account := newDemoSource(accountSource(), "playlist", "album", "artist", "show", "search")
 	account.ext.Social = demoSocial{}
 	demo := newDemoSource("demo", "playlist", "album", "artist", "show", "search")
 	withSources(t, account, demo)
 	a := newTestApp()
 	for _, page := range []string{"playlist", "album", "artist", "user", "podcast"} {
 		for _, id := range []string{hugeID, "0007", "show:007", "a/b?c#d%e"} {
-			for _, src := range []string{accountSource, "demo"} {
+			for _, src := range []string{accountSource(), "demo"} {
 				r, err := automationRoute(automationRequest{Action: "navigate", Page: page, Source: src, ID: id})
 				if src == "demo" && (page == "user" || page == "podcast") {
 					if err == nil || !strings.HasPrefix(err.Error(), "unsupported:") {
@@ -388,7 +388,7 @@ func TestAutomationRoutes(t *testing.T) {
 	if s := a.automationState(); s.PageSource != "demo" || s.Search != "海阔天空" || s.SearchKind != "playlists" || s.PageRef != nil {
 		t.Fatalf("app_state of a search: %q %q %q", s.PageSource, s.Search, s.SearchKind)
 	}
-	if r, err := automationRoute(automationRequest{Action: "navigate", Page: "search", Source: accountSource, Query: "x", Args: map[string]any{"kind": "users"}}); err != nil || r.kind != music.SearchUsers {
+	if r, err := automationRoute(automationRequest{Action: "navigate", Page: "search", Source: accountSource(), Query: "x", Args: map[string]any{"kind": "users"}}); err != nil || r.kind != music.SearchUsers {
 		t.Fatalf("users of a source of users: %+v, %v", r, err)
 	}
 	for page, src := range map[string]string{"recent": music.Local, "home": "", "week": ""} {
@@ -467,11 +467,11 @@ func TestAutomationPlaylistByQuery(t *testing.T) {
 // 一起听 asks for an account first, then for the very track or room it
 // names; none of it opens login or a room.
 func TestAutomationTogetherGuards(t *testing.T) {
-	account := newDemoSource(accountSource, "stream")
+	account := newDemoSource(accountSource(), "stream")
 	account.ext.Together = demoTogether{}
 	withSources(t, account)
 	a := newTestApp()
-	a.pl.Cue([]music.Track{testmusic.TrackFrom(accountSource, "0007")})
+	a.pl.Cue([]music.Track{testmusic.TrackFrom(accountSource(), "0007")})
 	before := automationSnapshot(a)
 	link := map[string]any{"link": "https://example.com/invite"}
 	reject := func(req automationRequest, code string) {
@@ -482,16 +482,16 @@ func TestAutomationTogetherGuards(t *testing.T) {
 		}
 	}
 	for _, act := range []string{"together_open", "together_create"} {
-		reject(automationRequest{Action: act, Source: accountSource, ID: "0007"}, "sign_in:")
+		reject(automationRequest{Action: act, Source: accountSource(), ID: "0007"}, "sign_in:")
 	}
-	reject(automationRequest{Action: "together_join", Source: accountSource, Args: link}, "sign_in:")
-	reject(automationRequest{Action: "together_leave", Source: accountSource, ID: "a"}, "sign_in:")
+	reject(automationRequest{Action: "together_join", Source: accountSource(), Args: link}, "sign_in:")
+	reject(automationRequest{Action: "together_leave", Source: accountSource(), ID: "a"}, "sign_in:")
 	a.profile = &music.Account{ID: "1"}
 	before = automationSnapshot(a)
-	reject(automationRequest{Action: "together_create", Source: accountSource, ID: "7"}, "stale_target:")
-	reject(automationRequest{Action: "together_open", Source: accountSource}, "invalid_ref:")
-	reject(automationRequest{Action: "together_leave", Source: accountSource, ID: "a"}, "stale_target:")
-	reject(automationRequest{Action: "together_join", Source: accountSource}, "invalid_args:")
-	reject(automationRequest{Action: "together_join", Source: accountSource, Args: map[string]any{"link": 5}}, "invalid_args:")
+	reject(automationRequest{Action: "together_create", Source: accountSource(), ID: "7"}, "stale_target:")
+	reject(automationRequest{Action: "together_open", Source: accountSource()}, "invalid_ref:")
+	reject(automationRequest{Action: "together_leave", Source: accountSource(), ID: "a"}, "stale_target:")
+	reject(automationRequest{Action: "together_join", Source: accountSource()}, "invalid_args:")
+	reject(automationRequest{Action: "together_join", Source: accountSource(), Args: map[string]any{"link": 5}}, "invalid_args:")
 	reject(automationRequest{Action: "together_create", Source: music.Local, ID: "0007"}, "unsupported:")
 }

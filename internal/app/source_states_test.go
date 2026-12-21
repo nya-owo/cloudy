@@ -185,7 +185,7 @@ func lyricMatchKnown(t music.Track) bool {
 func TestLoginWindow(t *testing.T) {
 	a := newTestApp()
 	p := loadDemo(t, a, accountScript)
-	sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource}})
+	sources.Set(&accountStandIn{Source: testmusic.Source{ID: accountSource()}})
 	answered(a, p, nil)
 	a.settingsView.open = false
 	ctx, cancel := context.WithCancel(t.Context())
@@ -203,7 +203,7 @@ func TestLoginWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt)
-	if a.login.pick != accountSource || ctx.Err() == nil {
+	if a.login.pick != accountSource() || ctx.Err() == nil {
 		t.Error("picking NetEase left the plugin's sign-in waiting")
 	}
 	if !tt.HasText("扫码登录") {

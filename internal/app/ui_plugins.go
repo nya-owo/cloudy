@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/plugin"
 )
 
@@ -99,7 +100,7 @@ func (a *app) pluginRow(k *settingsKit, p installedPlugin) {
 	case sourceStateOf(id) != stateOn: // its switch says so
 	case !p.Active:
 		r.desc, r.warn = "已安装，未启用", true
-		if id == accountSource && !p.Info.Official {
+		if id == music.NetEase && !p.Info.Official {
 			r.desc = "已安装，未启用：网易云只能由官方插件提供"
 		}
 	}
@@ -476,7 +477,7 @@ func (a *app) pluginDialogs(c *ui.Context) {
 	}
 	if v.oneClick && !m.busy && (m.pending != nil || m.err != nil) {
 		v.oneClick = false
-		if p := m.pending; p != nil && p.Official && p.Manifest.ID == accountSource {
+		if p := m.pending; p != nil && p.Official && p.Manifest.ID == music.NetEase {
 			a.answerPlugin(p, true)
 		}
 	}

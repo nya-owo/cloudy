@@ -17,19 +17,27 @@ import (
 // loginSource is a source in the login window.
 type loginSource struct {
 	id, name string
-	p        *plugin.Plugin // nil for NetEase, signed in to as Cloudy's account
+	p        *plugin.Plugin // nil for NetEase as the main source, with a face of its own
+	main     bool           // the main source, whose account is Cloudy's
+	many     bool           // there are others, so that being the main one tells
 	prof     *music.Account
 	status   string
 }
 
-// loginSources are those the listener may sign in to: NetEase first, then
-// the plugins as their list has them.
+// loginSources are those the listener may sign in to: the main source
+// first, then the plugins as their list has them.
 func (a *app) loginSources() []loginSource {
 	var list []loginSource
-	if installedSource(accountSource) {
-		s := loginSource{id: accountSource, name: accountSourceName(), prof: a.profile, status: "未登录"}
-		if a.profile != nil {
-			s.status = a.profile.Name
+	if main := accountSource(); installedSource(main) {
+		s := loginSource{id: main, name: accountSourceName(), prof: a.profile, status: "未登录", main: true}
+		if a.signsInAsPlugin(main) {
+			s.p = a.plugins.installed[main]
+		}
+		switch {
+		case a.plugins.mainSwitching:
+			s.status = "正在读取…"
+		case a.profile != nil:
+			s.status = cmp.Or(a.profile.Name, "已登录")
 		}
 		list = append(list, s)
 	}
@@ -55,13 +63,16 @@ func (a *app) loginSources() []loginSource {
 		}
 		list = append(list, s)
 	}
+	for i := range list {
+		list[i].many = len(list) > 1
+	}
 	return list
 }
 
 // openLoginFor opens the login window on the source of id. Nobody signed in
 // to it, its sign-in starts at once.
 func (a *app) openLoginFor(id string) {
-	if id == accountSource {
+	if id == accountSource() && !a.signsInAsPlugin(id) {
 		if a.profile == nil {
 			a.openLogin()
 			return
@@ -71,7 +82,7 @@ func (a *app) openLoginFor(id string) {
 		return
 	}
 	p := a.plugins.installed[id]
-	if p == nil || !hasPluginAccount(p) {
+	if !a.signsInAsPlugin(id) {
 		return
 	}
 	a.closePrivateMessages()
@@ -151,7 +162,11 @@ func (a *app) loginSourceRow(c *ui.Context, ink paneInk, s loginSource) {
 		}
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.name).FontSize(14).FontWeight(weight).SingleLine()
-			ui.Text(c, s.status).FontSize(12).TextColor(ink.muted).SingleLine()
+			status := s.status
+			if s.main && s.many {
+				status = "主平台 · " + status
+			}
+			ui.Text(c, status).FontSize(12).TextColor(ink.muted).SingleLine()
 		})
 	})
 	if b.Clicked() && !selected {
@@ -187,6 +202,9 @@ func (a *app) loginSide(c *ui.Context, ink paneInk, side ui.Element, list []logi
 	case picked == nil:
 		ui.Text(c, "还没有能登录的音源").FontSize(20).FontWeight(700)
 		ui.Text(c, "装一个支持登录的音源插件，就能在这里登录").FontSize(13).TextColor(ink.muted).TextAlign(ui.Center)
+	case picked.main && a.plugins.mainSwitching:
+		ui.Text(c, loginTitle(picked.name)).FontSize(20).FontWeight(700).TextAlign(ui.Center)
+		ui.Text(c, "正在读取账号…").FontSize(13).TextColor(ink.muted)
 	case picked.p == nil && (picked.prof == nil || a.login.finished):
 		a.neteaseLogin(c, side)
 	case picked.p != nil && a.pluginUI.login.open && a.pluginUI.login.p == picked.p:
@@ -208,13 +226,28 @@ func (a *app) loginAccount(c *ui.Context, ink paneInk, s loginSource) {
 		sourceMark(c, ink, cmp.Or(s.prof.Name, s.name), 72)
 	}
 	ui.Text(c, cmp.Or(s.prof.Name, "已登录")).FontSize(20).FontWeight(700).Margin(12, 0, 0, 0).SingleLine()
-	ui.Text(c, "已登录"+s.name+"账号").FontSize(13).TextColor(ink.muted)
+	words := "已登录" + s.name + "账号"
+	if s.main && s.many {
+		words += " · 主平台"
+	}
+	ui.Text(c, words).FontSize(13).TextColor(ink.muted)
 	canLeave := s.p == nil || s.p.Can("signOut")
-	if !canLeave {
+	canMain := !s.main && s.p != nil && canBeMain(s.p)
+	if !canLeave && !canMain {
 		return
 	}
 	leaving := s.p != nil && a.pluginAccountOf(s.p).leaving
 	ui.Row(c).Gap(10).Margin(20, 0, 0, 0).Children(func() {
+		if canMain && !l.leaving && !leaving {
+			if pillButton(c.Key("login-main"), nil, "设为主平台", a.pal.accent, a.pal.onAccent).Clicked() {
+				if err := a.setMainSource(s.id); err != nil {
+					a.say("plugin", pluginError(err))
+				}
+			}
+		}
+		if !canLeave {
+			return
+		}
 		switch {
 		case leaving:
 			settingButton(c.Key("login-leaving"), ink, "正在退出…", nil, true, false)
@@ -224,7 +257,7 @@ func (a *app) loginAccount(c *ui.Context, ink paneInk, s loginSource) {
 			}
 			if dangerButton(c.Key("login-leave"), "退出登录", iconSignOut, false).Clicked() {
 				l.leaving = false
-				if s.p == nil {
+				if s.p == nil || s.main {
 					a.signOut()
 				} else {
 					a.pluginSignOut(s.p)
