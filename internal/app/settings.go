@@ -222,6 +222,11 @@ type settings struct {
 	DeskScale  float64 `json:"deskScale,omitempty"`
 	DeskX      int     `json:"deskX,omitempty"`
 	DeskY      int     `json:"deskY,omitempty"`
+	// TaskbarLyrics shows the line sung in the Windows taskbar's free room
+	// (#377), on TaskbarLyricsSide: "" where there is most room (left of a
+	// centered taskbar's Start button), "left" or "right" (by the tray).
+	TaskbarLyrics     bool   `json:"taskbarLyrics,omitempty"`
+	TaskbarLyricsSide string `json:"taskbarLyricsSide,omitempty"`
 	// DeskWords lights the line sung word by word, as it is sung; off, the
 	// whole line is lit at once.
 	DeskWords bool `json:"deskWords"`

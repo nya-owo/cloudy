@@ -319,6 +319,7 @@ type app struct {
 	feedback              feedbackState      // the message being written, in the settings
 	roam                  *roamer            // what deals the songs of styles
 	deskWin, miniWin      *mygo.Window       // the windows that float, once opened
+	tb                    tbState            // the lyrics in the taskbar (taskbar_lyrics.go)
 	splashed              bool               // the record has come in, as the app started
 	splashAt              time.Time          // when it started to
 	appIconKey            string             // which icon the taskbar or Dock was given (syncAppIcon)
@@ -458,6 +459,9 @@ func (a *app) redraw() {
 	}
 	if a.miniWin != nil {
 		a.miniWin.Invalidate()
+	}
+	if a.tb.win != nil {
+		a.tb.win.Invalidate()
 	}
 	if a.more.miniMore.win != nil {
 		// Its queue lights the song playing.
@@ -606,6 +610,7 @@ func Run() error {
 			a.syncPresence()
 			a.togetherNoteLocal()
 			a.scrobbleStarted()
+			a.placeTaskbarLyrics()
 			// 暂停后的桌面歌词已停止定时刷新，恢复播放时需唤醒其他窗口。
 			a.redraw()
 		}
@@ -680,6 +685,7 @@ func Run() error {
 		a.applyTray()
 		a.syncDock()
 		a.applyDeskLyrics()
+		a.applyTaskbarLyrics()
 		mygo.Screen.OnDisplaysChanged(func() { a.post(a.refitFloats) })
 		// The thumbnail's buttons, and their glyphs as the taskbar turns
 		// light or dark.
@@ -752,6 +758,7 @@ func Run() error {
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.plugins.close()
+		a.tb.scan.stop()
 		a.closeTrayPopup()
 		if a.tray != nil {
 			a.tray.Destroy()

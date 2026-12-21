@@ -368,6 +368,28 @@ func (a *app) settingsLyricsPage(k *settingsKit) {
 			})
 		}
 	})
+	if tbSupported {
+		k.group("任务栏歌词", func() {
+			k.row("任务栏歌词", "在 Windows 任务栏的空白处显示当前歌词，鼠标移上去可以切歌", func() {
+				k.toggle("taskbar-lyrics", "任务栏歌词", &s.TaskbarLyrics, false, a.applyTaskbarLyrics)
+			})
+			k.sub("位置", "自动：任务栏居中时放在开始按钮左边，靠左时放在托盘旁边", s.TaskbarLyrics, func() {
+				sides := []string{"", "left", "right"}
+				i := 0
+				for j, side := range sides {
+					if side == s.TaskbarLyricsSide {
+						i = j
+					}
+				}
+				if k.pick("taskbar-lyrics-side", "任务栏歌词位置", &i, "自动", "左侧", "右侧") {
+					s.TaskbarLyricsSide = sides[i]
+					a.tb.placed = tbRect{}
+					a.placeTaskbarLyrics()
+					a.changed()
+				}
+			})
+		})
+	}
 }
 
 // The materials the window is made of, as presets of the five switches
