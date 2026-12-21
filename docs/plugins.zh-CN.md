@@ -51,7 +51,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `api`：这份规范的版本，现在是 1。Cloudy 只加载它认识的 `api`；更新的版本表示插件需要更新的 Cloudy。
 - `minVersion`：插件能用的最旧的 Cloudy 版本。
 - `extensions`：插件实现了下面哪些扩展组，以及写的是每组的哪个版本。插件有某个组、而且版本是 Cloudy 认识的，Cloudy 才显示这个组对应的页面和按钮。
-- `qualities`：插件提供的音质，从低到高排。设置 › 播放 里会有这个插件自己的一行「〈插件名〉音质」，按 `label` 显示；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。账号音源（网易云）用的是「播放音质」那一行。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
+- `qualities` 按从低到高的顺序列出音质。「设置 › 播放 › 播放音质」显示当前音源的选项，播放菜单显示歌曲所属音源的选项。各音源分别保存选择。插件用 `label` 显示名称，`stream` 收到所选档位的 `id` 作为 `quality`，默认选中间一档。省略 `qualities` 时沿用 mygo-music 的 `standard`、`high`、`lossless`。
 - `services`：插件要用的宿主服务（见最后一节）。插件只能用它列出的服务。
 - `claims`：插件接管 Cloudy 以前自己保存的东西。目前只有 `netease`，即 Cloudy 1.x 存在系统钥匙串（或私有会话文件）里的网易云登录。只有官方插件（带 Cloudy 密钥签名的 `cloudy.sig`）能接管；没签名的插件写了 `claims` 会被忽略，插件照常加载。发布时把 `cloudy.sig` 放在 zip 旁边，内容是整个 zip 字节的 base64 Ed25519 签名。从文件夹安装的插件都算没签名。清单里叫 `official` 的字段一律忽略。
 
@@ -71,7 +71,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `type` 可以是 `text`（默认）、`password`、`boolean` 或 `select`。不认识的类型按文本显示。值都是字符串：开关是 `"true"` 或 `"false"`，单选是选中项的 `value`。
 - `label`、`help` 和选项的 `label` 都会经过插件的翻译文件（`locales/`）。`help` 在鼠标停在这一行上时显示。
 - `link` 会加一个「去获取」按钮，打开获取这个值的网页。
-- `page` 可以是 `playback`（播放）、`nowPlaying`（播放页）、`lyrics`（歌词）、`appearance`（外观）、`home`（首页与侧栏）、`storage`（下载与缓存）、`shortcuts`（快捷键与窗口）。写别的值或不写，就留在插件自己的页面。两种位置都能被设置搜索搜到。账号页是网易云专用的，插件不能放进去。
+- `page` 可以是 `playback`（播放）、`nowPlaying`（播放页）、`lyrics`（歌词）、`appearance`（外观）、`home`（首页与侧栏）、`storage`（下载与缓存）、`shortcuts`（快捷键与窗口）。写别的值或不写，就留在插件自己的页面。两种位置都能被设置搜索搜到。账号页由 Cloudy 根据当前音源的登录接口提供，不接受插件自定义设置。
 - 文本在用户按回车或离开输入框时写入，不会每打一个字就写一次。插件如果导出了 `setSetting({key, value})`，每个值写入前会先交给它检查；它抛出错误就算拒绝，错误信息会显示给用户。
 - 用 `host.setting(key)` 读值。用户没设置过时是空字符串，所以要有默认值。
 - Cloudy 自己的设置不会被插件替换，而是跟着插件的声明变：比如插件的 `qualities` 决定它那一行音质有哪些选项。Cloudy 已经有的设置（音质、登录、下载）不要再声明一遍，直接从调用的参数里读。
@@ -100,6 +100,7 @@ Cloudy 按名字调用插件导出的函数，传一个参数：由具名参数�
 | `signIn` | | `Account` |
 | `signOut` | | |
 | `account` | | `Account` 或 null |
+| `ownProfile` | `user` | 仅在本人主页请求 `{ id, follows, followers, signature? }`，需要校验当前账号的 ID。取不到关注数或粉丝数时返回 null，实际为零才填 0。 |
 | `search` | `query`、`kind`（`tracks`、`albums`、`artists`、`playlists`、`shows`；Cloudy 还有 `users`）、`offset`；Cloudy 另加 `limit` | `SearchResult` |
 | `suggest` | `query` | `string[]` |
 | `playlists` | | `Playlist[]`，自己创建的和收藏的 |
@@ -128,6 +129,10 @@ Cloudy 按名字调用插件导出的函数，传一个参数：由具名参数�
 | `played` | `id` | |
 | `stream` | `id`、`quality`、可选的 `avoid`（曾返回损坏文件的主机名数组） | `Stream`，可带 `md5`（整个音频文件的 MD5，32 位十六进制字符串） |
 | `home`、`browse` | 只有 `browse` 有 `page` | `Browse`（mygo-music 的；插件有 `discover` 扩展时，Cloudy 用自己的页面） |
+
+编号为 `personal-fm` 的电台对应 Cloudy 的「私人 FM」。另有最多两座电台可以通过 `fmMode` 加入原生模式选择器。标签最多四个字，不能与已有模式重名。切换后，`stationNext` 会收到对应电台的原始编号。没有标签的电台保持独立。
+
+首页从当前音源的 `discover` 扩展读取 `featured`、`recommended`、`daily` 和 `charts`。歌单分类的「精品」调用 `highQuality`，其余分类向 `category` 传入 `华语`、`R&B/Soul`、`轻音乐`、`电子`、`学习` 或 `运动`。搜索建议除了带编号的曲库条目，也可以通过 `terms` 返回关键词数组。点击关键词会在同一音源中搜索。
 
 Cloudy 不播放远程音源（`playback: "remote"` 和 `remote*` 导出）：这种插件能装上，但会提示不能播放。
 
@@ -222,6 +227,10 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 补充说明：
 
 - 代表服务号的 `User` 要设 `system: true`，尤其是在 `messages.conversations` 里。Cloudy 推荐「一起听」邀请对象时会跳过它们。不写就是 false。
+- 本人歌单可以增删歌曲但不能改名或删除时，返回 `managed: true`。「我喜欢」一类歌单保留 `fixed`。个人歌单支持 `library.moveTracks` 且曲目完整时，在歌单详情返回 `reorderable: true` 开启拖动排序。允许重复添加同一首歌时，给每个条目提供歌单内唯一的 `entryId`。Cloudy 会用这些编号调用 `moveTracks`（包括 `before`）和 `removeFromPlaylist`，插件按新顺序返回相同的编号。加歌、播放、歌词和红心继续使用歌曲编号。
+- 可选的个人推荐页面通过同名导出判断是否显示。请在 `cloudy.discover` 中提供方法并同时具名导出。历史日推需要 `historyDates` 和 `historyDaily`，风格推荐需要 `styles`、`styleDaily` 和 `saveStyleTags`。记住的选择应按账号隔离。
+- 在专辑或歌单上提供 `thread` 即可打开 Cloudy 的评论侧栏。歌曲、专辑、歌单的评论区编号应彼此区分。仅供阅读的评论区在第一页 `CommentPage` 返回 `readOnly: true`，Cloudy 就会隐藏发表和点赞操作。插件也要拒绝不支持的写入。下一页的 `offset` 按已显示的最新评论去重计数，单独的 `hot` 列表不计入。
+- 要支持删除本人评论，请具名导出 `deleteComment` 并实现 `cloudy.threads.delete({thread, id, signal})`。仅在确认是本人的评论时将 `authorId` 设为当前账号编号，删除前再次核对归属和评论区。
 - `radio.fm` 的 `mode` 可以是 `DEFAULT`（平常的推荐）、`FAMILIAR` 或 `EXPLORE`；空字符串也是平常的推荐。
 - `messages.send` 的 `message.kind` 是 `text` 或 `sticker`。文字消息带 `text`。历史记录里用 `echoText` 返回原始纯文本，用来和本地刚发出的消息对上；卡片、表情和兜底文字不要带它。表情条目可以设 `classic`，表示方形的经典表情。表情消息带 `sticker`，包括来源 ID 和分组。收到的表情消息带 `sticker`，兜底的 `text` 用 `"[表情]"`。收到的消息还可以带歌曲、专辑或歌单卡片。历史记录的游标为 0 表示从最新的消息开始。用 `authoritative` 和 `exhausted` 区分「这一段已经完整」和「还有下一页」。
 - 一起听的进度、心跳间隔和服务器时间戳都是毫秒。房间统计按歌曲数和秒数算。`link` 或 `heartbeat` 里 `song` 为空表示当前没有歌。`parse` 和 `check` 只用来预览，`accept` 才是加入房间。列表的 `mode` 是 `ORDER_LOOP`、`SINGLE_LOOP` 或 `RANDOM`；指令和上报的 `type` 是 `GOTO`、`NEXT`、`PLAY`、`PAUSE` 或 `PROGRESS`。指令的 `serverSeq` 是房间收到它的时间（房间的毫秒），房间开始时的那条指令是 0。
@@ -250,6 +259,10 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 全局的 `crypto.getRandomValues` 可以填充整数类型数组。
 
 每个插件都能用 mygo-music 的 `host`：`platform`、`arch`、`dir`、`dataDir`、`storage`、`setting`、`t`、`language`、`removeDataDir`、`crypto.md5`、`crypto.aesEcbEncrypt`、`openURL`、`signInPrompt`、`waitForRedirect`、`webSignIn`、`spawn`，以及 `network`、`requestHeaders` 和 `process` 权限。
+
+仅在兼容已有服务的请求格式时使用以下两种方法。旧版宿主可能没有这两个方法，调用前请检查。`host.crypto.aesCbcEncrypt(key, iv, text)` 接收 UTF-8 字符串，密钥长 16、24 或 32 字节，IV 长 16 字节，正文使用 PKCS#7 填充。`host.crypto.rsaPkcs1Encrypt(modulusHex, text)` 使用服务端的 RSA 公钥加密 UTF-8 文本，模数用十六进制表示，指数为 65537，填充为 PKCS#1 v1.5。两者都返回十六进制字符串。
+
+在 `signIn({signal})` 中调用 `host.signInPrompt({qr, text})`，Cloudy 会用原生扫码框显示 `qr` 的内容。若平台直接提供二维码图片，改传 `{qrImage, text}`。图片是纯 base64 编码的正方形黑白 PNG，最大 128 KiB，边长 21–768 像素，二维码每边至多 89 格。扫码后传 `{scanned: true}`，可附 `name` 和 `avatar`。手机确认后由 `signIn` 返回账号。关闭、刷新或切换音源时应停止轮询，写入会话前检查 `signal.aborted`。
 
 Cloudy 另外提供下面这些，插件要在 `services` 里写上才能用：
 

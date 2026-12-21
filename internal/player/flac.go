@@ -192,8 +192,25 @@ func (s *flacStream) decode(f *frame.Frame) {
 		s.buf = make([]float32, 0, n*2)
 	}
 	out := s.buf[:0]
-	for i := from; i < n; i++ {
-		out = append(out, float32(left[i])*scale, float32(right[i])*scale)
+	if len(f.Subframes) == 6 {
+		// 5.1 FLAC stores L, R, center, LFE, Ls, Rs. The stereo sink
+		// needs the vocals in the center and each side's surround.
+		// Omit the separate LFE channel and leave headroom for peaks
+		// shared by all three full-range signals.
+		center := f.Subframes[2].Samples
+		ls, rs := f.Subframes[4].Samples, f.Subframes[5].Samples
+		const side = 1 / math.Sqrt2
+		scale /= 1 + math.Sqrt2
+		for i := from; i < n; i++ {
+			v := float32(center[i]) * side
+			l := float32(left[i]) + v + float32(ls[i])*side
+			r := float32(right[i]) + v + float32(rs[i])*side
+			out = append(out, l*scale, r*scale)
+		}
+	} else {
+		for i := from; i < n; i++ {
+			out = append(out, float32(left[i])*scale, float32(right[i])*scale)
+		}
 	}
 	s.buf, s.pend = out, out
 }

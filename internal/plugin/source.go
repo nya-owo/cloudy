@@ -94,6 +94,10 @@ func (s *Plugin) Account(ctx context.Context) (*music.Account, error) {
 	return result[*music.Account](ctx, s, "account", args{})
 }
 
+func (s *Plugin) OwnProfile(ctx context.Context, user string) (*music.User, error) {
+	return result[*music.User](ctx, s, "ownProfile", args{"user": user})
+}
+
 func (s *Plugin) Search(ctx context.Context, query string, kind music.SearchKind, limit, offset int) (*music.SearchResult, error) {
 	return result[*music.SearchResult](ctx, s, "search", args{"query": query, "kind": kind, "limit": limit, "offset": offset})
 }

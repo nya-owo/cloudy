@@ -109,6 +109,10 @@ type Track struct {
 	// of downloads: nil for unknown. Download's answer has the last word.
 	Downloadable *bool `json:"downloadable,omitempty"`
 
+	// EntryID identifies one occurrence in a playlist that can hold the
+	// same recording twice. Only selection, moves and removals use it.
+	EntryID string `json:"entryId,omitempty"`
+
 	// LocalPath is where the song is on this computer, a download or the
 	// listener's own file. Cloudy's alone: a source's answer can't set it.
 	LocalPath string `json:"-"`
@@ -151,6 +155,15 @@ func (t Track) EpisodeRef() Ref {
 // Key tells tracks apart: two episodes of the same audio are two.
 func (t Track) Key() TrackKey { return TrackKey{t.Ref(), t.EpisodeID} }
 
+// EntryKey keeps two playlist entries separate without changing what plays.
+func (t Track) EntryKey() TrackKey {
+	k := t.Key()
+	if t.EntryID != "" && !t.IsEpisode() {
+		k.Ref.ID = t.EntryID
+	}
+	return k
+}
+
 // IsEpisode reports whether the track is an episode of a podcast.
 func (t Track) IsEpisode() bool { return t.EpisodeID != "" }
 
@@ -172,9 +185,11 @@ type Playlist struct {
 	Description string  `json:"description,omitempty"`
 	Owner       string  `json:"owner,omitempty"`
 	TrackCount  int     `json:"trackCount,omitempty"`
-	Mine        bool    `json:"mine,omitempty"`  // the listener's own
-	Saved       bool    `json:"saved,omitempty"` // saved from someone else
-	Fixed       bool    `json:"fixed,omitempty"` // the listener's, kept by the source: liked songs, say
+	Mine        bool    `json:"mine,omitempty"`        // the listener's own
+	Saved       bool    `json:"saved,omitempty"`       // saved from someone else
+	Fixed       bool    `json:"fixed,omitempty"`       // the listener's, kept by the source: liked songs, say
+	Managed     bool    `json:"managed,omitempty"`     // the listener can change songs, but not rename or delete the playlist
+	Reorderable bool    `json:"reorderable,omitempty"` // the complete list can be sent to library.moveTracks
 	Tracks      []Track `json:"tracks,omitempty"`
 
 	OwnerID string `json:"ownerId,omitempty"`
@@ -315,8 +330,11 @@ type ShowPage struct {
 
 // Station is an endless radio: it goes on with what StationNext gives.
 type Station struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// FMMode labels a selectable mode of personal-fm. Ordinary stations
+	// are independent, even if a source also offers a personal feed.
+	FMMode      string `json:"fmMode,omitempty"`
 	Description string `json:"description,omitempty"`
 	ImageURL    string `json:"imageUrl,omitempty"`
 }
@@ -346,6 +364,8 @@ type Reply struct {
 
 // CommentPage is a page of comments.
 type CommentPage struct {
+	// Some sources allow writing on songs but only reading on other pages.
+	ReadOnly bool      `json:"readOnly,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
 	Total    int       `json:"total,omitempty"`
 	More     bool      `json:"more,omitempty"`

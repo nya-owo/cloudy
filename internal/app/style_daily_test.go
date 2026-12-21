@@ -48,13 +48,13 @@ func TestSaveStyles(t *testing.T) {
 	var savedCat string
 	var savedTags []string
 	oldSave, oldSongs := saveStyleTags, dailyStyleSongs
-	dailyStyleSongs = func() (music.StyleSongs, error) { return music.StyleSongs{}, nil }
+	dailyStyleSongs = func(string) (music.StyleSongs, error) { return music.StyleSongs{}, nil }
 	defer func() {
 		saveStyleTags, dailyStyleSongs = oldSave, oldSongs
 	}()
 	a.pickStyle("3000", "30011")
 	done := make(chan struct{})
-	saveStyleTags = func(cat string, tags []string) error {
+	saveStyleTags = func(_ string, cat string, tags []string) error {
 		savedCat, savedTags = cat, tags
 		close(done)
 		return nil

@@ -111,6 +111,9 @@ func sourceEpisodes(ref music.Ref, offset int) (episodes []music.Track, more boo
 		err = sourceCall(ref, func(ctx context.Context, src music.Source) error {
 			page, err := src.Show(ctx, ref.ID, offset)
 			if err == nil {
+				if page == nil || page.Show.ID != ref.ID {
+					return music.ErrUnavailable
+				}
 				episodes, more = page.Episodes, page.More
 			}
 			return err
@@ -137,7 +140,9 @@ func (a *app) loadPodcast(ref music.Ref) {
 		a.loadPrograms(ref)
 	}
 	if d.show != nil {
-		a.refreshPodcastCounts(d, ref)
+		if ref.Source == accountSource {
+			a.refreshPodcastCounts(d, ref)
+		}
 		return
 	}
 	if d.loading {
@@ -150,6 +155,9 @@ func (a *app) loadPodcast(ref music.Ref) {
 	go func() {
 		page, err := sourceShow(ref)
 		a.post(func() {
+			if a.podcasts[ref] != d {
+				return
+			}
 			d.loading = false
 			if !separate {
 				d.page.loading = false
@@ -180,6 +188,9 @@ func (a *app) loadPrograms(ref music.Ref) {
 	go func() {
 		episodes, more, err := sourceEpisodes(ref, offset)
 		a.post(func() {
+			if a.podcasts[ref] != d {
+				return
+			}
 			d.page.loading = false
 			if err != nil {
 				d.page.err, d.play = "节目加载失败", nil
@@ -215,7 +226,7 @@ func (a *app) episodesLoaded(d *podcastData, episodes []music.Track, more bool) 
 	// Which the listener likes, for their hearts.
 	var ids []music.Ref
 	for i := range episodes {
-		if !heartless(&episodes[i]) {
+		if episodes[i].Source == accountSource && !heartless(&episodes[i]) {
 			ids = append(ids, episodes[i].EpisodeRef())
 		}
 	}
@@ -229,7 +240,7 @@ func (a *app) playProgram(d *podcastData, i int) {
 	var queue []music.Track
 	at := 0
 	for j := range d.episodes {
-		if d.episodes[j].ID == "" {
+		if d.episodes[j].ID == "" || d.episodes[j].Unavailable {
 			continue
 		}
 		if j <= i {
@@ -357,6 +368,13 @@ func (a *app) podcastPage(c *ui.Context) {
 				ui.Text(c, kind).FontSize(12).FontWeight(600).TextColor(p.accent)
 				ui.Text(c, show.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
 				ui.RichText(c).FontSize(13).TextColor(p.muted).Children(func() {
+					if r.ref.Source != accountSource {
+						if show.Publisher != "" {
+							ui.Text(c, show.Publisher+" · ")
+						}
+						ui.Text(c, fmt.Sprintf("%d 期", max(show.EpisodeCount, len(d.episodes))))
+						return
+					}
 					if show.PublisherID != "" {
 						a.link(c.Key("dj"), show.Publisher, p.muted, p.text, route{page: pageUser, ref: music.Ref{Source: r.ref.Source, ID: show.PublisherID}})
 						ui.Text(c, " · ")
@@ -368,6 +386,9 @@ func (a *app) podcastPage(c *ui.Context) {
 				buttons.Children(func() {
 					if pillButton(c.Key("play"), iconPlay, "播放", p.accent, p.onAccent).Clicked() {
 						a.playProgram(d, 0)
+					}
+					if r.ref.Source != accountSource {
+						return
 					}
 					icon, label := iconPlus, "订阅"
 					if show.Subscribed {
@@ -398,7 +419,7 @@ func (a *app) programRow(c *ui.Context, d *podcastData, i int, cur *music.Track)
 	ep := &d.episodes[i]
 	playing := cur != nil && cur.IsEpisode() && cur.EpisodeRef() == ep.EpisodeRef()
 	row := ui.ButtonBase(c).Height(60).PaddingX(12).Gap(14).Radius(8).AlignItems(ui.Center).FocusRing(false).
-		Label(ep.Name).Disabled(ep.ID == "")
+		Label(ep.Name).Disabled(ep.ID == "" || ep.Unavailable)
 	switch {
 	case playing:
 		row.Background(p.accent.Alpha(0.08))
@@ -412,18 +433,24 @@ func (a *app) programRow(c *ui.Context, d *podcastData, i int, cur *music.Track)
 			if playing {
 				title.TextColor(p.accent)
 			}
-			ui.Text(c, time.UnixMilli(ep.PublishedAt).Format("2006-01-02")).FontSize(12).TextColor(p.muted)
+			if ep.PublishedAt > 0 {
+				ui.Text(c, time.UnixMilli(ep.PublishedAt).Format("2006-01-02")).FontSize(12).TextColor(p.muted)
+			}
 		})
 		if playing {
 			a.nowPlayingBars(c)
 		}
 		// A liked episode's heart shows; the others' as the pointer is on them.
-		ui.Box(c).Size(32, 32).Center().Children(func() {
-			if a.isLiked(ep) || row.Hovered() {
-				a.likeButton(c.Key("like"), ep, 15, p.muted)
-			}
-		})
-		ui.Text(c, clock(ep.Length())).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
+		if ep.Source == accountSource {
+			ui.Box(c).Size(32, 32).Center().Children(func() {
+				if a.isLiked(ep) || row.Hovered() {
+					a.likeButton(c.Key("like"), ep, 15, p.muted)
+				}
+			})
+		}
+		if ep.Length() > 0 {
+			ui.Text(c, clock(ep.Length())).FontSize(12).FontFeatures("tnum").TextColor(p.muted)
+		}
 	})
 	if row.Clicked() {
 		a.playProgram(d, i)
@@ -487,12 +514,58 @@ type podcastTab struct {
 	err     string
 }
 
+// With a separate podcasts page, shows lists subscriptions. A plugin
+// exposing only shows supplies the public directory there instead.
+func pluginPodcasts(src music.Source, signedIn bool) (picks, subs []music.Show, err error) {
+	ctx, cancel := sourceContext()
+	defer cancel()
+	if browse := browsePage(src, "podcasts"); browse != nil {
+		page, e := browse.Browse(ctx, "podcasts")
+		err = e
+		if err == nil && page != nil && len(page.Sections) > 0 {
+			picks = page.Sections[0].Shows
+		}
+		if signedIn && src.Can("shows") {
+			subs, _ = src.Shows(ctx)
+			if len(subs) > 0 {
+				err = nil
+			}
+		}
+	} else {
+		picks, err = src.Shows(ctx)
+	}
+	return
+}
+
 func (a *app) loadPodcastTab() {
 	t := a.podcastTab
 	if t.hotPage.loaded || t.loading {
 		return
 	}
 	t.loading, t.err = true, ""
+	if id := a.activeSource(); id != accountSource {
+		src, err := sources.Of(music.Ref{Source: id})
+		if err != nil {
+			t.loading, t.err = false, "音源不可用"
+			return
+		}
+		signedIn := a.activeProfile() != nil
+		go func() {
+			picks, subs, err := pluginPodcasts(src, signedIn)
+			a.post(func() {
+				if t != a.podcastTab || id != a.activeSource() {
+					return
+				}
+				t.loading = false
+				if err != nil {
+					t.err = "播客加载失败"
+					return
+				}
+				t.picks, t.subs, t.hotPage.loaded = picks, subs, true
+			})
+		}()
+		return
+	}
 	signedIn := a.profile != nil && publicSource("podcasts") == accountSource
 	var uid int64
 	if signedIn {
@@ -587,6 +660,9 @@ func (a *app) podcastsPage(c *ui.Context) {
 			s := a.pageShimmer(c)
 			a.section(c, "精选播客").Margin(0, 0, 14, 0)
 			a.playlistCardsSkeleton(c, s, cols, 150, true)
+			if a.activeSource() != accountSource {
+				return
+			}
 			a.section(c, "热门播客")
 			a.playlistCardsSkeleton(c, s, cols*2, 150, true)
 			return
@@ -611,6 +687,12 @@ func (a *app) podcastsPage(c *ui.Context) {
 		list("我的订阅", t.subs)
 		list("精选播客", t.picks)
 		list("热门播客", t.hot)
+		if a.activeSource() != accountSource {
+			if first {
+				a.empty(c, "暂无播客")
+			}
+			return
+		}
 		a.pageFoot(c, &t.hotPage, a.loadHotPodcasts)
 	})
 }
@@ -620,7 +702,11 @@ func (a *app) podcastsPage(c *ui.Context) {
 // listen.
 func (a *app) podcastCard(c *ui.Context, pod *music.Show) {
 	sub := cmp.Or(pod.LastEpisode, pod.Note, pod.Publisher)
-	ref := music.Ref{Source: publicSource("podcasts"), ID: pod.ID}
+	source := a.activeSource()
+	if source == accountSource {
+		source = publicSource("podcasts")
+	}
+	ref := music.Ref{Source: source, ID: pod.ID}
 	if a.coverCard(c, pod.Name, pod.ImageURL, pod.PlayCount, sub, func() { a.playPodcast(ref) }) {
 		a.open(route{page: pagePodcast, ref: ref})
 	}

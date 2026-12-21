@@ -6,13 +6,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/aes"
+	"crypto/cipher"
 	"crypto/md5"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -137,6 +140,37 @@ func (p *Plugin) installHost(v *vm) error {
 			}),
 			"aesEcbEncrypt": v.native(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 				out, err := aesECB([]byte(moejs.Arg(args, 0).String()), []byte(moejs.Arg(args, 1).String()))
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				return moejs.String(hex.EncodeToString(out)), nil
+			}),
+			"aesCbcEncrypt": v.native(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				key, iv, text := moejs.Arg(args, 0).String(), moejs.Arg(args, 1).String(), moejs.Arg(args, 2).String()
+				block, err := aes.NewCipher([]byte(key))
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				if len(iv) != aes.BlockSize {
+					return moejs.Undefined(), errors.New("AES-CBC needs a 16 byte IV")
+				}
+				out := paddedAES([]byte(text))
+				cipher.NewCBCEncrypter(block, []byte(iv)).CryptBlocks(out, out)
+				return moejs.String(hex.EncodeToString(out)), nil
+			}),
+			"rsaPkcs1Encrypt": v.native(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+				// Some services wrap their per-request key with an RSA public
+				// key. Leave padding and its random bytes to the standard library.
+				modulus := moejs.Arg(args, 0).String()
+				if len(modulus) < 256 || len(modulus) > 1024 {
+					return moejs.Undefined(), errors.New("unsupported RSA public key size")
+				}
+				raw, err := hex.DecodeString(modulus)
+				if err != nil || raw[0]&0x80 == 0 || raw[len(raw)-1]&1 == 0 {
+					return moejs.Undefined(), errors.New("invalid RSA public key")
+				}
+				pub := &rsa.PublicKey{N: new(big.Int).SetBytes(raw), E: 65537}
+				out, err := rsa.EncryptPKCS1v15(rand.Reader, pub, []byte(moejs.Arg(args, 1).String()))
 				if err != nil {
 					return moejs.Undefined(), err
 				}
@@ -481,13 +515,17 @@ func aesECB(key, text []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	pad := aes.BlockSize - len(text)%aes.BlockSize
-	text = append(append([]byte(nil), text...), bytes.Repeat([]byte{byte(pad)}, pad)...)
+	text = paddedAES(text)
 	out := make([]byte, len(text))
 	for i := 0; i < len(text); i += aes.BlockSize {
 		block.Encrypt(out[i:i+aes.BlockSize], text[i:i+aes.BlockSize])
 	}
 	return out, nil
+}
+
+func paddedAES(text []byte) []byte {
+	pad := aes.BlockSize - len(text)%aes.BlockSize
+	return append(append([]byte(nil), text...), bytes.Repeat([]byte{byte(pad)}, pad)...)
 }
 
 // tailWriter passes on what's written and keeps the end of it.

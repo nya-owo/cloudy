@@ -1419,7 +1419,7 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 			}
 		}
 	}
-	dl, info, ok := p.Cache.lookup(cacheName(t), level)
+	dl, info, ok := p.Cache.lookupTrack(t, level)
 	if ok {
 		s, err := openStream(dl, t.Duration)
 		if err == nil {

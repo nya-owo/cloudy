@@ -16,9 +16,13 @@ import (
 
 // fetchSongWiki asks the song's source for its wiki; tests replace it.
 var fetchSongWiki = func(ref music.Ref) (w *music.SongWiki, err error) {
+	info := sourceExtensions(ref).SongInfo
+	if info == nil {
+		return nil, music.ErrUnsupported
+	}
 	ctx, cancel := sourceContext()
 	defer cancel()
-	return sourceExtensions(ref).SongInfo.Wiki(ctx, ref.ID)
+	return info.Wiki(ctx, ref.ID)
 }
 
 // wikiState is the wiki of one song, as it loads.

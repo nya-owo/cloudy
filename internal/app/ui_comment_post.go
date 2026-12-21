@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +20,16 @@ import (
 // source; tests replace them.
 var (
 	addComment = func(source, thread, text string) (cm *music.Comment, err error) {
+		if sourceExtensions(music.Ref{Source: source}).Threads == nil {
+			err = sourceCall(music.Ref{Source: source, ID: thread}, func(ctx context.Context, src music.Source) (err error) {
+				if !src.Can("postComment") {
+					return music.ErrUnsupported
+				}
+				cm, err = src.PostComment(ctx, thread, text)
+				return err
+			})
+			return cm, err
+		}
 		err = sourceThreads(source, func(ctx context.Context, th music.Threads) (err error) {
 			cm, err = th.Post(ctx, thread, text)
 			if err == nil && cm == nil {
@@ -49,13 +60,26 @@ type commentDraft struct {
 
 // Keep a missing song's drawer reachable so it can explain how to add its source.
 func commentable(tr *music.Track) bool {
-	return tr.Thread != "" && tr.Source != "" && (!installedSource(tr.Source) || sourceExtensions(tr.Ref()).Threads != nil)
+	return songThread(tr) != ""
+}
+
+func songThread(tr *music.Track) string {
+	if tr.Source == "" {
+		return ""
+	}
+	if !installedSource(tr.Source) || sourceExtensions(tr.Ref()).Threads != nil && (tr.Thread != "" || tr.Source == accountSource) {
+		return tr.Thread
+	}
+	if sourceSupports(tr.Source, "comments") && !tr.IsEpisode() {
+		return tr.ID
+	}
+	return ""
 }
 
 // commentComposer is the field to write a comment in, over the comments,
 // with its button to send it. Signed out, it asks the listener to sign in.
 func (a *app) commentComposer(c *ui.Context, cs *commentState) {
-	if cs.source != accountSource {
+	if cs.readOnly || cs.source != a.activeSource() || !a.libraryAction("postComment") {
 		return
 	}
 	ink := a.cmInk()
@@ -64,7 +88,7 @@ func (a *app) commentComposer(c *ui.Context, cs *commentState) {
 	over := n > commentLimit
 	ui.Row(c.Key("compose")).Margin(4, 8, 6, 12).Padding(4, 4, 4, 16).Gap(8).Radius(999).AlignItems(ui.Center).
 		Background(ink.Alpha(0.08)).Border(1, ink.Alpha(0.1)).Children(func() {
-		if a.profile == nil {
+		if a.activeProfile() == nil {
 			b := ui.ButtonBase(c.Key("compose-login")).Grow(1).Height(32).AlignItems(ui.Center).FocusRing(false).Label("登录后发表评论")
 			b.Children(func() {
 				ui.Text(c, "登录后发表评论，评论会同步到"+sourceName(cs.source)).FontSize(13).TextColor(ink.Alpha(0.5))
@@ -108,14 +132,21 @@ func (a *app) commentComposer(c *ui.Context, cs *commentState) {
 }
 
 // sendComment posts the draft, and puts it first among the latest once
-// NetEase took it.
+// its source took it.
 func (a *app) sendComment(cs *commentState) {
+	if cs.readOnly || cs.source != a.activeSource() || a.activeProfile() == nil || !a.libraryAction("postComment") {
+		return
+	}
 	d := &cs.draft
+	gen := a.accountGen
 	source, thread, text := cs.source, cs.thread, d.text
 	d.sending = true
 	go func() {
 		cm, err := addComment(source, thread, text)
 		a.post(func() {
+			if gen != a.accountGen || cs.source != source {
+				return
+			}
 			if cs.thread == thread {
 				d.sending = false
 			}
@@ -130,14 +161,14 @@ func (a *app) sendComment(cs *commentState) {
 			if cs.thread != thread {
 				return
 			}
-			if cm.ID == "" || cm.Text == "" {
+			if cm == nil || cm.ID == "" || cm.Text == "" {
 				// The source took it but said nothing of it: load them again.
 				*cs = commentState{track: cs.track, source: source, thread: thread}
 				a.loadComments(cs)
 				return
 			}
-			if cm.AuthorID == "" && a.profile != nil {
-				cm.AuthorID, cm.Author, cm.AvatarURL = a.profile.ID, a.profile.Name, a.profile.ImageURL
+			if prof := a.activeProfile(); cm.AuthorID == "" && prof != nil {
+				cm.AuthorID, cm.Author, cm.AvatarURL = prof.ID, prof.Name, prof.ImageURL
 			}
 			if cm.Time == 0 {
 				cm.Time = time.Now().UnixMilli()
@@ -159,11 +190,19 @@ func commentFailure(err error) string {
 	return "评论发送失败，请稍后再试"
 }
 
+func (a *app) canDeleteComment(cs *commentState, cm *music.Comment) bool {
+	if cs.readOnly || cm == nil || cm.ID == "" || cm.AuthorID == "" || cs.source != a.activeSource() {
+		return false
+	}
+	profile := a.activeProfile()
+	return profile != nil && cm.AuthorID == profile.ID && a.libraryAction("deleteComment")
+}
+
 // commentDelete is the button on a comment of the listener's own that
 // deletes it: a first click asks, a second within a few seconds deletes.
 func (a *app) commentDelete(c *ui.Context, cs *commentState, cm *music.Comment) {
 	ink := a.cmInk()
-	if a.profile == nil || cs.source != accountSource || cm.AuthorID != a.profile.ID || cm.ID == "" {
+	if !a.canDeleteComment(cs, cm) {
 		return
 	}
 	d := &cs.draft
@@ -194,37 +233,48 @@ func (a *app) commentDelete(c *ui.Context, cs *commentState, cm *music.Comment) 
 // removeComment deletes the listener's comment id, from the list at once,
 // back if its source refuses.
 func (a *app) removeComment(cs *commentState, id string) {
+	if !a.canDeleteComment(cs, cs.find(id)) {
+		return
+	}
+	gen := a.accountGen
 	source, thread := cs.source, cs.thread
-	var kept *music.Comment
-	for i := range cs.latest {
-		if cs.latest[i].ID == id {
-			cm := cs.latest[i]
-			kept = &cm
-			cs.latest = append(cs.latest[:i:i], cs.latest[i+1:]...)
-			cs.total = max(0, cs.total-1)
-			break
+	// One comment can appear in both tabs. Count it once and remember
+	// its place in each tab to undo a refused deletion.
+	match := func(cm music.Comment) bool { return cm.ID == id }
+	take := func(list *[]music.Comment) func() {
+		i := slices.IndexFunc(*list, match)
+		if i < 0 {
+			return func() {}
+		}
+		cm := (*list)[i]
+		*list = append((*list)[:i:i], (*list)[i+1:]...)
+		return func() {
+			if !slices.ContainsFunc(*list, match) {
+				*list = slices.Insert(*list, min(i, len(*list)), cm)
+			}
 		}
 	}
-	// One of the listener's own among the popular ones goes from there too,
-	// for good: they come back with the next load if NetEase keeps it.
-	for i := range cs.hot {
-		if cs.hot[i].ID == id {
-			cs.hot = append(cs.hot[:i:i], cs.hot[i+1:]...)
-			break
-		}
+	undoLatest, undoHot := take(&cs.latest), take(&cs.hot)
+	counted := cs.total > 0
+	if counted {
+		cs.total--
 	}
 	go func() {
 		err := deleteComment(source, thread, id)
 		a.post(func() {
+			if gen != a.accountGen || cs.source != source || cs.thread != thread {
+				return
+			}
 			if err == nil {
 				a.say("comment", "评论已删除")
 				return
 			}
 			a.say("comment", "删除失败，请稍后再试")
-			if kept != nil && cs.thread == thread {
-				cs.latest = append([]music.Comment{*kept}, cs.latest...)
+			if counted && cs.find(id) == nil {
 				cs.total++
 			}
+			undoLatest()
+			undoHot()
 		})
 	}()
 }

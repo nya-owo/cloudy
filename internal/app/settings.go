@@ -17,6 +17,9 @@ import (
 // settings are the listener's choices, kept in settings.json in the user
 // data directory.
 type settings struct {
+	// ActiveSource selects the catalogue and account. Appearance, playback
+	// controls and other preferences stay shared when switching providers.
+	ActiveSource string `json:"activeSource,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -773,14 +776,14 @@ func (s settings) applyAppearance() {
 	}
 }
 
-// qualityLevel is the stream level NetEase names a quality by.
-var qualityLevels = []struct{ level, label string }{
-	{"standard", "标准（128k）"},
-	{"higher", "较高（192k）"},
-	{"exhigh", "极高（320k）"},
-	{"lossless", "无损（FLAC）"},
-	{"hires", "Hi-Res"},
-	{"jymaster", "超清母带"},
+// qualityLevels keeps the original labels and levels of NetEase.
+var qualityLevels = []music.Quality{
+	{ID: "standard", Label: "标准（128k）"},
+	{ID: "higher", Label: "较高（192k）"},
+	{ID: "exhigh", Label: "极高（320k）"},
+	{ID: "lossless", Label: "无损（FLAC）"},
+	{ID: "hires", Label: "Hi-Res"},
+	{ID: "jymaster", Label: "超清母带"},
 }
 
 // cacheLimits are the sizes the song cache may take, in megabytes.

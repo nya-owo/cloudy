@@ -23,16 +23,16 @@ var playlistFilters = [...]struct {
 	{"运动", "运动", false},
 }
 
-// These ask the account's source for playlists of a category and its
+// These ask the selected source for playlists of a category and its
 // best; tests replace them.
 var (
-	categoryPlaylists = func(category string, limit int) ([]music.Playlist, error) {
-		return discoverPlaylists(func(ctx context.Context, d music.Discover) ([]music.Playlist, error) {
+	categoryPlaylists = func(id, category string, limit int) ([]music.Playlist, error) {
+		return discoverPlaylists(id, func(ctx context.Context, d music.Discover) ([]music.Playlist, error) {
 			return d.Category(ctx, category, limit)
 		})
 	}
-	qualityPlaylists = func(limit int) ([]music.Playlist, error) {
-		return discoverPlaylists(func(ctx context.Context, d music.Discover) ([]music.Playlist, error) {
+	qualityPlaylists = func(id string, limit int) ([]music.Playlist, error) {
+		return discoverPlaylists(id, func(ctx context.Context, d music.Discover) ([]music.Playlist, error) {
 			return d.HighQuality(ctx, limit)
 		})
 	}
@@ -111,15 +111,15 @@ func (a *app) loadPlaylistFilter(filter int) {
 	}
 	data := &playlistBrowseData{loading: true}
 	a.filteredPlaylists[filter] = data
-	gen := a.accountGen
+	gen, id := a.accountGen, a.activeSource()
 	pick := playlistFilters[filter]
 	go func() {
 		var lists []music.Playlist
 		var err error
 		if pick.quality {
-			lists, err = qualityPlaylists(30)
+			lists, err = qualityPlaylists(id, 30)
 		} else {
-			lists, err = categoryPlaylists(pick.category, 30)
+			lists, err = categoryPlaylists(id, pick.category, 30)
 		}
 		a.post(func() { a.playlistFilterAnswered(gen, filter, data, lists, err) })
 	}()
@@ -138,8 +138,11 @@ func (a *app) playlistFilterAnswered(gen, filter int, data *playlistBrowseData, 
 // recommendedPlaylists changes only the grid below the category menu.
 func (a *app) recommendedPlaylists(c *ui.Context) {
 	a.section(c, "推荐歌单")
-	a.playlistFilterMenu(c)
-	filter := a.playlistFilter
+	filter := 0
+	if id := a.activeSource(); id == accountSource || sourceExtensions(music.Ref{Source: id}).Discover != nil {
+		a.playlistFilterMenu(c)
+		filter = a.playlistFilter
+	}
 	lists := a.featured
 	if filter == 0 && len(lists) == 0 && a.homeLoading {
 		a.playlistCardsSkeleton(c.Key("category-loading"), a.pageShimmer(c), a.columns(c, 168)*2, 168, false)

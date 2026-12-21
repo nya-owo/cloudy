@@ -1,7 +1,5 @@
-// Package wordlyrics finds word-timed lyrics for songs NetEase has only
-// line-timed lyrics of: the AMLL TTML database first, which keys its
-// lyrics by NetEase's song IDs, then Kugou's KRC lyrics, matched by the
-// song's name, artist and length.
+// Package wordlyrics finds word-timed lyrics by a provider's track ID in
+// the AMLL database or a matching title, artist and length on Kugou.
 package wordlyrics
 
 import (
@@ -22,25 +20,30 @@ import (
 
 // A Song is what the lyrics are looked up by.
 type Song struct {
-	ID      int64 // NetEase's
-	Name    string
-	Artists []string
-	Length  time.Duration
+	ID        int64 // NetEase's
+	QQMid     string
+	KugouHash string
+	Name      string
+	Artists   []string
+	Length    time.Duration
 }
 
 // client keeps a lookup short: it only stands in for lyrics already shown.
 var client = &http.Client{Timeout: 8 * time.Second}
 
-// amllBases are where the AMLL TTML database's NetEase lyrics are read
+// amllBases are where the AMLL TTML database's lyrics are read
 // from: GitHub, then mirrors of it for where GitHub is slow or blocked.
 var amllBases = []string{
-	"https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/",
-	"https://gh-proxy.com/https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/",
-	"https://ghfast.top/https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/ncm-lyrics/",
+	"https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/",
+	"https://gh-proxy.com/https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/",
+	"https://ghfast.top/https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/",
 }
 
+var qqMid = regexp.MustCompile(`^[a-zA-Z0-9]{14}$`)
+var kugouHash = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
+
 // kugouBase is Kugou's lyrics server; tests replace it.
-var kugouBase = "http://lyrics.kugou.com"
+var kugouBase = "https://lyrics.kugou.com"
 
 // errNone says a source has no lyrics for the song.
 var errNone = errors.New("wordlyrics: none")
@@ -49,8 +52,15 @@ var errNone = errors.New("wordlyrics: none")
 // "酷狗"), or none. Lyrics whose words are all spread evenly are not
 // returned: they are no better than NetEase's lines.
 func Find(ctx context.Context, s Song) ([]lyrics.Line, string) {
-	if s.ID > 0 {
-		if lines, err := amll(ctx, s.ID); err == nil && len(lines) > 0 {
+	var path string
+	switch {
+	case s.ID > 0:
+		path = fmt.Sprintf("ncm-lyrics/%d.ttml", s.ID)
+	case qqMid.MatchString(s.QQMid):
+		path = "qq-lyrics/" + s.QQMid + ".ttml"
+	}
+	if path != "" {
+		if lines, err := amll(ctx, path); err == nil && len(lines) > 0 {
 			return lines, "AMLL"
 		}
 	}
@@ -79,9 +89,9 @@ func get(ctx context.Context, u string) ([]byte, int, error) {
 
 // amll reads song id's lyrics from the AMLL TTML database. A 404 from one
 // base is the answer: the others mirror it.
-func amll(ctx context.Context, id int64) ([]lyrics.Line, error) {
+func amll(ctx context.Context, path string) ([]lyrics.Line, error) {
 	for _, base := range amllBases {
-		b, code, err := get(ctx, fmt.Sprintf("%s%d.ttml", base, id))
+		b, code, err := get(ctx, base+path)
 		if err != nil || code >= 500 || code == 403 || code == 429 {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -113,6 +123,9 @@ func kugou(ctx context.Context, s Song) ([]lyrics.Line, error) {
 	}
 	q := url.Values{"ver": {"1"}, "man": {"yes"}, "client": {"pc"}, "keyword": {keyword},
 		"duration": {fmt.Sprint(s.Length.Milliseconds())}, "hash": {""}}
+	if kugouHash.MatchString(s.KugouHash) {
+		q.Set("hash", s.KugouHash)
+	}
 	b, code, err := get(ctx, kugouBase+"/search?"+q.Encode())
 	if err != nil {
 		return nil, err

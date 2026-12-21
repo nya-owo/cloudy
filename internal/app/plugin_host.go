@@ -272,6 +272,7 @@ func (a *app) startPlugins() {
 // Cloudy; asked before, its home page would find no source when a plugin is
 // to take NetEase over.
 func (a *app) bootAccount() {
+	a.settings.ActiveSource = a.activeSource()
 	if isolatedProfile {
 		a.signedIn(nil)
 		return

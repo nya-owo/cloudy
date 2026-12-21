@@ -188,6 +188,65 @@ func TestRadioRefills(t *testing.T) {
 	}
 }
 
+// A plugin's high used to hit a cached standard stream and never be kept itself.
+func TestCachePluginHigh(t *testing.T) {
+	c := NewCache(t.TempDir(), 1024)
+	defer c.pruneWait()
+	track := music.Track{Source: "kugou", ID: "song"}
+	name := cacheName(track)
+	store := func(level string) {
+		t.Helper()
+		st := &Stream{Level: level, Type: "mp3"}
+		f := c.part(st)
+		if f == nil {
+			t.Fatal("no cache file")
+		}
+		n, err := f.WriteString(level)
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			t.Fatalf("write %v, close %v", err, closeErr)
+		}
+		path, ok := c.keep(name, st, f.Name(), int64(n))
+		if !ok {
+			t.Fatalf("did not keep %s", level)
+		}
+		c.settled(path)
+	}
+	check := func(level, want string) {
+		t.Helper()
+		dl, st, ok := c.lookupTrack(track, level)
+		got := ""
+		if ok {
+			dl.Close()
+			got = st.Level
+		}
+		if got != want {
+			t.Errorf("lookup %q returned %q, want %q", level, got, want)
+		}
+	}
+	store("standard")
+	check("high", "")
+	check("unknown", "")
+	check("atmos", "")
+	c.Clear()
+	store("hires")
+	check("standard", "")
+	check("lossless", "")
+	check("clear", "")
+	store("atmos")
+	check("clear", "")
+	check("atmos", "atmos")
+	store("clear")
+	check("clear", "clear")
+	check("hires", "hires")
+	store("high")
+	check("high", "high")
+	check("standard", "")
+	check("lossless", "")
+	store("standard")
+	check("standard", "standard")
+	check("high", "high")
+}
+
 // The cache gives back what it kept, at the level asked for or a better
 // one, and drops what was played longest ago once over its limit.
 func TestCache(t *testing.T) {

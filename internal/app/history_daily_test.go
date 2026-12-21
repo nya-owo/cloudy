@@ -23,7 +23,7 @@ func TestOpenHistoryDaily(t *testing.T) {
 	a.route = route{page: pageDaily}
 	a.daily = []music.Track{namedSong(1, "今天的歌")}
 	// Already asked for: the page opens without another request.
-	a.hist = historyDaily{forUser: 1, asked: true, days: []string{"2026-11-18"}, note: "近 5 次"}
+	a.hist = historyDaily{forUser: accountRef("1"), asked: true, days: []string{"2026-11-18"}, note: "近 5 次"}
 	tt := ui.NewTester(a.view, 1200, 900)
 	if err := tt.Click("历史日推"); err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestPickHistoryDay(t *testing.T) {
 	a.profile = &music.Account{ID: "1", Name: "me"}
 	a.route = route{page: pageHistoryDaily}
 	a.hist = historyDaily{
-		forUser: 1, asked: true,
+		forUser: accountRef("1"), asked: true,
 		days:  []string{"2026-11-18", "2026-11-17"},
 		cache: map[string][]music.Track{"2026-11-17": []music.Track{namedSong(2, "第二天的歌")}},
 		date:  "2026-11-18",
@@ -125,7 +125,7 @@ func TestHistoryDailyFrames(t *testing.T) {
 		a.profile = &music.Account{ID: "1", Name: "me"}
 		a.art.add(coverPath, &artwork{bmp: ui.NewBitmap(cover), tint: ui.RGB(70, 110, 150), used: time.Now(), size: 1})
 		a.hist = historyDaily{
-			forUser: 1, asked: true,
+			forUser: accountRef("1"), asked: true,
 			days:  []string{"2026-11-19", "2026-11-18", "2026-11-17", "2026-11-16", "2026-11-15"},
 			note:  "您已尊享查看60天内近5次历史日推的特权",
 			date:  "2026-11-19",

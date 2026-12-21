@@ -499,7 +499,7 @@ func (a *app) automationWindow(name string) (*mygo.Window, error) {
 // heart under the listener's pointer would: signed in, tr of a source
 // whose hearts the app keeps, that likes a track such as tr.
 func (a *app) automationCanLike(tr *music.Track) bool {
-	if a.profile == nil || tr == nil || heartless(tr) {
+	if a.activeProfile() == nil || tr == nil || tr.Source != a.activeSource() || heartless(tr) {
 		return false
 	}
 	what := "like"
@@ -534,6 +534,19 @@ func (a *app) automationAction(req automationRequest) error {
 		r, err := automationRoute(req)
 		if err != nil {
 			return err
+		}
+		switch r.page {
+		case pageWeek, pageCloud:
+			if a.activeSource() != accountSource {
+				return errors.New("unavailable: this page requires the active NetEase account")
+			}
+		case pageStyle, pageHistoryDaily, pageDaily, pageCharts:
+			if req.Source != a.activeSource() {
+				if a.inTogether() {
+					return errors.New("unavailable: leave the listening room before switching sources")
+				}
+				a.switchSource(req.Source)
+			}
 		}
 		a.settingsView.open = false
 		if r.page == pageSearch {
@@ -798,7 +811,7 @@ func (a *app) automationState() automationState {
 	out := automationState{
 		Page: page, NowPlaying: a.nowPlaying,
 		NowPlayingCalm: a.nowPlaying && a.more.npCalm.calm,
-		Settings:       a.settingsView.open, QueueOpen: a.nowPlaying && a.npPane == paneQueue, SignedIn: a.profile != nil,
+		Settings:       a.settingsView.open, QueueOpen: a.nowPlaying && a.npPane == paneQueue, SignedIn: a.activeProfile() != nil,
 		SongRecognition: a.songRecognition.open, Recognizing: a.songRecognition.cancel != nil,
 		Playing: a.pl.Playing(), Loading: a.pl.Loading(), Ready: a.pl.Ready(),
 		PlayMode:   automationPlayModes[a.pl.Mode()],
@@ -820,8 +833,8 @@ func (a *app) automationState() automationState {
 	if out.SongRecognition {
 		out.RecognitionSource = accountSource
 	}
-	if a.profile != nil {
-		out.User, out.UserRef = a.profile.Name, refOf(music.Ref{Source: accountSource, ID: a.profile.ID})
+	if prof := a.activeProfile(); prof != nil {
+		out.User, out.UserRef = prof.Name, refOf(music.Ref{Source: a.activeSource(), ID: prof.ID})
 	}
 	if f, open := audio.OutputFormat(); open {
 		out.Output = &automationOutput{Rate: f.Rate, Bits: f.Bits, Float: f.Float, Channels: f.Channels, Exclusive: f.Exclusive}

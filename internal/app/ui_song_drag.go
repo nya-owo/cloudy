@@ -67,12 +67,12 @@ func (a *app) followSongDrag(pl *music.Playlist, tracks []music.Track, lowest fl
 		if i < 0 || i >= len(tracks) {
 			return
 		}
-		*d = songDrag{on: true, playlist: a.route.ref, id: tracks[i].Key(), from: i, slot: i, n: d.n + 1, base: d.base, left: d.left, width: d.width}
+		*d = songDrag{on: true, playlist: a.route.ref, id: tracks[i].EntryKey(), from: i, slot: i, n: d.n + 1, base: d.base, left: d.left, width: d.width}
 		d.ids = []music.TrackKey{d.id}
 		if a.batchActive(a.route.ref) && a.batch.selected[d.id] {
 			d.ids = nil
 			for _, tr := range a.chosenOf(tracks) {
-				d.ids = append(d.ids, tr.Key())
+				d.ids = append(d.ids, tr.EntryKey())
 			}
 		}
 	}
@@ -101,11 +101,11 @@ func (a *app) dropSongs(pl *music.Playlist, tracks []music.Track) {
 	// Before the first song from there on that stays.
 	before, at := "", 0
 	for _, tr := range tracks {
-		if tr.Key() == d.id {
+		if tr.EntryKey() == d.id {
 			continue
 		}
-		if at >= d.slot && !slices.Contains(d.ids, tr.Key()) {
-			before = tr.ID
+		if at >= d.slot && !slices.Contains(d.ids, tr.EntryKey()) {
+			before = tr.EntryKey().Ref.ID
 			break
 		}
 		at++
@@ -154,7 +154,7 @@ func (a *app) songCard(c *ui.Context, pl *music.Playlist, tracks []music.Track, 
 	if !d.on || pl == nil {
 		return
 	}
-	at := slices.IndexFunc(tracks, func(tr music.Track) bool { return tr.Key() == d.id })
+	at := slices.IndexFunc(tracks, func(tr music.Track) bool { return tr.EntryKey() == d.id })
 	if at < 0 || d.settling && a.motion != motionFull {
 		d.on = false
 		a.redraw()

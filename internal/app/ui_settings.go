@@ -105,7 +105,7 @@ func (a *app) changed() {
 
 // settingsPanel is the settings, a pane over the window while they are open.
 func (a *app) settingsPanel(c *ui.Context) {
-	if a.settingsView.open && a.settingsView.tab == settingsAccount && !installedSource(accountSource) {
+	if a.settingsView.open && a.settingsView.tab == settingsAccount && !a.hasAccount() {
 		a.settingsView.tab = settingsPlayback
 	}
 	w, h := c.Size()
@@ -205,7 +205,7 @@ func (a *app) settingsNavItems(c *ui.Context, ink paneInk, searching bool) {
 	for i, category := range settingsCategories {
 		selected := a.settingsView.tab == settingsCategory(i) && !searching
 		account := settingsCategory(i) == settingsAccount
-		if account && !installedSource(accountSource) {
+		if account && !a.hasAccount() {
 			continue
 		}
 		button := ui.ButtonBase(c.Key(category.label)).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
@@ -228,10 +228,11 @@ func (a *app) settingsNavItems(c *ui.Context, ink paneInk, searching bool) {
 		button.Background(bg).TextColor(ink.text)
 		button.Children(func() {
 			if account {
-				name, sub := "未登录", "登录"+accountSourceName()+"账号"
-				if a.profile != nil {
-					name, sub = a.profile.Name, accountSourceName()+"账号"
-					a.avatar(c, a.profile.ImageURL, 42, ink.press)
+				platform := sourceName(a.activeSource())
+				name, sub := "未登录", "登录"+platform+"账号"
+				if prof := a.activeProfile(); prof != nil {
+					name, sub = prof.Name, platform+"账号"
+					a.avatar(c, prof.ImageURL, 42, ink.press)
 				} else {
 					ui.Box(c).Size(42, 42).Radius(999).Center().Shrink(0).Background(ink.press).Children(func() {
 						ui.Icon(c, iconUser).Size(20, 20).TextColor(ink.muted)
@@ -820,7 +821,7 @@ func (a *app) settingsBody(c *ui.Context) {
 func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 	switch category {
 	case settingsAccount:
-		if installedSource(accountSource) {
+		if a.hasAccount() {
 			a.settingsAccountPage(k)
 		}
 	case settingsPlayback:
@@ -848,10 +849,19 @@ func (a *app) settingsPage(k *settingsKit, category settingsCategory) {
 func (a *app) settingsAccountPage(k *settingsKit) {
 	c, ink := k.c, k.ink
 	// The account and what it is told of the plays: one card.
-	k.group(accountSourceName()+"账号", func() {
-		defer a.scrobbleRow(k)
-		if a.profile == nil {
-			k.row("未登录", "登录后，每日推荐与歌单将根据你的口味生成", func() {
+	id := a.activeSource()
+	platform := sourceName(id)
+	k.group(platform+"账号", func() {
+		if id == accountSource {
+			defer a.scrobbleRow(k)
+		}
+		prof := a.activeProfile()
+		if prof == nil {
+			desc := "使用手机扫码登录" + platform + "账号"
+			if id == accountSource {
+				desc = "登录后，每日推荐与歌单将根据你的口味生成"
+			}
+			k.row("未登录", desc, func() {
 				if ui.PrimaryButton(c.Key("login"), "扫码登录").Clicked() {
 					a.settingsView.open = false
 					a.openLogin()
@@ -859,19 +869,20 @@ func (a *app) settingsAccountPage(k *settingsKit) {
 			})
 			return
 		}
-		prof := a.profile
 		k.block("账号 登录 头像 昵称 退出登录 "+prof.Name, func() {
 			ui.Row(c).Padding(16, 20).Gap(14).AlignItems(ui.Center).Children(func() {
 				a.avatar(c, prof.ImageURL, 52, ink.press)
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, prof.Name).FontSize(16).FontWeight(700).SingleLine()
 					if len(a.vip) == 0 {
-						ui.Text(c, "已登录"+accountSourceName()).FontSize(12.5).TextColor(ink.muted)
+						ui.Text(c, "已登录"+platform).FontSize(12.5).TextColor(ink.muted)
 					}
 					for i, m := range a.vip {
 						ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
 							memberTag(c, m, false)
-							ui.Text(c, time.UnixMilli(m.Expires).Format("2006.01.02")+" 到期").FontSize(12).TextColor(ink.muted).SingleLine()
+							if m.Expires > 0 {
+								ui.Text(c, time.UnixMilli(m.Expires).Format("2006.01.02")+" 到期").FontSize(12).TextColor(ink.muted).SingleLine()
+							}
 						})
 					}
 				})
@@ -914,31 +925,7 @@ func (a *app) scrobbleRow(k *settingsKit) {
 func (a *app) settingsPlaybackPage(k *settingsKit) {
 	c, s := k.c, &a.settings
 	k.group("音质与声音", func() {
-		if installedSource(accountSource) {
-			k.rowOf(settingRow{label: "播放音质", desc: "无损与 Hi-Res 需要黑胶 VIP，超清母带需要黑胶 SVIP，切换后立即生效",
-				tip: "会员不够时，播放所能播放的最高音质"}, func() {
-				labels := make([]string, len(qualityLevels))
-				chosen := qualityLevels[2].label
-				for i, q := range qualityLevels {
-					labels[i] = q.label
-					if q.level == s.Quality {
-						chosen = q.label
-					}
-				}
-				k.choose("quality", "播放音质", chosen, labels, func(i int) {
-					if why := a.levelLocked(qualityLevels[i].level); why != "" {
-						a.toast = why
-						return
-					}
-					a.setQuality(qualityLevels[i].level)
-				})
-			})
-		}
-		for _, src := range sources.All() {
-			if info := src.Info(); info.ID != accountSource && len(info.Qualities) > 0 && src.Can("stream") {
-				a.sourceQualityRow(k, info)
-			}
-		}
+		a.playbackQualityRow(k)
 		k.row("音量均衡", "按音源提供的响度调整音量，让每首歌听起来一样响", func() {
 			k.toggle("normalize", "音量均衡", &s.Normalize, false, func() { a.pl.SetVolume(a.volume) })
 		})
@@ -1226,7 +1213,7 @@ func (a *app) iconSwatch(c *ui.Context, ink paneInk, label, tip string, on bool,
 func (a *app) settingsStoragePage(k *settingsKit) {
 	s := &a.settings
 	k.group("下载", func() {
-		if accountExtensions().Download != nil {
+		if a.activeSource() == accountSource && accountExtensions().Download != nil {
 			k.row("下载音质", "可以和播放音质不同；无损、Hi-Res 与超清母带占用的空间大得多", func() {
 				labels := make([]string, len(downloadLevels))
 				chosen := downloadLevels[0].label
@@ -1620,49 +1607,73 @@ func (a *app) settingSlider(c *ui.Context, label string, v *float64, on bool, in
 // searching reports whether the settings show what a search found.
 func (v *settingsView) searching() bool { return strings.TrimSpace(v.query) != "" }
 
-// qualityFor is the level to stream source's songs at: the account
-// source's as 播放音质 says, another's as its own row says, or the middle
-// of the levels it offers until the listener picks one.
+// qualityFor follows the song, even after the listener switches sources.
 func (a *app) qualityFor(source string) string {
-	if source == accountSource || source == music.Local || source == "" {
+	if source == music.Local || source == "" {
 		return a.settings.Quality
 	}
-	if q := a.settings.SourceQuality[source]; q != "" {
-		return q
-	}
-	src, err := sources.Of(music.Ref{Source: source})
-	if err != nil {
-		return ""
-	}
-	qs := src.Info().Qualities
-	if len(qs) == 0 {
-		return ""
-	}
-	return qs[len(qs)/2].ID
+	_, chosen := a.playbackQualities(source)
+	return chosen.ID
 }
 
-// sourceQualityRow is the level of another source's songs, from the levels
-// its plugin names.
-func (a *app) sourceQualityRow(k *settingsKit, info music.Info) {
-	s := &a.settings
-	labels := make([]string, len(info.Qualities))
-	now, chosen := a.qualityFor(info.ID), ""
-	for i, q := range info.Qualities {
-		labels[i] = q.Label
-		if q.ID == now {
-			chosen = q.Label
+// playbackQualities supplies both the settings and the playing song's menu.
+// If a plugin drops a level, use its default until the next choice.
+func (a *app) playbackQualities(source string) ([]music.Quality, music.Quality) {
+	src, err := sources.Of(music.Ref{Source: source})
+	if err != nil || !src.Can("stream") {
+		return nil, music.Quality{}
+	}
+	var levels []music.Quality
+	var chosen music.Quality
+	var id string
+	if source == accountSource {
+		levels, id = qualityLevels, a.settings.Quality
+		chosen = levels[2] // 极高
+	} else {
+		levels, id = src.Info().Qualities, a.settings.SourceQuality[source]
+		if len(levels) == 0 {
+			return nil, music.Quality{}
+		}
+		chosen = levels[len(levels)/2]
+	}
+	for _, q := range levels {
+		if q.ID == id {
+			return levels, q
 		}
 	}
-	k.row(info.Name+"音质", "来自"+info.Name+"的歌按这个音质播放，选项由插件提供", func() {
-		k.choose("quality-"+info.ID, info.Name+"音质", chosen, labels, func(i int) {
-			if s.SourceQuality == nil {
-				s.SourceQuality = map[string]string{}
+	return levels, chosen
+}
+
+func (a *app) playbackQualityRow(k *settingsKit) {
+	source := a.activeSource()
+	levels, chosen := a.playbackQualities(source)
+	row := settingRow{label: "播放音质"}
+	switch len(levels) {
+	case 0:
+		return
+	case 1:
+		k.stateRow(row.label, chosen.Label, func() {})
+		return
+	}
+	if source == accountSource {
+		row.desc = "无损与 Hi-Res 需要黑胶 VIP，超清母带需要黑胶 SVIP，切换后立即生效"
+		row.tip = "会员不够时，播放所能播放的最高音质"
+	} else {
+		row.desc = "播放" + sourceName(source) + "歌曲时优先使用所选音质，实际音质取决于歌曲和账号权益"
+	}
+	k.rowOf(row, func() {
+		labels := make([]string, len(levels))
+		for i, q := range levels {
+			labels[i] = q.Label
+		}
+		k.choose("quality-"+source, row.label, chosen.Label, labels, func(i int) {
+			if source == accountSource {
+				if why := a.levelLocked(levels[i].ID); why != "" {
+					a.toast = why
+					return
+				}
 			}
-			s.SourceQuality[info.ID] = info.Qualities[i].ID
-			a.changed()
-			if t := a.pl.Current(); t != nil && t.Source == info.ID {
-				a.pl.Requality()
-			}
+			a.setQuality(source, levels[i].ID)
 		})
 	})
 }

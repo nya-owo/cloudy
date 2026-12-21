@@ -1,0 +1,45 @@
+{
+  "id": "kugou",
+  "name": "酷狗音乐",
+  "version": "1.5.1",
+  "minAppVersion": "0.1.20",
+  "main": "index.js",
+  "playback": "stream",
+  "navigation": [
+    { "builtin": "home" },
+    { "page": "daily", "title": "每日推荐", "icon": "calendar" },
+    { "page": "charts", "title": "排行榜", "icon": "chart" },
+    { "builtin": "stations" },
+    { "page": "following", "title": "关注的歌手", "icon": "user" },
+    { "builtin": "savedAlbums" },
+    { "builtin": "shows" }
+  ],
+  "permissions": {
+    "network": [
+      "login-user.kugou.com",
+      "gateway.kugou.com",
+      "kugouvip.kugou.com",
+      "mlike.kugou.com",
+      "songsearch.kugou.com",
+      "searchtip.kugou.com",
+      "mobiles.kugou.com",
+      "m.kugou.com",
+      "krcs.kugou.com",
+      "lyrics.kugou.com"
+    ]
+  },
+  "cloudy": {
+    "api": 1,
+    "minVersion": "1.5.5",
+    "extensions": { "membership": 1, "discover": 1, "library": 1, "songInfo": 1, "threads": 1 },
+    "services": ["secrets"],
+    "qualities": [
+      { "id": "standard", "label": "标准（128k）" },
+      { "id": "high", "label": "高品质（320k）" },
+      { "id": "lossless", "label": "无损（FLAC）" },
+      { "id": "hires", "label": "Hi-Res（24bit）" },
+      { "id": "atmos", "label": "蝰蛇全景声（混音）" },
+      { "id": "clear", "label": "蝰蛇超清" }
+    ]
+  }
+}

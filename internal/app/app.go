@@ -36,7 +36,7 @@ const (
 	pageStyle // the day's songs in the styles picked
 	pageLocal // the listener's own music, in the folders they chose
 	pageWeek  // 本周听歌排行, the songs played most in the last seven days
-	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
+	// pageHistoryDaily shows the past daily recommendations the source keeps.
 	pageHistoryDaily
 )
 
@@ -99,8 +99,11 @@ type app struct {
 	history []route
 	forward []route // the pages gone back from, the last first to go to
 
-	profile    *music.Account
-	accountGen int // rejects results from an earlier login, including the same account
+	profile      *music.Account // only the official account can access the legacy library
+	otherProfile *music.Account // opaque plugin ID, never used as a NetEase UID
+	stationModes []fmOption     // personal-fm and any variants at the current source
+	stationMode  int
+	accountGen   int // rejects results from an earlier login, including the same account
 	// loginDone is closed as another login takes the place of the one in
 	// accountGen: work sent in steps stops, not to go on as another account.
 	loginDone chan struct{}
@@ -399,7 +402,7 @@ type app struct {
 	deck          deckState    // the home page's calendar of the daily and style cards
 	week          weekState    // what 听歌周报 shows: its tab, and the past week picked
 	listen        listenState  // 听歌账本: every play, by week (listen_log.go)
-	hist          historyDaily // the past daily recommendations NetEase keeps
+	hist          historyDaily // the selected account's past daily recommendations
 	deckDrawer    bool         // the settings' drawer of what the calendar holds is open
 	deckSort      deckSort     // a page dragged to a new place in that drawer
 	deckSwap      deckSwap     // a page on its way between its lists there

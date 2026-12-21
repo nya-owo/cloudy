@@ -331,6 +331,8 @@ type artistSource struct {
 	asked, followed chan string
 }
 
+func (s *artistSource) Can(action string) bool { return action == "followArtist" }
+
 func (s *artistSource) Artist(_ context.Context, id string) (*music.ArtistPage, error) {
 	s.asked <- id
 	return &music.ArtistPage{
@@ -376,6 +378,12 @@ func TestSourceArtistPage(t *testing.T) {
 	if tt.HasText("最新") || tt.HasText("动态") || !tt.HasText("热门") {
 		t.Fatalf("tabs of a source without a library or listeners: %q", tt.Texts())
 	}
+	if tt.HasText("关注") {
+		t.Fatal("cannot follow an artist through another source's account")
+	}
+	a.settings.ActiveSource = src.ID
+	a.otherProfile = &music.Account{ID: "2"}
+	tt.Frame()
 	if err := tt.Click("关注"); err != nil {
 		t.Fatal(err)
 	}
@@ -409,10 +417,10 @@ func TestSourceDiscoverMissing(t *testing.T) {
 	if r := fetchHome(true); r.err != music.ErrUnsupported || r.featured != nil {
 		t.Fatalf("home of a source that discovers nothing %+v", r)
 	}
-	if lists, err := categoryPlaylists("华语", 30); err != music.ErrUnsupported || lists != nil {
+	if lists, err := categoryPlaylists(accountSource, "华语", 30); err != music.ErrUnsupported || lists != nil {
 		t.Fatalf("category %v %v", lists, err)
 	}
-	if res, err := searchSuggest("春"); err != nil || len(suggestionList(res)) != 0 {
+	if res, err := searchSuggest(accountSource, "春"); err != nil || len(res) != 0 {
 		t.Fatalf("suggestions %+v %v", res, err)
 	}
 	a := newTestApp()
@@ -447,7 +455,7 @@ func TestSourceDownloadIdentity(t *testing.T) {
 	if a.downloadPending(music.Ref{Source: "other", ID: "8"}) || !a.downloadPending(neteaseRef(8)) {
 		t.Fatal("pending downloads mixed sources")
 	}
-	if ownLyricsKey(ours) != "song:7" || ownLyricsKey(theirs) != "" {
+	if ownLyricsKey(ours) != "song:7" || ownLyricsKey(theirs) != "source:"+theirs.Ref().Key() {
 		t.Fatalf("own lyrics keys %q %q", ownLyricsKey(ours), ownLyricsKey(theirs))
 	}
 	a.remember(ours, historyAfter, false)

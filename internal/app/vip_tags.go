@@ -46,8 +46,8 @@ func levelNeeds(level string) string {
 // names, playing or downloading; "" for any other option.
 func optionNeeds(label string) string {
 	for _, q := range qualityLevels {
-		if q.label == label {
-			return levelNeeds(q.level)
+		if q.Label == label {
+			return levelNeeds(q.ID)
 		}
 	}
 	for _, d := range downloadLevels {
@@ -90,7 +90,8 @@ func memberTag(c *ui.Context, m music.MemberPlan, short bool) ui.Element {
 func (a *app) loadMemberships(prof *music.Account) {
 	a.vip = nil
 	a.vipKnown = false
-	m := accountExtensions().Membership
+	id := a.activeSource()
+	m := sourceExtensions(music.Ref{Source: id}).Membership
 	if prof == nil || m == nil {
 		return
 	}
@@ -104,7 +105,7 @@ func (a *app) loadMemberships(prof *music.Account) {
 			return
 		}
 		a.post(func() {
-			if gen == a.accountGen {
+			if gen == a.accountGen && id == a.activeSource() {
 				a.vip = ms
 				a.vipKnown = true
 				a.redraw()

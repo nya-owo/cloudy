@@ -2,6 +2,9 @@ package plugin
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -364,6 +367,49 @@ func TestRandom(t *testing.T) {
  }`)
 	if _, err := p.Recent(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A plugin can send UTF-8 with the padding and key wrapping expected by the service.
+func TestRequestEncryption(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := loadTest(t, `{"id":"request"}`, fmt.Sprintf(`export function account() {
+ const h = host.crypto;
+ const enc = text => h.aesCbcEncrypt("abcdefgh12345678", "12345678abcdefgh", text);
+ return {id: h.rsaPkcs1Encrypt("%x", "临时密钥"), name:enc("曲目 1"), page:enc("0123456789abcdef")};
+}`, key.N))
+	ac, err := p.Account(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expected ciphertexts generated independently with Node's createCipheriv.
+	if ac.Name != "caabd0dfebc85bee36243916b6d41176" || ac.Page != "afd68c694cc688ae7330e7415b14244f531403c1934f403ceeffff73305104a4" {
+		t.Fatal("CBC padding or encoding changed")
+	}
+	wrapped, err := hex.DecodeString(ac.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := rsa.DecryptPKCS1v15(nil, key, wrapped); err != nil || string(msg) != "临时密钥" {
+		t.Fatalf("wrong envelope: %v", err)
+	}
+}
+
+// Invalid lengths and public keys must fail in the plugin without panicking in the host.
+func TestRequestEncryptionBadArguments(t *testing.T) {
+	for _, call := range []string{
+		`aesCbcEncrypt("short", "12345678abcdefgh", "text")`,
+		`aesCbcEncrypt("abcdefgh12345678", "short", "text")`,
+		`rsaPkcs1Encrypt("x".repeat(256), "text")`,
+		`rsaPkcs1Encrypt("f".repeat(4096), "text")`,
+	} {
+		p := loadTest(t, `{"id":"invalid"}`, `export function recent(){host.crypto.`+call+`;return []}`)
+		if _, err := p.Recent(t.Context()); err == nil {
+			t.Errorf("accepted %s", call)
+		}
 	}
 }
 
