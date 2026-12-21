@@ -36,6 +36,10 @@ type tbState struct {
 	widthOf tbWidthKey
 	swap    tbSwap
 	cover   tbCoverSwap
+	// How far the line sung and its translation have slid, too long for
+	// the room (tbSlide).
+	slideMain, slideSub deskSlideState
+	gpu                 bool // the lyrics paint on the GPU, to fade the ends of a line sliding
 }
 
 // tbSwap is the lines changing: the ones before going up and out as the
@@ -45,6 +49,10 @@ type tbSwap struct {
 	at             time.Time
 	oldMain        string // what showed before, going
 	oldSub         string
+	// How far the lines had slid, as last drawn, and so as they go: from
+	// where they were, not their start. -1 is a line not sliding.
+	mainOff, subOff       float32
+	oldMainOff, oldSubOff float32
 }
 
 // tbCoverSwap is the cover changing with the song: the new one fading in
@@ -200,34 +208,74 @@ func (a *app) openTaskbarLyrics() {
 	a.tb.win = win
 }
 
+// tbShown is what the taskbar lyrics show (tbLines).
+type tbShown struct {
+	main, sub string
+	key       string // changes as what shows does, also for a line sung again in the same words
+	// line is the line sung, nil for the song; its translation, under it,
+	// is sung with it (subSung), to end with it.
+	line    *lyrics.Line
+	subSung bool
+	end     time.Duration
+}
+
 // tbLines returns what the taskbar lyrics show: the line sung and its
 // translation, or the line after it; the song and its artists before the
-// first line, between lines, while paused, or with no lyrics. key changes
-// as what shows does, also for a line sung again in the same words.
-func (a *app) tbLines() (main, sub, key string) {
+// first line, between lines, while paused, or with no lyrics.
+func (a *app) tbLines() tbShown {
 	tr := a.pl.Current()
 	if tr == nil {
-		return mygo.App.Name(), "", ""
+		return tbShown{main: mygo.App.Name()}
 	}
 	id := tr.Source + ":" + tr.ID
-	song := func() (string, string, string) { return tr.Name, tr.ArtistNames(), id }
+	song := tbShown{main: tr.Name, sub: tr.ArtistNames(), key: id}
 	if !a.pl.Playing() {
-		return song()
+		return song
 	}
 	lines, _ := a.shownLyrics()
 	cur := lyrics.Index(lines, a.lyricPos())
 	if cur < 0 || lines[cur].Text == "" {
-		return song()
+		return song
 	}
 	l := &lines[cur]
-	key = fmt.Sprintf("%s:%d", id, cur)
+	sh := tbShown{main: l.Text, key: fmt.Sprintf("%s:%d", id, cur), line: l, end: l.End}
+	if sh.end <= l.At {
+		sh.end = l.At + 4*time.Second
+		if cur+1 < len(lines) {
+			sh.end = lines[cur+1].At
+		}
+	}
 	switch {
 	case l.Translation != "":
-		return l.Text, l.Translation, key
+		sh.sub, sh.subSung = l.Translation, true
 	case cur+1 < len(lines):
-		return l.Text, lines[cur+1].Text, key
+		sh.sub = lines[cur+1].Text
 	}
-	return l.Text, "", key
+	return sh
+}
+
+// tbSung is how far through the line sung the singing is at pos, from 0
+// to 1: through its words as they are sung, else through its time.
+func tbSung(sh tbShown, pos time.Duration) float32 {
+	l := sh.line
+	if i, f := lyrics.SungAt(l.Words, pos); i >= 0 {
+		before, all := 0, 0
+		for k, w := range l.Words {
+			n := len([]rune(w.Text))
+			if k < i {
+				before += n
+			}
+			all += n
+		}
+		if all > 0 {
+			n := float32(len([]rune(l.Words[i].Text)))
+			return clamp01((float32(before) + n*float32(min(f, 1))) / float32(all))
+		}
+	}
+	if sh.end > l.At {
+		return clamp01(float32(pos-l.At) / float32(sh.end-l.At))
+	}
+	return 0
 }
 
 // tbInk is the color of the taskbar lyrics' words: the taskbar's own, light
@@ -261,7 +309,7 @@ func (a *app) tbView(c *ui.Context) {
 	pl := a.pl
 	tr := pl.Current()
 	ink := a.tbInk()
-	main, sub, key := a.tbLines()
+	sh := a.tbLines()
 	l := a.tb.layout
 	room, left := l.roomFor(a.settings.TaskbarLyricsSide)
 
@@ -295,7 +343,18 @@ func (a *app) tbView(c *ui.Context) {
 		a.post(a.placeTaskbarLyrics)
 	}
 
-	in, out := a.tbSwapping(c, main, sub, key)
+	// A line too long for the room slides along as it is sung, as the
+	// desktop lyrics' do (deskScrollLine); its translation with it.
+	wordsW := wide - 2*tbPad - tbCover - tbGap
+	mainOff, subOff := float32(-1), float32(-1)
+	if sh.line != nil {
+		f := tbSung(sh, a.lyricPos())
+		mainOff = a.tbSlide(c, &a.tb.slideMain, sh.main, tbMainSize, 600, f, wordsW)
+		if sh.subSung {
+			subOff = a.tbSlide(c, &a.tb.slideSub, sh.sub, tbSubSize, 500, f, wordsW)
+		}
+	}
+	in, out := a.tbSwapping(c, sh, mainOff, subOff)
 	inAlpha, inY, outAlpha, outY := a.deskSwapPose(in, out)
 
 	root.Children(func() {
@@ -337,13 +396,13 @@ func (a *app) tbView(c *ui.Context) {
 				words.Opacity(1 - 0.85*shown)
 			}
 			words.Children(func() {
-				now := a.tbWords(c, "now", main, sub, ink)
+				now := a.tbWords(c, "now", sh.main, sh.sub, ink, wordsW, mainOff, subOff)
 				if in < 1 {
 					now.Opacity(inAlpha).Translate(0, inY)
 				}
 				if out < 1 {
 					s := &a.tb.swap
-					a.tbWords(c, "was", s.oldMain, s.oldSub, ink).Absolute().Left(0).Right(0).Top(0).
+					a.tbWords(c, "was", s.oldMain, s.oldSub, ink, wordsW, s.oldMainOff, s.oldSubOff).Absolute().Left(0).Right(0).Top(0).
 						Opacity(outAlpha).Translate(0, outY)
 				}
 			})
@@ -365,33 +424,83 @@ func (a *app) tbView(c *ui.Context) {
 	}
 }
 
-// tbWords are the two lines, main over sub.
-func (a *app) tbWords(c *ui.Context, key, main, sub string, ink ui.Color) ui.Element {
+// tbWords are the two lines, main over sub, in a room so wide: each slid
+// off along so far, or with an off of -1, cut short.
+func (a *app) tbWords(c *ui.Context, key, main, sub string, ink ui.Color, room, mainOff, subOff float32) ui.Element {
 	col := ui.Column(c.Key(key)).Gap(1).MinWidth(0).PassThrough()
 	col.Children(func() {
-		ui.Text(c.Key("main"), main).FontSize(tbMainSize).FontWeight(600).TextColor(ink).SingleLine().Ellipsis("…")
+		a.tbText(c, "main", main, tbMainSize, 600, ink, room, mainOff)
 		if sub != "" {
-			ui.Text(c.Key("sub"), sub).FontSize(tbSubSize).FontWeight(500).TextColor(ink.Alpha(0.7)).SingleLine().Ellipsis("…")
+			a.tbText(c, "sub", sub, tbSubSize, 500, ink.Alpha(0.7), room, subOff)
 		}
 	})
 	return col
 }
 
+// tbText is a line of the taskbar lyrics, slid off along its room, or with
+// off -1, or fitting, cut short.
+func (a *app) tbText(c *ui.Context, key, text string, size float32, weight int, color ui.Color, room, off float32) {
+	w, h := a.tbTextSize(text, size, weight)
+	if off < 0 || w <= room+0.5 {
+		ui.Text(c.Key(key), text).FontSize(size).FontWeight(weight).TextColor(color).SingleLine().Ellipsis("…")
+		return
+	}
+	run := w - room
+	off = min(off, run)
+	box := ui.Box(c.Key(key)).Width(room).Height(h).ClipX().PassThrough()
+	box.Draw(func(p *ui.Painter, _ ui.Rect) { a.tb.gpu = p.Accelerated() })
+	if a.tb.gpu {
+		// Fading toward the ends it has more past; drawn by the CPU, that
+		// is too slow for every frame, and it is cut there only.
+		box.Effect(deskScrollEffect(off, run, false, ui.Point{}))
+	}
+	box.Children(func() {
+		// As wide as the whole line: laid out in the room, it was cut short.
+		ui.Box(c.Key("slide")).Absolute().Left(-off).Top(0).Width(w + 1).Height(h).PassThrough().Children(func() {
+			ui.Text(c.Key("t"), text).FontSize(size).FontWeight(weight).TextColor(color).SingleLine()
+		})
+	})
+}
+
+// tbSlide is how far the line text, at size and weight, slides off along a
+// room so wide, f of it sung: -1 as it fits.
+func (a *app) tbSlide(c *ui.Context, s *deskSlideState, text string, size float32, weight int, f, room float32) float32 {
+	w, _ := a.tbTextSize(text, size, weight)
+	if w <= room+0.5 {
+		*s = deskSlideState{}
+		return -1
+	}
+	off, moving := a.slideOn(s, c, text, w*f-room*deskScrollLead, w-room, room)
+	if moving {
+		c.AnimationFrame()
+	}
+	return off
+}
+
+// tbTextSize is how large text is, at size and weight, in the lyrics' font.
+func (a *app) tbTextSize(text string, size float32, weight int) (w, h float32) {
+	if text == "" {
+		return 0, 0
+	}
+	return ui.ShapeText(text, ui.Font{Family: a.deskFamily(), Size: size, Weight: weight}, 0).Size()
+}
+
 // tbSwapping notes what shows, by key, and returns how far in the new lines
 // are and how far out the ones before, 1 for none changing: on the desk
 // lyrics' clock (deskSwapping), the song changing as a line does.
-func (a *app) tbSwapping(c *ui.Context, main, sub, key string) (in, out float32) {
+func (a *app) tbSwapping(c *ui.Context, sh tbShown, mainOff, subOff float32) (in, out float32) {
 	s := &a.tb.swap
 	now := c.Now()
-	if key != s.key {
+	if sh.key != s.key {
 		if s.key != "" && a.motion != motionOff && s.main != "" {
 			s.oldMain, s.oldSub, s.at = s.main, s.sub, now
+			s.oldMainOff, s.oldSubOff = s.mainOff, s.subOff
 		} else {
 			s.at = time.Time{}
 		}
-		s.key = key
+		s.key = sh.key
 	}
-	s.main, s.sub = main, sub
+	s.main, s.sub, s.mainOff, s.subOff = sh.main, sh.sub, mainOff, subOff
 	if s.at.IsZero() {
 		return 1, 1
 	}
@@ -496,12 +605,8 @@ func (a *app) tbWidth() float32 {
 		return a.tb.want
 	}
 	a.tb.widthOf = key
-	family := a.deskFamily()
 	width := func(text string, size float32, weight int) float32 {
-		if text == "" {
-			return 0
-		}
-		w, _ := ui.ShapeText(text, ui.Font{Family: family, Size: size, Weight: weight}, 0).Size()
+		w, _ := a.tbTextSize(text, size, weight)
 		return w
 	}
 	var words float32
