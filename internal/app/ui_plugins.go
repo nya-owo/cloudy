@@ -130,16 +130,11 @@ func (a *app) showPlugin(id string) {
 func (a *app) pluginDetails(k *settingsKit, id string) {
 	p := a.plugins.installed[id]
 	info := p.Info()
-	ui.Row(k.c.Key("back-row")).Children(func() {
-		if k.button("back-plugins", "全部插件", iconBack, false, false).Clicked() {
-			a.showPlugin("")
-		}
-	})
 	repo := p.Repository()
 	if repo == "" || strings.Contains(repo, ":") {
 		repo = "本地安装"
 	}
-	k.group(info.Name, func() {
+	k.group("", func() { // the page is named after it
 		a.sourceStateRow(k, p)
 		a.pluginAccountRow(k, p)
 		k.stateRow("版本", info.Version, func() {})

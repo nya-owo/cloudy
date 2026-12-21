@@ -16,11 +16,12 @@ import (
 	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
-// Where the app's source is, as the AGPL asks of a modified version, and what
-// it was made from.
+// Where the app's source is, as the AGPL asks of a modified version, and its
+// first author's project: Cloudy was made from egoist/mygo-cloudmusic, since
+// archived, which goes on as mygo-music.
 const (
 	appSource = "https://github.com/nya-owo/cloudy"
-	appOrigin = "https://github.com/egoist/mygo-cloudmusic"
+	appOrigin = "https://github.com/egoist/mygo-music"
 )
 
 func embeddedBitmap(b []byte) func() *ui.Bitmap {
@@ -70,23 +71,23 @@ func (a *app) aboutCard(k *settingsKit) {
 	ui.Row(c).Padding(6, 12, 8, 12).Gap(6).AlignItems(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X + 18, Y: r.Y, W: r.W - 36, H: 1}, line, 0)
 	}).Children(func() {
-		if aboutLink(c.Key("source"), ink, a.pal.accent, "源码").Clicked() {
+		if aboutLink(c.Key("source"), ink, "源码").Clicked() {
 			openLink(appSource)
 		}
-		if aboutLink(c.Key("origin"), ink, a.pal.accent, "原项目 egoist/mygo-cloudmusic").Clicked() {
+		if aboutLink(c.Key("origin"), ink, "原项目 egoist/mygo-music").Clicked() {
 			openLink(appOrigin)
 		}
 	})
 }
 
 // aboutLink is a link under the about card: its words and an arrow out.
-func aboutLink(c *ui.Context, ink paneInk, accent ui.Color, label string) ui.Element {
+func aboutLink(c *ui.Context, ink paneInk, label string) ui.Element {
 	b := ui.ButtonBase(c).Height(28).PaddingX(6).Gap(4).Radius(8).AlignItems(ui.Center).Shrink(0).FocusRing(false).Label(label)
 	bg := ui.Transparent
 	if b.Hovered() {
 		bg = ink.hover
 	}
-	b.Background(b.AnimateColor("bg", bg, motionHover)).TextColor(accent)
+	b.Background(b.AnimateColor("bg", bg, motionHover)).TextColor(ink.text)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(13).SingleLine()
 		ui.Icon(c, iconExternal).Size(12, 12)
