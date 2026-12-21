@@ -59,6 +59,7 @@ type loginMotion struct {
 	rows    map[string]int
 	panel   ui.Rect // the window, laid out last
 	tile    ui.Rect // the code's tile, laid out last
+	face    ui.Rect // the account's picture on the side, laid out last
 	filled  bool    // the tile took the color, scanned
 
 	done    loginDone
@@ -581,8 +582,14 @@ func (a *app) makeMain(c *ui.Context, s loginSource, button ui.Element) {
 		}
 	}
 	reveal := func() { a.revealChange(a.lm.slot, change) }
-	b := button.Bounds()
-	if a.motion != motionFull || a.lm.slot.W == 0 || b.W == 0 || !a.lm.fly.at.IsZero() {
+	from := a.lm.face
+	if from.W == 0 {
+		b := button.Bounds()
+		size := min(b.H, float32(40))
+		cx, cy := rectCenter(b)
+		from = ui.Rect{X: cx - size/2, Y: cy - size/2, W: size, H: size}
+	}
+	if a.motion != motionFull || a.lm.slot.W == 0 || from.W == 0 || !a.lm.fly.at.IsZero() {
 		if a.lm.slot.W > 0 {
 			reveal()
 		} else {
@@ -590,14 +597,11 @@ func (a *app) makeMain(c *ui.Context, s loginSource, button ui.Element) {
 		}
 		return
 	}
-	size := min(b.H, float32(40))
-	cx, cy := rectCenter(b)
 	picture, name := "", s.name
 	if s.prof != nil {
 		picture, name = s.prof.ImageURL, cmp0(s.prof.Name, s.name)
 	}
-	a.lm.fly = accountFlight{at: c.Now(), from: ui.Rect{X: cx - size/2, Y: cy - size/2, W: size, H: size},
-		picture: picture, letter: firstLetter(name), color: a.sourceColor(s.id), then: reveal}
+	a.lm.fly = accountFlight{at: c.Now(), from: from, picture: picture, letter: firstLetter(name), color: a.sourceColor(s.id), then: reveal}
 }
 
 // loginRowMoved slides a row of the login window's list to where it is

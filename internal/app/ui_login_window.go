@@ -108,6 +108,7 @@ func (a *app) loginDialog(c *ui.Context) {
 	default:
 		m.done = loginDone{}
 	}
+	m.face = ui.Rect{} // noted again as the account shows
 	leaving := a.loginLeaving(c.Now())
 	a.dialog(c, "login", 0.35*(1-leaving), &l.open, func(panel ui.Element) {
 		a.dialogPane(panel, 26, false)
@@ -239,7 +240,11 @@ func (a *app) accountFace(c *ui.Context, ink paneInk, s loginSource, size float3
 	ring := size + 8
 	ui.Box(c).Size(ring, ring).Shrink(0).Center().Children(func() {
 		ui.Box(c).Absolute().Top(0).Left(0).Size(ring, ring).Radius(ring/2).Border(1.5, color.Alpha(0.55))
-		a.accountPicture(c, s.prof.ImageURL, firstLetter(cmp.Or(s.prof.Name, s.name)), color, size)
+		pic := ui.Box(c.Key("login-face")).Size(size, size).Shrink(0)
+		if b := pic.Bounds(); b.W > 0 {
+			a.lm.face = b
+		}
+		pic.Children(func() { a.accountPicture(c, s.prof.ImageURL, firstLetter(cmp.Or(s.prof.Name, s.name)), color, size) })
 		if s.p != nil || s.id != music.NetEase || s.many {
 			mark := float32(24)
 			ui.Box(c).Absolute().Right(0).Bottom(0).Size(mark, mark).Radius(mark/2).Center().
@@ -287,9 +292,6 @@ func (a *app) loginAccount(c *ui.Context, ink paneInk, s loginSource) {
 	a.accountFace(c, ink, s, 88)
 	ui.Text(c, cmp.Or(s.prof.Name, "已登录")).FontSize(22).FontWeight(700).Margin(14, 0, 0, 0).SingleLine()
 	words := "已登录" + s.name + "账号"
-	if s.main && s.many {
-		words += " · 主平台"
-	}
 	ui.Text(c, words).FontSize(13).TextColor(ink.muted)
 	canLeave := s.p == nil || s.p.Can("signOut")
 	canMain := !s.main && s.p != nil && canBeMain(s.p)
