@@ -342,14 +342,17 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 	if state != q.state {
 		q.state, q.stateAt = state, now
 	}
+	if code == nil && state != "waiting" {
+		return // none came: signed in at once, or failed
+	}
 	layer := ui.Box(c.Key("login-qr")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
 	if !full {
 		switch {
-		case code == nil && !failed:
+		case code == nil:
 			// On white whatever the appearance, as the code is.
 			s := shimmer{base: ui.RGBA(0, 0, 0, 0.08), sheen: ui.RGBA(0, 0, 0, 0.03)}.in(c)
 			qrSkeleton(c, s, qrPad).Absolute().Top(0).Left(0).Right(0).Bottom(0)
-		case code != nil:
+		default:
 			lay := q.lay
 			if state != "code" {
 				layer.Opacity(0.12)
@@ -362,9 +365,6 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 				a.qrMark(c, id, name, lay, 1)
 			}
 		}
-		return
-	}
-	if code == nil && failed {
 		return
 	}
 	color := a.sourceColor(id)
