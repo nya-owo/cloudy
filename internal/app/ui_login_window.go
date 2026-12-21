@@ -98,6 +98,7 @@ func (a *app) openLoginFor(id string) {
 // loginDialog is the login window.
 func (a *app) loginDialog(c *ui.Context) {
 	a.stopPluginLogin()
+	a.mainLeaving(c)
 	l, m := &a.login, &a.lm
 	switch {
 	case l.open:
@@ -116,8 +117,11 @@ func (a *app) loginDialog(c *ui.Context) {
 			m.panel = b
 		}
 		if leaving > 0 {
-			s := 1 + 0.06*leaving
-			panel.Opacity(1-leaving).Scale(s, s)
+			panel.Opacity(1 - leaving)
+			if a.motion == motionFull {
+				s := 1 + 0.06*leaving
+				panel.Scale(s, s)
+			}
 		}
 		ink := a.inkOn(false)
 		panel.TextColor(ink.text)

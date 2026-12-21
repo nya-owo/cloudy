@@ -62,8 +62,10 @@ type loginMotion struct {
 	face    ui.Rect // the account's picture on the side, laid out last
 	filled  bool    // the tile took the color, scanned
 
-	done    loginDone
-	through bool // the window left as the account flew out, faded already
+	done     loginDone
+	through  bool      // the window left as the account flew out, faded already
+	mainLeft time.Time // when the window began to leave for 设为主平台
+	mainThen func()    // what follows once it has, with 精简 motion
 
 	fly       accountFlight
 	slot      ui.Rect   // the picture in the account row, laid out last
@@ -368,6 +370,9 @@ func firstLetter(s string) string {
 // loginLeaving is how far the window has left as the account flew out of
 // it, from 0 to 1: it grows a little and fades, as passed through.
 func (a *app) loginLeaving(now time.Time) float32 {
+	if m := &a.lm; !m.mainLeft.IsZero() {
+		return part(now.Sub(m.mainLeft), 0, doneGone, smoothstep01)
+	}
 	d := &a.lm.done
 	if d.at.IsZero() || !d.out {
 		return 0
@@ -570,38 +575,69 @@ func (a *app) accountFlightView(c *ui.Context) {
 // row, which hides its picture until it lands.
 func (a *app) accountFlying() bool { return !a.lm.fly.at.IsZero() }
 
-// makeMain makes the source of s the main one. With full motion its account
-// flies from the button pressed to the account row first, and the window
-// turns to the new source as it lands: a round of it growing out of the
-// account row until it covers the window, as light turns dark (the owner's
-// one exception to that, 2026-12-21). 精简 crossfades.
+// makeMain makes the source of s the main one, and closes the window: it
+// grows a little and fades as it does after a sign-in, while the account
+// flies from its picture to the account row; the main window turns to the
+// new source as it lands, a round of it growing out of the account row (the
+// owner's one exception to that being for light and dark, 2026-12-21). 精简
+// fades the window, then reveals; with no motion it switches and closes.
 func (a *app) makeMain(c *ui.Context, s loginSource, button ui.Element) {
 	change := func() {
 		if err := a.setMainSource(s.id); err != nil {
 			a.say("plugin", pluginError(err))
 		}
 	}
-	reveal := func() { a.revealChange(a.lm.slot, change) }
-	from := a.lm.face
+	reveal := func() {
+		if a.lm.slot.W > 0 {
+			a.revealChange(a.lm.slot, change)
+		} else {
+			change()
+		}
+	}
+	m := &a.lm
+	if a.motion == motionOff || !m.mainLeft.IsZero() || !m.fly.at.IsZero() {
+		change()
+		a.login.open = false
+		return
+	}
+	m.mainLeft = c.Now()
+	from := m.face
 	if from.W == 0 {
 		b := button.Bounds()
 		size := min(b.H, float32(40))
 		cx, cy := rectCenter(b)
 		from = ui.Rect{X: cx - size/2, Y: cy - size/2, W: size, H: size}
 	}
-	if a.motion != motionFull || a.lm.slot.W == 0 || from.W == 0 || !a.lm.fly.at.IsZero() {
-		if a.lm.slot.W > 0 {
-			reveal()
-		} else {
-			change()
-		}
+	if a.motion != motionFull || m.slot.W == 0 || from.W == 0 {
+		m.mainThen = reveal
 		return
 	}
 	picture, name := "", s.name
 	if s.prof != nil {
 		picture, name = s.prof.ImageURL, cmp0(s.prof.Name, s.name)
 	}
-	a.lm.fly = accountFlight{at: c.Now(), from: from, picture: picture, letter: firstLetter(name), color: a.sourceColor(s.id), then: reveal}
+	m.fly = accountFlight{at: c.Now(), from: from, picture: picture, letter: firstLetter(name), color: a.sourceColor(s.id), then: reveal}
+}
+
+// mainLeaving closes the window once it has left for 设为主平台.
+func (a *app) mainLeaving(c *ui.Context) {
+	m := &a.lm
+	if m.mainLeft.IsZero() {
+		return
+	}
+	if a.login.open && c.Now().Sub(m.mainLeft) < doneGone {
+		c.AnimationFrame()
+		return
+	}
+	a.growKeep("login").use = false
+	m.through = true
+	a.login.open = false
+	a.pluginUI.login.open = false
+	then := m.mainThen
+	m.mainLeft, m.mainThen = time.Time{}, nil
+	if then != nil {
+		then()
+	}
 }
 
 // loginRowMoved slides a row of the login window's list to where it is
@@ -669,7 +705,7 @@ func (a *app) scannedFace(c *ui.Context, picture, name string) {
 			pic.Children(func() { artImage(c, bmp, 36, in) })
 		}
 	} else {
-		ui.Box(c).Size(64, 64).Radius(64/2).Center().Background(ink.Alpha(0.14)).Children(func() {
+		ui.Box(c).Size(64, 64).Radius(64 / 2).Center().Background(ink.Alpha(0.14)).Children(func() {
 			ui.Icon(c, iconPhone).Size(28, 28).TextColor(ink)
 		})
 	}
