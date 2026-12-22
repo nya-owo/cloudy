@@ -1116,10 +1116,12 @@ func (s *checkedStream) SetPosition(frame int64) error {
 // whole reports whether all of the song's bytes came in, without error.
 func (s *checkedStream) whole() bool {
 	dl, _ := s.source()
-	if dl == nil {
-		return false
-	}
-	d := dl.root()
+	return dl != nil && dl.whole()
+}
+
+// whole reports whether all of the song's bytes came in, without error.
+func (d *download) whole() bool {
+	d = d.root()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.done && d.err == nil && (d.size <= 0 || d.n >= d.size)
@@ -1182,7 +1184,7 @@ func (s *checkedStream) Err() error {
 	return err
 }
 
-// openStream opens the song dl fetches, MP3, FLAC, WAV or another, as its
+// openStream opens the song dl fetches, MP3, FLAC, Vorbis or another, as its
 // first bytes say. An MP3 says nothing of its length: durationMs is it.
 func openStream(dl *download, durationMs int64) (stream, error) {
 	// How fast the song plays, in bytes, for the slow-connection watch.
@@ -1211,6 +1213,8 @@ func openStream(dl *download, durationMs int64) (stream, error) {
 			return s, nil
 		}
 		return nil, &UnsupportedError{Format: format}
+	} else if format == "OGG" {
+		return openOggStream(dl, off, durationMs)
 	} else if format != "" {
 		if s, err := openOther(dl, durationMs, format); err == nil {
 			return s, nil
@@ -1232,8 +1236,8 @@ func (e *UnsupportedError) Error() string {
 	return "暂不支持播放 " + e.Format + " 格式的音频"
 }
 
-// otherFormat names the format of audio starting with head when it is one
-// the player knows it cannot decode, or is "".
+// otherFormat names the format of audio starting with head when it is
+// neither MP3 nor FLAC, or is "".
 func otherFormat(head []byte) string {
 	switch {
 	case len(head) >= 8 && string(head[4:8]) == "ftyp":

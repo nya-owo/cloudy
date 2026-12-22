@@ -430,6 +430,11 @@ with.
 - **Quality IDs** `lossless`, `hires` and `jymaster` denote lossless audio.
 - **Streams** don't keep: Cloudy never saves a stream's `url` or
   `headers`, and asks again when it needs the song again.
+- **Audio formats**: a `Stream` may be MP3, FLAC, Ogg Vorbis or WAV on every
+  system, and M4A, AAC or WMA on Windows alone. Cloudy tells them apart by
+  their first bytes; `type` (`mp3`, `flac`, `ogg`, `wav`, `m4a`, `aac`, `wma`)
+  names the file in the cache, and a song without it is not kept there. Ogg
+  Vorbis came after 1.5.5-preview.4. Opus is not played.
 
 ## Host services
 
