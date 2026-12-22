@@ -92,9 +92,12 @@ func (a *app) npCalmness(root ui.Element) func() float32 {
 	})
 	root.OnPointerMove(func(_, _ float32) {
 		// The view moving under a pointer that stays is no move of it: it
-		// looks where that is.
+		// looks where that is. Awake, it only takes down the time, which
+		// the look on its way reads.
 		if st.calm {
 			look()
+		} else if p := npCursor(); p != st.at {
+			st.at, st.moved = p, c.Now()
 		}
 	})
 	return k.Get
