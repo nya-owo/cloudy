@@ -146,6 +146,7 @@ func TestWallShowsTheSongPlaying(t *testing.T) {
 		t.Fatal("the wall opened away from the song playing")
 	}
 	a.pl.Jump(20)
+	a.redraw() // as the player says it changed
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
