@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nya-owo/cloudy/internal/download"
@@ -119,4 +120,30 @@ func TestSourceSongsDownloadFromTheirMenu(t *testing.T) {
 	if !has(kept, "从本地删除") || !has(kept, "在文件夹中显示") {
 		t.Error("the file's own row does not lead to it")
 	}
+}
+
+// While the index is still in the old format, which holds NetEase's songs
+// alone, another source's is not downloaded: it would keep all of them from
+// being saved.
+func TestOldIndexTakesNoOtherSourcesSong(t *testing.T) {
+	old, started := fetchDownload, make(chan bool)
+	defer func() { fetchDownload = old }()
+	fetchDownload = func(ctx context.Context, tr music.Track, _, _ string, _ download.Layout, _ download.Progress) (download.Item, error) {
+		close(started)
+		<-ctx.Done()
+		return download.Item{}, ctx.Err()
+	}
+	a := testDownloadApp(t)
+	theirs := testmusic.TrackFrom("other", "7")
+	a.startDownload(theirs)
+	if _, ok := a.dl.queue.current(); ok || !strings.Contains(a.toast, "旧格式") {
+		t.Errorf("another source's song is downloaded; toast %q", a.toast)
+	}
+	useRecords(t, filepath.Dir(a.dl.index))
+	a.startDownload(theirs)
+	if cur, ok := a.dl.queue.current(); !ok || cur.Ref() != theirs.Ref() {
+		t.Fatalf("not downloaded with the new index; toast %q", a.toast)
+	}
+	<-started
+	a.cancelDownload()
 }
