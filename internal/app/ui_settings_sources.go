@@ -201,7 +201,7 @@ func (a *app) addCartridge(k *settingsKit) {
 
 // 账号's picture is the listener's own record: their picture its sleeve,
 // the record out of it while they are signed in.
-func (a *app) accountPicture(k *settingsKit) {
+func (a *app) accountSleeve(k *settingsKit) {
 	c := k.c
 	in := a.profile != nil
 	box := ui.Box(c.Key("account")).Height(262).TextColor(white)
@@ -265,7 +265,7 @@ func (a *app) settingsAccountPage(k *settingsKit) {
 		if a.profile != nil {
 			words += " " + a.profile.Name
 		}
-		k.block(words, func() { a.accountPicture(k) })
+		k.block(words, func() { a.accountSleeve(k) })
 		a.scrobbleRow(k)
 	})
 	var others []*plugin.Plugin
