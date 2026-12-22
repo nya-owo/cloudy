@@ -74,7 +74,13 @@ func (a *app) pluginRack(k *settingsKit, list []installedPlugin, chosen string) 
 	box.Children(func() {
 		for from := 0; from < max(1, len(list)); from += across {
 			tier := list[from:min(len(list), from+across)]
-			ui.Box(c.Key(from)).Height(rackH).Clip().Draw(func(p *ui.Painter, r ui.Rect) {
+			// A shelf over another shows less of its front.
+			frontH := float32(rackFront)
+			if from+across < len(list) {
+				frontH = 50
+			}
+			high := rackH - rackFront + frontH
+			ui.Box(c.Key(from)).Height(high).Clip().Draw(func(p *ui.Painter, r ui.Rect) {
 				back := pick2(dark, stops(180, "#2d2b36", 0.0, "#211f28", 1.0), stops(180, "#e3dfec", 0.0, "#d3cedf", 1.0))
 				if from == 0 {
 					clipTop(p, r, mainRadius, func() { p.FillGradient(r, back, 0) })
@@ -84,7 +90,7 @@ func (a *app) pluginRack(k *settingsKit, list []installedPlugin, chosen string) 
 			}).Children(func() {
 				ui.Row(c.Key("slots")).Absolute().Left(rackEdge).Right(rackEdge).Top(0).Bottom(0).Gap(rackGap).AlignItems(ui.Start).Children(func() {
 					for i := range across {
-						slot := ui.Box(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Height(rackH)
+						slot := ui.Box(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Height(high)
 						slot.Children(func() {
 							switch {
 							case i < len(tier):
@@ -95,7 +101,7 @@ func (a *app) pluginRack(k *settingsKit, list []installedPlugin, chosen string) 
 						})
 					}
 				})
-				front := ui.Row(c.Key("front")).Absolute().Left(0).Right(0).Bottom(0).Height(rackFront).Padding(0, rackEdge).Gap(rackGap).AlignItems(ui.Start).PassThrough()
+				front := ui.Row(c.Key("front")).Absolute().Left(0).Right(0).Bottom(0).Height(frontH).Padding(0, rackEdge).Gap(rackGap).AlignItems(ui.Start).PassThrough()
 				front.Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Clip(ui.Rect{X: r.X, Y: r.Y - 24, W: r.W, H: r.H + 24}, 0, func() {
 						p.Shadow(ui.Rect{X: r.X - 20, Y: r.Y, W: r.W + 40, H: r.H}, 0, 0, -6, 18, 0, ui.RGBA(0, 0, 0, pick2(dark, float32(0.34), 0.16)))

@@ -224,6 +224,12 @@ func TestSettingsCategoryFrames(t *testing.T) {
 					sourceStates.Store(&map[string]string{"words": "matching", "demo": "off"})
 				}
 				save("插件-1", settingsPlugins, dark, w, 1000, func(a *app) { sourcesIn(a); a.pluginUI.detail = "qq" })
+				save("插件-3", settingsPlugins, dark, w, 1300, func(a *app) {
+					sourcesIn(a)
+					for i := range 6 {
+						loadPlugin(t, a, fmt.Sprintf(`{"id":"more%d","name":"音源 %d","version":"1.0.0"}`, i, i+6), matchScript+accountScript)
+					}
+				})
 				save("插件-2", settingsPlugins, dark, w, 1000, func(a *app) { sourcesIn(a); a.pluginUI.detail = "demo" })
 				save("账号-1", settingsAccount, dark, w, 700, func(a *app) { sourcesIn(a) })
 				save("账号-2", settingsAccount, dark, w, 700, func(a *app) { a.profile = nil })

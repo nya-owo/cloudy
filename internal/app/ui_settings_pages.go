@@ -149,7 +149,12 @@ func (a *app) sceneThumbnail(c *ui.Context, id string, still bool) {
 	tint := a.settings.tintOf(id, a.thumbTint())
 	box := ui.Box(c.Key(key)).Height(thumbHeight).Radius(8).Background(white.Alpha(0.06))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		const w, h = 176, 96
+		w, h := 176, 96
+		if backdropSceneOf(id).latent && !still {
+			// Its grain keeps its size in pixels, coarse on so small a
+			// picture: painted larger, it shows as fine as on Now Playing.
+			w, h = 3*w, 3*h
+		}
 		if th.canvas == nil {
 			th.canvas = ui.NewCanvas(w, h)
 		}
@@ -157,7 +162,7 @@ func (a *app) sceneThumbnail(c *ui.Context, id string, still bool) {
 			return
 		}
 		th.canvas.Draw(p, func(cp *ui.Painter) {
-			b := ui.Rect{W: w, H: h}
+			b := ui.Rect{W: float32(w), H: float32(h)}
 			if still {
 				drawBackdrop(cp, b, nil, tint)
 				return
@@ -333,168 +338,173 @@ func (a *app) chooseMaterial(picked int) {
 	a.changed()
 }
 
-// materialGroup is what lies behind the window's pages, and each part of its
-// material.
-func (a *app) materialGroup(k *settingsKit) {
-	c, s := k.c, &a.settings
-	sv := &a.settingsView
+// backgroundGroup is what lies behind the window's pages.
+func (a *app) backgroundGroup(k *settingsKit) {
 	k.group("背景", func() {
 		a.pageImageRows(k)
-		open := sv.materialOpen
-		k.opens("material-custom", "自定义材质", "自定义材质", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
-			sv.materialOpen = !open
-			a.redraw()
+		k.row("封面上的顶部遮罩", "在有封面的页面顶部铺一层淡淡的底色，让右上角的最小化、关闭按钮看得更清楚", func() {
+			k.toggle("top-veil", "封面上的顶部遮罩", &a.settings.TopVeil, false, nil)
 		})
-		// What it opens: in a drawer, but as rows where a search looks.
-		parts := func() {
-			k.sub("全局液态玻璃", "通透的封面色背景，播放栏、菜单和对话框都用玻璃", true, func() {
-				on := s.GlobalGlass
-				if settingSwitch(c.Key("global-glass"), &on).Label("切换全局液态玻璃").Changed() {
-					if on {
-						sv.confirmGlass = true
-					} else {
-						s.GlobalGlass = false
-						a.changed()
-					}
-				}
-			})
-			part := func(key, label string, stored *bool, after func()) {
-				if s.GlobalGlass {
-					on := true
-					k.toggle(key, label, &on, true, nil)
-					return
-				}
-				k.toggle(key, label, stored, false, after)
-			}
-			// The cover's colors take the place of the accent chosen: said, in a
-			// toast, as either is turned on.
-			coverOn := func(on *bool) func() {
-				return func() {
-					a.leavePowerSaver()
-					if *on && a.chosenAccent() != "" {
-						a.toast = "已改用封面色背景，所选主题色将不再显示"
-					}
-				}
-			}
-			k.sub("侧栏封面色背景", "透出当前歌曲封面的颜色", true, func() {
-				part("sidebar-glass", "侧栏封面色背景", &s.SidebarGlass, coverOn(&s.SidebarGlass))
-			})
-			k.sub("主界面封面色背景", "", true, func() {
-				part("main-glass", "主界面封面色背景", &s.MainGlass, coverOn(&s.MainGlass))
-			})
-			k.sub("圆角悬浮播放栏", "播放栏浮在页面上，四角圆润；关闭后贴着窗口底边", true, func() {
-				floats := !s.BarDocked
-				k.toggle("bar-floats", "圆角悬浮播放栏", &floats, false, func() { s.BarDocked = !floats })
-			})
-			// Each place is plain (默认), in liquid glass, which bends at its
-			// rim and thickens over what is busy, or in frosted. 玻璃播放栏 and
-			// 界面玻璃 were switches of their own up to 1.3.10.
-			leaveGlobal := func() {
-				if !s.GlobalGlass {
-					return
-				}
-				// Each place keeps the glass the global glass gave it.
-				s.MenuLiquid, s.DialogLiquid = new(!s.frosted(sceneMenu)), new(!s.frosted(sceneDialog))
-				s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, true, true, true, true
-				s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
-				a.toast = "已关闭全局液态玻璃"
-			}
-			glassKind := func(key, label string, scene glassScene, glazed bool, pick func(i int)) {
-				i := 0
-				if glazed {
-					i = 1
-					if s.frosted(scene) {
-						i = 2
-					}
-				}
-				if k.pick(key, label, &i, "默认", "液态玻璃", "毛玻璃") {
-					if i == 0 {
-						leaveGlobal()
-					}
-					pick(i)
-					if i > 0 {
-						a.leavePowerSaver()
-					}
+	})
+}
+
+// materialParts sets each part of the window's material, in a drawer under
+// its presets (materialRow).
+func (a *app) materialParts(k *settingsKit) {
+	c, s := k.c, &a.settings
+	sv := &a.settingsView
+	open := sv.materialOpen
+	k.opens("material-custom", "自定义材质", "自定义材质", "分别设置侧栏、主界面、播放栏和弹窗", open, func() {
+		sv.materialOpen = !open
+		a.redraw()
+	})
+	// What it opens: in a drawer, but as rows where a search looks.
+	parts := func() {
+		k.sub("全局液态玻璃", "通透的封面色背景，播放栏、菜单和对话框都用玻璃", true, func() {
+			on := s.GlobalGlass
+			if settingSwitch(c.Key("global-glass"), &on).Label("切换全局液态玻璃").Changed() {
+				if on {
+					sv.confirmGlass = true
+				} else {
+					s.GlobalGlass = false
 					a.changed()
 				}
 			}
-			paneKind := func(scene glassScene, liquid func(bool)) func(int) {
-				return func(i int) {
-					plain := s.plainOf(scene)
-					if i == 0 {
-						*plain = true
-						s.tidyPanes()
-						return
-					}
-					if !s.GlassPanels {
-						// The others stay as they were: plain.
-						s.GlassPanels = true
-						s.MenuPlain, s.DialogPlain, s.AnalysisPlain = true, true, true
-					}
-					*plain = false
-					liquid(i == 1)
-				}
-			}
-			placeGlazed := func(scene glassScene) bool {
-				return s.GlobalGlass || s.GlassPanels && !*s.plainOf(scene)
-			}
-			k.sub("播放栏玻璃", "液态玻璃边缘折射、随背景调整浓淡；毛玻璃更朦胧", true, func() {
-				glassKind("bar-glass-kind", "播放栏玻璃", sceneBar, s.GlobalGlass || s.LiquidGlass, func(i int) {
-					s.LiquidGlass = i > 0
-					if i > 0 {
-						s.BarFrost = i == 2
-					}
-				})
-			})
-			k.sub("菜单与浮层玻璃", "菜单、下拉列表、提示和托盘菜单", true, func() {
-				glassKind("menu-glass-kind", "菜单与浮层玻璃", sceneMenu, placeGlazed(sceneMenu), paneKind(sceneMenu, func(l bool) { s.MenuLiquid = new(l) }))
-			})
-			k.sub("对话框与设置玻璃", "对话框、设置和私信面板", true, func() {
-				glassKind("dialog-glass-kind", "对话框与设置玻璃", sceneDialog, placeGlazed(sceneDialog), paneKind(sceneDialog, func(l bool) { s.DialogLiquid = new(l) }))
-			})
-			k.sub("分析页卡片玻璃", "播放页「分析」里的两张卡片", true, func() {
-				glassKind("analysis-glass-kind", "分析页卡片玻璃", sceneAnalysis, placeGlazed(sceneAnalysis), paneKind(sceneAnalysis, func(l bool) { s.AnalysisFrost = !l }))
-			})
-			// Where Windows's transparency effects are off, the glass chosen
-			// above is solid: said, with the way to keep it (#69).
-			if a.sysOpaque || s.IgnoreSystemTransparency || k.searching {
-				k.sub("无视系统透明效果设置", onSystem("", "关闭了透明效果时，玻璃会改用不透明底色；打开后仍按上面的设置显示玻璃"), true, func() {
-					k.toggle("ignore-system-transparency", "无视系统透明效果设置", &s.IgnoreSystemTransparency, false, nil)
-				})
-			}
-			refractive := s.playerGlass() && !s.BarFrost
-			for _, scene := range []glassScene{sceneMenu, sceneDialog, sceneAnalysis} {
-				refractive = refractive || s.glassIn(scene) && !s.frosted(scene)
-			}
-			k.block("玻璃预览 玻璃透明度 折射强度", func() {
-				if refractive {
-					a.glassPreview(c)
-				}
-			})
-			k.sub("玻璃透明度", "浅色和深色模式各自记住", refractive, func() {
-				clear := &s.GlassClear
-				if a.pal.dark {
-					if s.GlassClearDark == nil {
-						v := s.GlassClear
-						s.GlassClearDark = &v
-					}
-					clear = s.GlassClearDark
-				}
-				a.settingSlider(c.Key("玻璃透明度"), "玻璃透明度", clear, true, k.ink)
-			})
-			k.sub("折射强度", "", refractive, func() {
-				a.settingSlider(c.Key("折射强度"), "折射强度", &s.GlassBend, true, k.ink)
-			})
-		}
-		if k.probe || k.searching {
-			parts()
-		} else {
-			drawer(c, "material-parts", open, parts)
-		}
-		k.row("封面上的顶部遮罩", "在有封面的页面顶部铺一层淡淡的底色，让右上角的最小化、关闭按钮看得更清楚", func() {
-			k.toggle("top-veil", "封面上的顶部遮罩", &s.TopVeil, false, nil)
 		})
-	})
+		part := func(key, label string, stored *bool, after func()) {
+			if s.GlobalGlass {
+				on := true
+				k.toggle(key, label, &on, true, nil)
+				return
+			}
+			k.toggle(key, label, stored, false, after)
+		}
+		// The cover's colors take the place of the accent chosen: said, in a
+		// toast, as either is turned on.
+		coverOn := func(on *bool) func() {
+			return func() {
+				a.leavePowerSaver()
+				if *on && a.chosenAccent() != "" {
+					a.toast = "已改用封面色背景，所选主题色将不再显示"
+				}
+			}
+		}
+		k.sub("侧栏封面色背景", "透出当前歌曲封面的颜色", true, func() {
+			part("sidebar-glass", "侧栏封面色背景", &s.SidebarGlass, coverOn(&s.SidebarGlass))
+		})
+		k.sub("主界面封面色背景", "", true, func() {
+			part("main-glass", "主界面封面色背景", &s.MainGlass, coverOn(&s.MainGlass))
+		})
+		k.sub("圆角悬浮播放栏", "播放栏浮在页面上，四角圆润；关闭后贴着窗口底边", true, func() {
+			floats := !s.BarDocked
+			k.toggle("bar-floats", "圆角悬浮播放栏", &floats, false, func() { s.BarDocked = !floats })
+		})
+		// Each place is plain (默认), in liquid glass, which bends at its
+		// rim and thickens over what is busy, or in frosted. 玻璃播放栏 and
+		// 界面玻璃 were switches of their own up to 1.3.10.
+		leaveGlobal := func() {
+			if !s.GlobalGlass {
+				return
+			}
+			// Each place keeps the glass the global glass gave it.
+			s.MenuLiquid, s.DialogLiquid = new(!s.frosted(sceneMenu)), new(!s.frosted(sceneDialog))
+			s.GlobalGlass, s.SidebarGlass, s.MainGlass, s.LiquidGlass, s.GlassPanels = false, true, true, true, true
+			s.MenuPlain, s.DialogPlain, s.AnalysisPlain = false, false, false
+			a.toast = "已关闭全局液态玻璃"
+		}
+		glassKind := func(key, label string, scene glassScene, glazed bool, pick func(i int)) {
+			i := 0
+			if glazed {
+				i = 1
+				if s.frosted(scene) {
+					i = 2
+				}
+			}
+			if k.pick(key, label, &i, "默认", "液态玻璃", "毛玻璃") {
+				if i == 0 {
+					leaveGlobal()
+				}
+				pick(i)
+				if i > 0 {
+					a.leavePowerSaver()
+				}
+				a.changed()
+			}
+		}
+		paneKind := func(scene glassScene, liquid func(bool)) func(int) {
+			return func(i int) {
+				plain := s.plainOf(scene)
+				if i == 0 {
+					*plain = true
+					s.tidyPanes()
+					return
+				}
+				if !s.GlassPanels {
+					// The others stay as they were: plain.
+					s.GlassPanels = true
+					s.MenuPlain, s.DialogPlain, s.AnalysisPlain = true, true, true
+				}
+				*plain = false
+				liquid(i == 1)
+			}
+		}
+		placeGlazed := func(scene glassScene) bool {
+			return s.GlobalGlass || s.GlassPanels && !*s.plainOf(scene)
+		}
+		k.sub("播放栏玻璃", "液态玻璃边缘折射、随背景调整浓淡；毛玻璃更朦胧", true, func() {
+			glassKind("bar-glass-kind", "播放栏玻璃", sceneBar, s.GlobalGlass || s.LiquidGlass, func(i int) {
+				s.LiquidGlass = i > 0
+				if i > 0 {
+					s.BarFrost = i == 2
+				}
+			})
+		})
+		k.sub("菜单与浮层玻璃", "菜单、下拉列表、提示和托盘菜单", true, func() {
+			glassKind("menu-glass-kind", "菜单与浮层玻璃", sceneMenu, placeGlazed(sceneMenu), paneKind(sceneMenu, func(l bool) { s.MenuLiquid = new(l) }))
+		})
+		k.sub("对话框与设置玻璃", "对话框、设置和私信面板", true, func() {
+			glassKind("dialog-glass-kind", "对话框与设置玻璃", sceneDialog, placeGlazed(sceneDialog), paneKind(sceneDialog, func(l bool) { s.DialogLiquid = new(l) }))
+		})
+		k.sub("分析页卡片玻璃", "播放页「分析」里的两张卡片", true, func() {
+			glassKind("analysis-glass-kind", "分析页卡片玻璃", sceneAnalysis, placeGlazed(sceneAnalysis), paneKind(sceneAnalysis, func(l bool) { s.AnalysisFrost = !l }))
+		})
+		// Where Windows's transparency effects are off, the glass chosen
+		// above is solid: said, with the way to keep it (#69).
+		if a.sysOpaque || s.IgnoreSystemTransparency || k.searching {
+			k.sub("无视系统透明效果设置", onSystem("", "关闭了透明效果时，玻璃会改用不透明底色；打开后仍按上面的设置显示玻璃"), true, func() {
+				k.toggle("ignore-system-transparency", "无视系统透明效果设置", &s.IgnoreSystemTransparency, false, nil)
+			})
+		}
+		refractive := s.playerGlass() && !s.BarFrost
+		for _, scene := range []glassScene{sceneMenu, sceneDialog, sceneAnalysis} {
+			refractive = refractive || s.glassIn(scene) && !s.frosted(scene)
+		}
+		k.block("玻璃预览 玻璃透明度 折射强度", func() {
+			if refractive {
+				a.glassPreview(c)
+			}
+		})
+		k.sub("玻璃透明度", "浅色和深色模式各自记住", refractive, func() {
+			clear := &s.GlassClear
+			if a.pal.dark {
+				if s.GlassClearDark == nil {
+					v := s.GlassClear
+					s.GlassClearDark = &v
+				}
+				clear = s.GlassClearDark
+			}
+			a.settingSlider(c.Key("玻璃透明度"), "玻璃透明度", clear, true, k.ink)
+		})
+		k.sub("折射强度", "", refractive, func() {
+			a.settingSlider(c.Key("折射强度"), "折射强度", &s.GlassBend, true, k.ink)
+		})
+	}
+	if k.probe || k.searching {
+		parts()
+	} else {
+		drawer(c, "material-parts", open, parts)
+	}
+
 }
 
 func (a *app) settingsAppearancePage(k *settingsKit) {
@@ -507,7 +517,7 @@ func (a *app) settingsAppearancePage(k *settingsKit) {
 		a.lookPicture(k)
 		ui.Column(c.Key("look-pane")).Draw(func(p *ui.Painter, r ui.Rect) { a.barFill(p, r, k.ink, barLast) }).Children(func() { a.themeRows(k) })
 	})
-	a.materialGroup(k)
+	a.backgroundGroup(k)
 	k.group("动效与省电", func() {
 		k.row("界面动画", "精简时只保留淡入淡出", func() {
 			modes := []string{"", "lite", "off"}

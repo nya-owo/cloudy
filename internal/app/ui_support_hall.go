@@ -24,9 +24,12 @@ const (
 	hallCY              = -356
 	hallSeat            = 17
 	hallTicketH         = 58
+	hallStageH          = 272
+	hallBareH           = 316 // how tall it is without the ticket under its seats
 )
 
-var hallArt = themed(hallW, hallH, func(bool) string {
+// hallArt is the stage under its lights, the hall down to hallStageH.
+var hallArt = themed(hallW, hallStageH, func(bool) string {
 	beam := func(d, opacity string) string {
 		return `<path d="` + d + `" fill="url(#b)" opacity="` + opacity + `"/>`
 	}
@@ -40,6 +43,21 @@ var hallArt = themed(hallW, hallH, func(bool) string {
 		fmt.Sprintf(`<g transform="translate(%.1f %.1f) scale(%.1f)"><path d="%s" fill="url(#m)"/></g>`, 330-cloudmark.CX*scale, 74-cloudmark.CY*scale, scale, markD())
 })
 
+// hallStage is hallArt painted once, for the page and the whole wall alike:
+// drawn anew at the wall's size it held the wall's first frame, on its way
+// out, for 50 ms. It is nil until the frame after the first that asks.
+func (a *app) hallStage(p *ui.Painter) *ui.Bitmap {
+	st := &a.support
+	if st.stage != nil {
+		return st.stage.Bitmap()
+	}
+	const w, h = 2 * hallW, 2 * hallStageH
+	st.stage = ui.NewCanvas(w, h)
+	st.stage.Draw(p, func(cp *ui.Painter) { cp.Image(hallArt(true), ui.Rect{W: w, H: h}, ui.Contain) })
+	p.AnimationFrame()
+	return nil
+}
+
 // hallPlace is where seat i of a hall is, from the middle of its top edge,
 // and how far it turns to face the stage, in degrees.
 func hallPlace(i int, scale float32) (x, y, turn float32) {
@@ -50,16 +68,6 @@ func hallPlace(i int, scale float32) (x, y, turn float32) {
 	return scale * float32(arc*math.Sin(at)), scale * float32(hallCY+arc*math.Cos(at)), float32(-at * 180 / math.Pi)
 }
 
-// hallScale is how large a hall is drawn in a pane of width, no taller
-// than most (0, any).
-func hallScale(width, most float32) float32 {
-	scale := width / hallW
-	if most > 0 {
-		scale = min(scale, most/hallH)
-	}
-	return scale
-}
-
 // A hallView is a hall to draw.
 type hallView struct {
 	hall, open, next int         // the hall shown, the one open now, the next seat's number
@@ -67,13 +75,14 @@ type hallView struct {
 	swept            time.Time   // when a light passes over it, if one does
 	radii            [2]float32  // its corners, above and below
 	enter            float32     // how far its seats have come in
+	bare             bool        // the ticket is drawn elsewhere (supportTicket)
 	pick             func(hall int)
 }
 
 // supportHallView draws a hall width wide at scale: its seats, the switch
 // between the halls where there is more than one, and the ticket of the
-// seat pointed at, or chosen, or the next one.
-func (a *app) supportHallView(c *ui.Context, v hallView, width, scale float32) {
+// seat pointed at, or chosen, or the next one. It returns that seat.
+func (a *app) supportHallView(c *ui.Context, v hallView, width, scale float32) int {
 	st := &a.support
 	who := map[int]supporter{}
 	for _, s := range inHall(v.seated, v.hall) {
@@ -88,13 +97,19 @@ func (a *app) supportHallView(c *ui.Context, v hallView, width, scale float32) {
 		}
 	}
 	accent := ui.Hex("#f0525b")
-	box := ui.Box(c.Key("theatre")).Height(hallH * scale).TextColor(white).
+	tall := float32(hallH)
+	if v.bare {
+		tall = hallBareH
+	}
+	box := ui.Box(c.Key("theatre")).Height(tall * scale).TextColor(white).
 		Label(fmt.Sprintf("%s，%d 个座位，已入座 %d 个", hallName(v.hall), supportBlock, len(who)))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		paint := func() {
 			p.FillGradient(r, stops(180, "#2a2147", 0.0, "#17132b", 1.0), 0)
 			w := float32(hallW) * scale
-			p.Image(hallArt(true), ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y, W: w, H: r.H}, ui.Contain)
+			if stage := a.hallStage(p); stage != nil {
+				p.Image(stage, ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y, W: w, H: hallStageH * scale}, ui.FillBox)
+			}
 		}
 		if v.radii[1] > 0 {
 			p.Clip(r, v.radii[0], paint)
@@ -173,8 +188,13 @@ func (a *app) supportHallView(c *ui.Context, v hallView, width, scale float32) {
 		if v.open > 1 {
 			a.supportHalls(c, v)
 		}
-		a.supportTicket(c, v, who, shown)
+		if !v.bare {
+			ui.Row(c.Key("ticket")).Absolute().Bottom(12).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+				a.supportTicket(c, v, shown)
+			})
+		}
 	})
+	return shown
 }
 
 // supportHalls is the switch between the halls, over the corner of the one
@@ -214,34 +234,35 @@ func (a *app) supportHalls(c *ui.Context, v hallView) {
 
 // supportTicket is the ticket of seat no: its number, whose it is and
 // where it stands.
-func (a *app) supportTicket(c *ui.Context, v hallView, who map[int]supporter, no int) {
+func (a *app) supportTicket(c *ui.Context, v hallView, no int) {
 	ink, soft := ui.Hex("#2a2147"), ui.Hex("#665a78")
 	row, seat := seatPlace(no)
 	title, at := "空座", fmt.Sprintf("第 %d 排 %d 座", row, seat)
 	dot := ui.Hex("#a59db5")
-	if s, sat := who[no]; sat {
-		title, dot = s.Name, supportTint(s.Name)
-	} else if no == v.next {
+	if no == v.next {
 		title, at, dot = "下一个座位", at+"，留给你", ui.Hex("#f0525b")
 	}
-	ui.Row(c.Key("ticket")).Absolute().Bottom(12).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-		ui.Row(c).Width(268).Height(hallTicketH).Radius(14).AlignItems(ui.Center).Background(ui.Hex("#fff8f4")).TextColor(ink).
-			Shadow(0, 8, 22, -4, ui.RGBA(10, 6, 24, 0.5)).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				for y := r.Y + 9; y < r.Y+r.H-9; y += 7 {
-					p.Fill(ui.Rect{X: r.X + 88, Y: y, W: 2, H: 4}, ui.Hex("#cdbfd2"), 1)
-				}
-			}).Children(func() {
-			ui.Row(c).Width(88).Shrink(0).Justify(ui.Center).Children(func() {
-				supportNum(c, seatNo(no), 32)
+	for _, s := range v.seated {
+		if s.No == no {
+			title, dot = s.Name, supportTint(s.Name)
+		}
+	}
+	ui.Row(c).Shrink(0).Width(268).Height(hallTicketH).Radius(14).AlignItems(ui.Center).Background(ui.Hex("#fff8f4")).TextColor(ink).
+		Shadow(0, 8, 22, -4, ui.RGBA(10, 6, 24, 0.5)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			for y := r.Y + 9; y < r.Y+r.H-9; y += 7 {
+				p.Fill(ui.Rect{X: r.X + 88, Y: y, W: 2, H: 4}, ui.Hex("#cdbfd2"), 1)
+			}
+		}).Children(func() {
+		ui.Row(c).Width(88).Shrink(0).Justify(ui.Center).Children(func() {
+			supportNum(c, seatNo(no), 32)
+		})
+		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Padding(0, 14).Children(func() {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(9, 9).Radius(999).Shrink(0).Background(dot)
+				ui.Text(c, title).FontSize(14).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
 			})
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Padding(0, 14).Children(func() {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(9, 9).Radius(999).Shrink(0).Background(dot)
-					ui.Text(c, title).FontSize(14).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
-				})
-				ui.Text(c, at).FontSize(12).TextColor(soft).SingleLine()
-			})
+			ui.Text(c, at).FontSize(12).TextColor(soft).SingleLine()
 		})
 	})
 }

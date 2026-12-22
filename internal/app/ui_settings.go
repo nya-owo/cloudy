@@ -969,6 +969,7 @@ func (a *app) themeRows(k *settingsKit) {
 		}
 	})
 	a.materialRow(k)
+	a.materialParts(k)
 	// One row for where the accent comes from: a color of ours, the
 	// desktop's, the cover's or one of the listener's own, a swatch
 	// each, the one chosen ringed.

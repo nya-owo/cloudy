@@ -317,7 +317,10 @@ func (a *app) scalingBody(c *ui.Context, fn func()) {
 	}
 	if a.dialogFlying {
 		if f := smoothstep(0.15, 0.6, a.dialogFlyK); f < 1 {
-			body.Opacity(f)
+			// Never quite nothing, though it does not show: what is not
+			// painted would be first on its way, holding a frame there, not
+			// before it leaves (growHold).
+			body.Opacity(max(f, 0.01))
 		}
 	}
 	body.Children(fn)

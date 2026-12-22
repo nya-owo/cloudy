@@ -58,6 +58,7 @@ const supportRemote = supportRemoteDir + "supporters.json"
 // supportState is the support page: shown in place of 关于, the code
 // chosen, the wall as read, and the code shown large.
 type supportState struct {
+	stage   *ui.Canvas // the thanks wall's stage (hallStage)
 	page    bool
 	method  int // 0 微信, 1 支付宝
 	data    supportData

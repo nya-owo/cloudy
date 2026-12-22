@@ -114,6 +114,9 @@ func (a *app) supportSeatRow(c *ui.Context, ink paneInk, s supporter, height, ro
 	}
 }
 
+// wallHeadH is how tall the strip between the hall and the names is.
+const wallHeadH = 84
+
 // supportWallDialog is the whole wall, 进场看全部's: one hall, as wide as
 // the pane, and the name of everyone in it under it. A seat clicked shows
 // in the list, and a name clicked on the ticket.
@@ -139,39 +142,45 @@ func (a *app) supportWallDialog(c *ui.Context) {
 		// both sides in the smallest window, 880 wide (#98).
 		winW, winH := c.Size()
 		width := min(940, winW-48)
-		// The names keep two rows and more under the hall.
-		scale := hallScale(width, winH-72-62-190)
+		// The hall leaves the names the larger half of the pane.
+		room := winH - 72
+		scale := min(width/hallW, room*0.46/hallBareH)
 		panel.Width(width).TextColor(ink.text).Label("感谢墙")
 		a.dialogPane(panel, 26, false)
 		panel.Children(func() {
-			a.supportHallView(c, hallView{hall: hall, open: open, next: next, seated: seated, radii: [2]float32{26, 0}, enter: 1, pick: func(h int) {
-				st.hall, st.name = h, 0
-			}}, width, scale)
-			ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
-				if iconButton(c.Key("close"), iconX, 16, white, "关闭").Background(ui.RGBA(20, 15, 40, 0.55)).Clicked() {
-					st.all = false
+			a.scalingBody(c, func() {
+				v := hallView{hall: hall, open: open, next: next, seated: seated, radii: [2]float32{26, 0}, enter: 1, bare: true, pick: func(h int) {
+					st.hall, st.name = h, 0
+				}}
+				shown := a.supportHallView(c, v, width, scale)
+				ui.Box(c).Absolute().Top(16).Right(16).Children(func() {
+					if iconButton(c.Key("close"), iconX, 16, white, "关闭").Background(ui.RGBA(20, 15, 40, 0.55)).Clicked() {
+						st.all = false
+					}
+				})
+				ui.Row(c).Height(wallHeadH).Padding(6, 30, 0, 30).Gap(16).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(c, hallName(hall)).FontSize(22).FontWeight(700)
+						said := fmt.Sprintf("已入座 %d 位，还剩 %d 个座位", len(those), supportBlock-len(those))
+						if len(those) >= supportBlock {
+							said = fmt.Sprintf("%d 位全部入座，座位从此不再变动", supportBlock)
+						}
+						ui.Text(c, said).FontSize(13).TextColor(ink.muted).SingleLine()
+					})
+					a.supportTicket(c, v, shown)
+				})
+				// The same for every hall, so a switch doesn't move the dialog.
+				height := max(room-wallHeadH-hallBareH*scale, 120)
+				if open == 1 {
+					height = min(height, float32((len(those)+2)/3)*62+32)
 				}
-			})
-			ui.Row(c).Padding(18, 30, 8, 30).Gap(12).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, hallName(hall)).FontSize(22).FontWeight(700).Shrink(0)
-				said := fmt.Sprintf("已入座 %d 位，还剩 %d 个座位", len(those), supportBlock-len(those))
-				if len(those) >= supportBlock {
-					said = fmt.Sprintf("%d 位全部入座，座位从此不再变动", supportBlock)
-				}
-				ui.Text(c, said).FontSize(13).TextColor(ink.muted).Grow(1)
-				ui.Text(c, "按支持的先后入座").FontSize(13).TextColor(ink.muted)
-			})
-			// The same for every hall, so a switch doesn't move the dialog.
-			height := max(winH-72-62-hallH*scale, 120)
-			if open == 1 {
-				height = min(height, float32((len(those)+2)/3)*62+32)
-			}
-			ui.Scroll(c.Key(fmt.Sprint("names-", hall))).Height(max(height, 80)).Padding(8, 30, 26, 30).ScrollbarInsets(0, 0, 20, 0).Children(func() {
-				if len(those) == 0 {
-					ui.Text(c, supportNoOne(hall, next)).FontSize(13).TextColor(ink.muted)
-					return
-				}
-				a.supportSeatRows(c, ink, those)
+				ui.Scroll(c.Key(fmt.Sprint("names-", hall))).Height(max(height, 80)).Padding(8, 30, 26, 30).ScrollbarInsets(0, 0, 20, 0).Children(func() {
+					if len(those) == 0 {
+						ui.Text(c, supportNoOne(hall, next)).FontSize(13).TextColor(ink.muted)
+						return
+					}
+					a.supportSeatRows(c, ink, those)
+				})
 			})
 		})
 	})

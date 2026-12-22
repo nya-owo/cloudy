@@ -69,6 +69,10 @@ func (a *app) supportWallCard(k *settingsKit, wall *supportData) {
 		all := k.button("support-all", fmt.Sprintf("进场看全部 %d 位", len(seated)), nil, false, false)
 		if all.Clicked() {
 			st.hall, st.all = st.pageHall, true
+			// It opens from the middle of the window outward, on all sides
+			// alike, not out of the button in the corner.
+			w, h := c.Size()
+			a.growFromRect("support-wall", ui.Rect{X: w/2 - 60, Y: h/2 - 50, W: 120, H: 100}, 26)
 		}
 	})
 	v := hallView{hall: st.pageHall, open: open, next: next, seated: seated, radii: [2]float32{mainRadius, mainRadius}, enter: enter, pick: func(h int) { st.pageHall = h }}
@@ -87,7 +91,7 @@ func (a *app) supportWallCard(k *settingsKit, wall *supportData) {
 	if width <= 0 {
 		width = hallW
 	}
-	box.Children(func() { a.supportHallView(c, v, width, hallScale(width, 0)) })
+	box.Children(func() { a.supportHallView(c, v, width, width/hallW) })
 }
 
 // supportNya is nya's own picture, the one on GitHub and in the middle of
