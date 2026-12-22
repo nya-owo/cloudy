@@ -381,7 +381,8 @@ func (a *app) privateStickerImage(sticker music.Sticker, size float32, animate b
 	if sticker.Name != "" {
 		label += "：" + sticker.Name
 	}
-	in := nArtIn(func() bool { return state.Get().pic != nil })
+	// Only history fades in; a thumbnail shows at once, with nothing moving.
+	in := nArtIn(func() bool { return animate && state.Get().pic != nil })
 	ui.DynamicOn(state.Get, func(v image) {
 		if !animate && v.pic != nil {
 			ui.Image(v.pic).Key("sticker-image").Style(square(size)).Label(label)

@@ -146,12 +146,15 @@ func TestPrivateLocalReopenCascade(t *testing.T) {
 	tt.Advance(time.Second)
 	a.openPrivateMessages(nil)
 	a.redraw()
-	tt.Frame()
-	privateShowContents(tt)
+	// Looked at as the batch is made: once its last row is in, it is forgotten.
+	for i := 0; i < 100 && len(a.dm.messagesIn.order) == 0; i++ {
+		tt.Frame()
+	}
 	if a.dm.messagesIn.order[privateMessageIdentity{local: out.key}] != 1 || len(a.dm.messagesIn.order) != 2 {
 		t.Fatal("local row missing from ordered history batch")
 	}
-	tt.Advance(100 * time.Millisecond)
+	// Into the first row's rise.
+	tt.Advance(a.dm.messagesIn.at.Sub(testerNow(tt)) + 20*time.Millisecond)
 	if oldProgress() <= localProgress() || localProgress() >= 1 {
 		t.Fatal("local did not follow older row in cascade")
 	}
