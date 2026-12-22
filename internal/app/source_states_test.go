@@ -199,7 +199,7 @@ func TestLoginWindow(t *testing.T) {
 			t.Errorf("no %q in the window", words)
 		}
 	}
-	if err := tt.Click("网易云音乐：未登录"); err != nil {
+	if err := tt.Click("网易云音乐（主平台）：未登录"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
