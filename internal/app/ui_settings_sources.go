@@ -247,7 +247,9 @@ func (a *app) accountSleeve(k *settingsKit) {
 			for i, m := range a.vip {
 				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Wrap().Margin(6, 0, 0, 0).Children(func() {
 					memberTag(c, m, false)
-					ui.Text(c, time.UnixMilli(m.Expires).Format("2006.01.02")+" 到期").FontSize(13).TextColor(soft).SingleLine()
+					if m.Expires > 0 {
+						ui.Text(c, time.UnixMilli(m.Expires).Format("2006.01.02")+" 到期").FontSize(13).TextColor(soft).SingleLine()
+					}
 				})
 			}
 			ui.Text(c, accountSourceName()+"账号").FontSize(13).TextColor(soft).Margin(6, 0, 18, 0)

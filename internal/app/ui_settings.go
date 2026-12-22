@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -766,11 +767,11 @@ func (k *settingsKit) choose(key, label, chosen string, labels []string, pick fu
 	}
 }
 
-// chooseLevel is choose for NetEase's levels, those that need a membership
-// marked: a plugin's 无损 is no business of 黑胶 VIP's.
-func (k *settingsKit) chooseLevel(key, label, chosen string, labels []string, pick func(i int)) {
-	k.a.selectNeeds = true
-	defer func() { k.a.selectNeeds = false }()
+// chooseLevel is choose for levels of audio, each marked with the membership
+// it needs.
+func (k *settingsKit) chooseLevel(key, label, chosen string, labels []string, needs []*music.Needs, pick func(i int)) {
+	k.a.selectNeeds = needs
+	defer func() { k.a.selectNeeds = nil }()
 	k.choose(key, label, chosen, labels, pick)
 }
 
@@ -1212,19 +1213,36 @@ func neteaseLevels(source string) bool {
 
 // levelsOf are the levels source's songs may play at, the lowest first, as
 // it names them: none for a source not installed, or that streams nothing.
+// NetEase's are Cloudy's own, needing the memberships its plugin names.
 func levelsOf(source string) []music.Quality {
 	if neteaseLevels(source) {
-		qs := make([]music.Quality, len(qualityLevels))
-		for i, q := range qualityLevels {
-			qs[i] = music.Quality{ID: q.level, Label: q.label}
-		}
-		return qs
+		source = music.NetEase
 	}
 	src, err := sources.Of(music.Ref{Source: source})
-	if err != nil || !src.Can("stream") {
-		return nil
+	var theirs []music.Quality
+	if err == nil && src.Can("stream") {
+		theirs = slices.Clone(src.Info().Qualities)
+		for i, q := range theirs {
+			if q.Needs != nil && strings.TrimSpace(q.Needs.Label) == "" {
+				theirs[i].Needs = nil
+			}
+		}
 	}
-	return src.Info().Qualities
+	if source != music.NetEase {
+		return theirs
+	}
+	named := slices.ContainsFunc(theirs, func(q music.Quality) bool { return q.Needs != nil })
+	qs := make([]music.Quality, len(qualityLevels))
+	for i, q := range qualityLevels {
+		qs[i] = music.Quality{ID: q.level, Label: q.label, Needs: neteaseNeeds(q.level)}
+		if named {
+			at := slices.IndexFunc(theirs, func(t music.Quality) bool { return t.ID == q.level })
+			if at >= 0 {
+				qs[i].Needs = theirs[at].Needs
+			}
+		}
+	}
+	return qs
 }
 
 // qualityFor is the level to stream source's songs at: the one the listener

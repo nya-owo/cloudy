@@ -54,6 +54,8 @@ Everything but `cloudy` and `color` is mygo-music's manifest. `color`, optional,
   They are also 音质 in the menu of a song of the plugin's that plays, and
   the level its songs download at. Without `qualities`, mygo-music's
   `standard`, `high` and `lossless`.
+  A level only members get says so with `needs`: see
+  [Memberships](#memberships).
 - `signInMethods`, optional, are the ways to sign in the listener chooses
   from. See [Signing in](#signing-in).
 - `services` are the host services below the plugin uses. Cloudy gives a
@@ -173,6 +175,39 @@ waits only a second for that before it starts the next.
 Answer the `Account`. Throw `setup` with a message when a setting is missing:
 the message shows in the login window. Closing it, or picking another source,
 aborts `signal`: pass it to `fetch` and stop polling.
+
+### Memberships
+
+A level of `qualities` that takes a membership names it in `needs`:
+
+```json
+{ "id": "master", "label": "母带",
+  "needs": { "label": "SVIP", "name": "超级会员", "color": "#ecca90", "plans": ["svip"] } }
+```
+
+- `label` marks the level in the menus, so keep it to a word. `name`,
+  optional, is the membership in full, for 设置 › 播放 and for
+  「开通超级会员后才能使用」.
+- `color`, optional, as `#rrggbb`, fills the mark; Cloudy picks words that
+  read on it. Without one it is grey.
+- `plans` are the `id`s of the memberships that will do, as
+  `cloudy.membership.memberships` answers them:
+  `[{ id, name, level, expires, color }]`, the highest first, all but `name`
+  optional. `expires` is in Unix milliseconds. The first is shown by the
+  listener's name.
+
+While the plugin is the main source and has the `membership` group, Cloudy
+locks the levels the listener's memberships don't reach: signed out, or with
+none of `plans`. It locks nothing until `memberships` has answered, nor by a
+membership without an `id`, nor a level without `plans`. For a source that is
+not the main one it only shows the marks. A lock is a hint: answer `stream`
+with the best the listener may have, whatever `quality` says.
+
+`importCookie` of the group may be left out: only NetEase's login window asks
+for it.
+
+`needs`, `id` and `color` came after 1.5.5-preview.4; an older Cloudy ignores
+them.
 
 ### On, only for matching, off
 

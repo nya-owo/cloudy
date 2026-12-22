@@ -313,8 +313,8 @@ func (a *app) qualityAction(tr *music.Track) menuAction {
 			note = qualityShort(q.Label)
 		}
 		act := menuAction{label: q.Label, checked: on, do: func() { a.setQuality(source, q.ID) }}
-		if neteaseLevels(source) && !cloud {
-			act.tag, act.locked = levelNeeds(q.ID), a.levelLocked(q.ID)
+		if !cloud {
+			act.needs, act.locked = q.Needs, a.levelLocked(source, q)
 		}
 		levels = append(levels, act)
 	}

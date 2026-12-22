@@ -24,6 +24,8 @@ func (s *neteaseStandIn) Info() music.Info {
 	return music.Info{ID: music.NetEase, Name: "网易云音乐"}
 }
 
+func (s *neteaseStandIn) Ext() *music.Ext { return new(testmusic.Ext()) }
+
 func (s *neteaseStandIn) Can(what string) bool { return what == "stream" }
 
 func (s *qualitySource) Can(what string) bool { return what == "stream" }
@@ -57,8 +59,8 @@ func TestQualityMenuOfTheSongsSource(t *testing.T) {
 	var labels []string
 	for _, l := range act.sub[0] {
 		labels = append(labels, l.label)
-		if l.tag != "" || l.locked != "" {
-			t.Errorf("%s asks for NetEase's membership: %q %q", l.label, l.tag, l.locked)
+		if l.needs != nil || l.locked != "" {
+			t.Errorf("%s asks for a membership: %v %q", l.label, l.needs, l.locked)
 		}
 	}
 	if !slices.Equal(labels, []string{"低", "中", "高"}) || act.note != "中" || !act.sub[0][1].checked {
@@ -148,7 +150,8 @@ func TestPlaybackQualityOfTheMainSource(t *testing.T) {
 	if got := names(); !slices.Equal(got, []string{"网易云音乐", "别的音源"}) || !vip() {
 		t.Errorf("NetEase main: %v", got)
 	}
-	if a.levelLocked("lossless") == "" {
+	lossless := levelsOf(music.NetEase)[3]
+	if a.levelLocked(music.NetEase, lossless) == "" {
 		t.Error("signed out of NetEase, 无损 is open")
 	}
 	id := "other"
@@ -160,7 +163,7 @@ func TestPlaybackQualityOfTheMainSource(t *testing.T) {
 	if q := a.settings.SourceQuality["other"]; q == "" || a.settings.Quality != defaultSettings().Quality {
 		t.Errorf("picked %q for the plugin, %q for NetEase", q, a.settings.Quality)
 	}
-	if why := a.levelLocked("lossless"); why != "" {
+	if why := a.levelLocked(music.NetEase, lossless); why != "" {
 		t.Errorf("another account is asked for a membership: %s", why)
 	}
 }

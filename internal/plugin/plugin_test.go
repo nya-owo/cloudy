@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -599,6 +600,22 @@ func TestSignInMethods(t *testing.T) {
 }
 
 // A cancelled queued write cannot slip through when the first one releases its slot.
+// A plugin says which of its levels take a membership, and which the listener
+// has, by IDs and colors of its own; it need not take a cookie for that.
+func TestNeedsAndMemberships(t *testing.T) {
+	p := loadTest(t, `{"id":"members","cloudy":{"extensions":{"membership":1},"qualities":[{"id":"lo","label":"低"},
+		{"id":"hi","label":"高","needs":{"label":"绿钻","name":"豪华绿钻","color":"#31c27c","plans":["green"]}}]}}`,
+		`export const cloudy = {membership: {memberships: () => [{id: "green", name: "豪华绿钻", level: 7, color: "#31c27c"}]}};`)
+	qs := p.Info().Qualities
+	if want := (&music.Needs{Label: "绿钻", Name: "豪华绿钻", Color: "#31c27c", Plans: []string{"green"}}); qs[0].Needs != nil || !reflect.DeepEqual(qs[1].Needs, want) {
+		t.Errorf("levels %+v", qs)
+	}
+	got, err := p.Ext().Membership.Memberships(t.Context())
+	if want := []music.MemberPlan{{ID: "green", Name: "豪华绿钻", Level: 7, Color: "#31c27c"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("memberships %+v, %v", got, err)
+	}
+}
+
 func TestQueuedWrite(t *testing.T) {
 	p, requests := server(t)
 	done := make(chan error, 1)
