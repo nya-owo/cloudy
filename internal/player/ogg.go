@@ -443,37 +443,42 @@ func (s *oggStream) Read(dst []float32) (int, error) {
 	return n, nil
 }
 
-// SetPosition goes to frame target: to the last page that ends before it,
-// found as in a FLAC (flacStream.SetPosition), or one that does within a
-// second, and drops what comes before it from there.
+// SetPosition goes to frame target: to a page that ends less than seekNear
+// before it, and drops what comes before the target from there. It guesses
+// where that page is from the pages found on either side.
+//
+// In a song still coming in, a guess before the last one takes a connection
+// of its own, and one a little after it doesn't. So the first aims early, by
+// more than the two pages it may be off (a page is often a second), and each
+// that is still too late has the next aim twice as early.
 func (s *oggStream) SetPosition(target int64) error {
 	target = max(0, target)
 	size := s.dl.totalSize()
 	if size <= 0 {
 		size = s.dl.waitFor(math.MaxInt64)
 	}
-	rate := int64(s.rate)
-	// The page at loOff ends at frame lo, and the next starts at next.
+	const seekNear, guesses = 4, 8 // seconds, and tries before it halves
+	early := int64(s.rate) * 5 / 2
+	// The page at loOff ends at frame lo, and the one after it starts at
+	// next. No page from hiOff on ends by the target.
 	loOff, lo, next := s.start, int64(0), s.start
 	hiOff, hi := size, max(s.frames, target+1)
-	side, halve := 0, false // the side the last guess moved: -1 lo, 1 hi
-	for tries := 0; tries < 24 && target-lo > rate && next < hiOff; tries++ {
+	for tries := 0; tries < 32 && target-lo > seekNear*int64(s.rate) && next < hiOff; tries++ {
 		guess := next + (hiOff-next)/2
-		if !halve && hi > lo {
-			aim := max(lo, target-rate/2)
+		if tries < guesses {
+			aim := max(lo, target-early)
 			guess = next + int64(float64(hiOff-next)*float64(aim-lo)/float64(hi-lo))
 		}
 		off, n, at, ok := s.pageAfter(guess, hiOff)
 		switch {
 		case !ok:
-			// No page starts from guess on: the one there starts before.
-			hiOff, side, halve = guess, 1, true
+			hiOff = guess
+			early *= 2
 		case at > target:
 			hiOff, hi = guess, at
-			halve, side = side == 1, 1
+			early *= 2
 		default:
 			loOff, lo, next = off, at, off+n
-			halve, side = side == -1, -1
 		}
 	}
 	if loOff == s.start {

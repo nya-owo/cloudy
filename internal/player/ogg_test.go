@@ -166,7 +166,7 @@ func TestOggPlaysWhileComingIn(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(asked) == 0 || len(asked) > 3 {
+	if len(asked) == 0 || len(asked) > 2 {
 		t.Errorf("the seek took %d connections, at %v of %d", len(asked), asked, len(body))
 	}
 }
