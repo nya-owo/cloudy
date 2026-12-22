@@ -52,10 +52,13 @@ func TestListFloats(t *testing.T) {
 	if _, ok := tt.Find("定位到正在播放"); ok {
 		t.Fatal("the song in view, the locate button stays")
 	}
-	top, ok := tt.Find("回到顶部")
+	// By its role: it came down under the pointer, and its tooltip, over it,
+	// says the same.
+	button, ok := tt.AccessByRole(ui.RoleButton, "回到顶部")
 	if !ok {
 		t.Fatal("scrolled down, no button back to the top")
 	}
+	top := button.Bounds
 	before, _ := a.trackList.Visible()
 	tt.ClickAt(ui.Point{X: top.X + top.W/2, Y: top.Y + top.H/2})
 	// It glides there: rows between show on the way.
