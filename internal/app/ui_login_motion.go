@@ -55,6 +55,9 @@ var (
 type loginMotion struct {
 	scene   string    // what the side shows
 	sceneAt time.Time // since when
+	within  bool      // it is the same sign-in still, under the switch between its ways
+	tiled   bool      // the side has the code's tile
+	stays   bool      // which stays where it is, within a sign-in
 	scanAt  time.Time // when the code was scanned, or signed in straight from waiting
 	rows    map[string]int
 	panel   ui.Rect // the window, laid out last
@@ -196,6 +199,13 @@ func (a *app) loginSee(c *ui.Context, side ui.Element, scene string) {
 	m := &a.lm
 	now := c.Now()
 	if scene != m.scene {
+		// The switch between the ways to sign in, once it is in, stays as
+		// what is under it changes.
+		was, step, _ := strings.Cut(m.scene, ":")
+		is, _, _ := strings.Cut(scene, ":")
+		m.within = was == is && step != "out" && step != "account" && step != "switching" &&
+			a.pluginUI.login.open && len(a.pluginUI.login.methods) > 1 && (m.within || now.Sub(m.sceneAt) >= loginRise)
+		m.stays = m.within && m.tiled
 		if m.scene != "" && a.motion != motionOff && !strings.HasSuffix(scene, ":done") {
 			m.sceneAt = now
 		}
@@ -207,14 +217,22 @@ func (a *app) loginSee(c *ui.Context, side ui.Element, scene string) {
 			m.filled = false
 		}
 	}
-	t := now.Sub(m.sceneAt)
+	if !m.within {
+		a.loginRiseIn(c, side)
+	}
+}
+
+// loginRiseIn has el come in with the scene.
+func (a *app) loginRiseIn(c *ui.Context, el ui.Element) {
+	m := &a.lm
+	t := c.Now().Sub(m.sceneAt)
 	if m.sceneAt.IsZero() || t >= loginRise {
 		return
 	}
 	k := part(t, 0, loginRise, easeOutQuint)
-	side.Opacity(k)
+	el.Opacity(k)
 	if a.motion == motionFull {
-		side.Translate(0, 6*(1-k))
+		el.Translate(0, 6*(1-k))
 	}
 	c.AnimationFrame()
 }
@@ -724,7 +742,7 @@ func (a *app) scannedFaceOf(c *ui.Context, ink ui.Color, picture, name string) {
 // shows for a sign-in.
 func (a *app) loginTilePop(c *ui.Context, tile ui.Element) {
 	t := c.Now().Sub(a.lm.sceneAt)
-	if a.motion != motionFull || t >= loginRise || !strings.HasSuffix(a.lm.scene, ":code") && !strings.HasSuffix(a.lm.scene, ":waiting") {
+	if a.motion != motionFull || a.lm.stays || t >= loginRise || !strings.HasSuffix(a.lm.scene, ":code") && !strings.HasSuffix(a.lm.scene, ":waiting") {
 		return
 	}
 	s := lerp(0.94, 1, part(t, 0, loginRise, easeOutQuint))

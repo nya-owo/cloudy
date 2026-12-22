@@ -2,6 +2,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -87,7 +88,32 @@ func result[T any](ctx context.Context, p *Plugin, method string, a args) (T, er
 	return out, nil
 }
 
+// maxSignInMethods is how many ways to sign in the login window has room for.
+const maxSignInMethods = 4
+
+// SignInMethods are the ways to sign in the plugin names, in its order.
+func (s *Plugin) SignInMethods() []SignInMethod {
+	var list []SignInMethod
+	for _, m := range s.manifest.Cloudy.SignInMethods {
+		if m.ID == "" || slices.ContainsFunc(list, func(had SignInMethod) bool { return had.ID == m.ID }) {
+			continue
+		}
+		m.Label = cmp.Or(s.t(m.Label), m.ID)
+		if list = append(list, m); len(list) == maxSignInMethods {
+			break
+		}
+	}
+	return list
+}
+
+// SignIn signs in the first way the plugin has.
 func (s *Plugin) SignIn(ctx context.Context, prompt func(music.SignInPrompt)) (*music.Account, error) {
+	return s.SignInWith(ctx, "", prompt)
+}
+
+// SignInWith signs in the way of the ID method, or the first if the plugin
+// has no such.
+func (s *Plugin) SignInWith(ctx context.Context, method string, prompt func(music.SignInPrompt)) (*music.Account, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -99,8 +125,12 @@ func (s *Plugin) SignIn(ctx context.Context, prompt func(music.SignInPrompt)) (*
 	}
 	s.signInCancel = cancel
 	s.mu.Unlock()
-	ctx = context.WithValue(ctx, promptKey{}, &loginPrompt{prompt})
-	return result[*music.Account](ctx, s, "signIn", args{})
+	ctx = context.WithValue(ctx, promptKey{}, &loginPrompt{show: prompt, done: ctx.Done()})
+	a := args{}
+	if list := s.SignInMethods(); len(list) > 0 {
+		a["method"] = list[max(0, slices.IndexFunc(list, func(m SignInMethod) bool { return m.ID == method }))].ID
+	}
+	return result[*music.Account](ctx, s, "signIn", a)
 }
 
 func (s *Plugin) SignOut(ctx context.Context) error {

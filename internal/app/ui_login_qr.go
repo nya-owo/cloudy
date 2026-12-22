@@ -309,7 +309,8 @@ type qrTileState struct {
 	fromCloud bool      // from the cloud, seen turning
 	state     string    // waiting, code, scanned or stale
 	stateAt   time.Time
-	old       *qrLayout // a code blown away as this one came
+	old       *qrLayout // a code blown away, as this one came or another way to sign in was picked
+	oldAt     time.Time // since when
 }
 
 // qrTile draws the code of the source id on its tile, whatever stands on
@@ -329,12 +330,22 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 		state = "waiting"
 	}
 	full := a.motion == motionFull
+	blowing := q.old != nil && now.Before(q.oldAt.Add(blowEnd))
 	if code == nil {
-		q.lay, q.old = nil, nil
+		if q.lay != nil && q.state == "code" && full && a.lm.within {
+			// Another way to sign in was picked.
+			q.old, q.oldAt = q.lay, now
+		} else if !blowing || !a.lm.within {
+			q.old = nil
+		}
+		q.lay = nil
 	} else if q.lay == nil || q.lay.code != code {
-		if q.lay != nil && full && state == "code" {
-			q.old, q.at, q.fromCloud = q.lay, now.Add(blowEnd), false
-		} else {
+		switch {
+		case q.lay != nil && full && state == "code":
+			q.old, q.oldAt, q.at, q.fromCloud = q.lay, now, now.Add(blowEnd), false
+		case q.lay == nil && full && blowing:
+			q.at, q.fromCloud = q.oldAt.Add(blowEnd), true
+		default:
 			q.old, q.at, q.fromCloud = nil, now, q.state == "waiting" && full
 		}
 		q.lay = layoutQR(code)
@@ -368,16 +379,40 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 		return
 	}
 	color := a.sourceColor(id)
-	lay, old, at, fromCloud, stateAt := q.lay, q.old, q.at, q.fromCloud, q.stateAt
+	lay, old, oldAt, at, fromCloud, stateAt := q.lay, q.old, q.oldAt, q.at, q.fromCloud, q.stateAt
 	still := a.win != nil && !a.win.IsFocused()
 	layer.Draw(func(p *ui.Painter, r ui.Rect) {
 		now := p.Now()
 		spin := spinAt(now)
 		fill := func(d qrDot) { p.Fill(d.r, d.color, d.radius) }
-		if lay == nil {
+		// The code before, blown away.
+		blown := time.Duration(blowEnd)
+		if old != nil {
+			blown = now.Sub(oldAt)
+		}
+		blow := func() {
+			og := gridIn(r, old.code.Size, qrPad)
+			for _, m := range old.mods {
+				if d, ok := dustAt(m, og, blown, true); ok {
+					fill(d)
+				}
+			}
+			p.AnimationFrame()
+		}
+		cloud := func() {
 			g := gridIn(r, 25, qrPad)
+			seen := part(blown, 0, blowEnd, linear)
 			for i := range cloudDots {
-				fill(cloudDotAt(cloudDotOf(i), spin, g, color))
+				d := cloudDotAt(cloudDotOf(i), spin, g, color)
+				d.color = d.color.Alpha(seen)
+				fill(d)
+			}
+		}
+		if lay == nil {
+			cloud()
+			if blown < blowEnd {
+				blow()
+				return
 			}
 			p.AnimationFrameRate(qrFrame)
 			return
@@ -405,16 +440,10 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 			return
 		}
 		if now.Before(at) {
-			// The code before, blown away.
-			if old != nil {
-				og := gridIn(r, old.code.Size, qrPad)
-				for _, m := range old.mods {
-					if d, ok := dustAt(m, og, now.Sub(at.Add(-blowEnd)), true); ok {
-						fill(d)
-					}
-				}
+			if fromCloud {
+				cloud()
 			}
-			p.AnimationFrame()
+			blow()
 			return
 		}
 		t := now.Sub(at)
@@ -450,6 +479,9 @@ func (a *app) qrTile(c *ui.Context, id, name string, code *qr.Code, scanned, fai
 		}
 		p.AnimationFrameRate(qrFrame)
 	})
+	if old != nil && state != "scanned" && state != "stale" {
+		a.qrMark(c, id, name, old, 1-part(now.Sub(oldAt), 0, 200*time.Millisecond, linear))
+	}
 	if state == "code" && !now.Before(at) {
 		k := part(now.Sub(at), settleEnd-200*time.Millisecond, settleEnd+200*time.Millisecond, easeOutQuint)
 		if k < 1 {

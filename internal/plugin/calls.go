@@ -14,7 +14,10 @@ import (
 
 type playbackKey struct{}
 type promptKey struct{}
-type loginPrompt struct{ show func(music.SignInPrompt) }
+type loginPrompt struct {
+	show func(music.SignInPrompt)
+	done <-chan struct{} // closed as the sign-in ends
+}
 type uploadKey struct{}
 
 // ForPlayback lets the current song skip the queue for background work.
@@ -46,6 +49,9 @@ func share(method string) bool {
 	}
 	return true
 }
+
+// signInEnds is how long an aborted sign-in has to stop, before the next.
+const signInEnds = time.Second
 
 func callBudget(ctx context.Context, method string) time.Duration {
 	switch method {
@@ -280,6 +286,19 @@ func (p *Plugin) run(ctx, caller context.Context, f *flight, method string, data
 				rt.CallFunction(abort, moejs.Undefined())
 			}
 		})
+		if method == "signIn" {
+			// host.signInPrompt can't tell which sign-in it is called for: what
+			// this one still says, on its way out, would show as the next's.
+			p.mu.Lock()
+			life := p.life
+			p.mu.Unlock()
+			select {
+			case <-ch:
+			case <-time.After(signInEnds):
+			case <-v.stopped:
+			case <-life.Done():
+			}
+		}
 	case <-v.stopped:
 		p.reset(v, false)
 	}

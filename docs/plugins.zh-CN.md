@@ -51,7 +51,8 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `api`：这份规范的版本，现在是 1。Cloudy 只加载它认识的 `api`；更新的版本表示插件需要更新的 Cloudy。
 - `minVersion`：插件能用的最旧的 Cloudy 版本。
 - `extensions`：插件实现了下面哪些扩展组，以及写的是每组的哪个版本。插件有某个组、而且版本是 Cloudy 认识的，Cloudy 才显示这个组对应的页面和按钮。
-- `qualities`：插件提供的音质，从低到高排。设置 › 播放 里会有这个插件自己的一行「〈插件名〉音质」，按 `label` 显示；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。主平台的那一行叫「播放音质」。播放这个插件的歌时，歌曲菜单的「音质」列的也是这些；下载它的歌也按这个音质。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
+- `qualities`：插件提供的音质，从低到高排。设置 › 播放 的「播放音质」按 `label` 列出它们，有几个音源时可以切换音源；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。主平台排在第一个。播放这个插件的歌时，歌曲菜单的「音质」列的也是这些；下载它的歌也按这个音质。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
+- `signInMethods`（可不写）：让用户在登录窗口里选的几种登录方式，见[登录](#登录)。
 - `services`：插件要用的宿主服务（见最后一节）。插件只能用它列出的服务。
 - `claims`：插件接管 Cloudy 以前自己保存的东西。目前只有 `netease`，即 Cloudy 1.x 存在系统钥匙串（或私有会话文件）里的网易云登录。只有官方插件（带 Cloudy 密钥签名的 `cloudy.sig`）能接管；没签名的插件写了 `claims` 会被忽略，插件照常加载。发布时把 `cloudy.sig` 放在 zip 旁边，内容是整个 zip 字节的 base64 Ed25519 签名。从文件夹安装的插件都算没签名。清单里叫 `official` 的字段一律忽略。
 
@@ -110,6 +111,16 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `text` 说明要做什么，或者进行到哪一步。
 - 有人扫了码，就传 `scanned: true`，知道是谁的话带上 `name` 和 `avatar`。再传新的 `qr` 或 `qrImage` 就重新开始。
 
+服务有几种登录方式的，在 `cloudy` 里用 `signInMethods` 列出来，最多四种，最常用的放第一个，名字要短：
+
+```json
+"signInMethods": [{ "id": "qq", "label": "QQ" }, { "id": "wechat", "label": "微信" }]
+```
+
+登录窗口会显示切换，`signIn({signal, method})` 收到选中那种的 `id`。用户换一种时，`signal` 会中止，再用新的 `method` 重新调用 `signIn`；下次登录从上次选的那种开始。1.5.5-preview.4 之后才有这个切换，更早的 Cloudy 不传 `method`，没收到就按第一种处理。
+
+`host.signInPrompt` 的内容会显示给当前正在进行的登录，所以 `signal` 中止后不要再调用它。Cloudy 会丢掉中止的 `signIn` 在结束前说的话，但最多等它一秒，就开始下一次登录。
+
 最后返回 `Account`。缺少设置时抛出 `setup` 错误并写明原因，原因会显示在登录窗口里。用户关掉窗口或换到别的音源时 `signal` 会中止：把它传给 `fetch`，并停止轮询。
 
 ### 启用、只用于匹配、停用
@@ -122,7 +133,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 
 切换时插件会重新加载，所以不用自己处理这件事。
 
-`host.webSignIn({url, cookiesOf, until, userAgent})` 打开的网页一开始没有任何人登录，关闭后 Cookie 和网页数据都会清掉，所以用户每次都可以换账号。
+`host.webSignIn({url, cookiesOf, until, userAgent})` 打开的网页一开始没有任何人登录，关闭后 Cookie 和网页数据都会清掉，所以用户每次都可以换账号。`signal` 中止时窗口也会关闭。
 
 `fetch(url, {redirect: "manual"})` 会原样返回重定向，用 `headers.get("location")` 和 `headers.getSetCookie()` 读取。每一跳的域名都要在网络权限里。
 

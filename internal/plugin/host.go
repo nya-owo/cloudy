@@ -44,6 +44,9 @@ type WebSignIn struct {
 	// Plugin and Name are the plugin's ID and its name, for the window.
 	Plugin string `json:"-"`
 	Name   string `json:"-"`
+	// Done is closed as the sign-in the page is for ends, and the page with
+	// it. It is nil outside of signIn.
+	Done <-chan struct{} `json:"-"`
 	// URL is the page to sign in on.
 	URL string `json:"url"`
 	// CookiesOf is where the cookies are for: those a request to this
@@ -283,6 +286,9 @@ func (p *Plugin) webSignIn(v *vm) native {
 			return moejs.Undefined(), err
 		}
 		o.Plugin, o.Name = p.manifest.ID, p.manifest.Name
+		if v.prompt != nil {
+			o.Done = v.prompt.done
+		}
 		promise, settle := v.loop.NewPromise()
 		go func() {
 			cookie, err := webSignIn(o)
