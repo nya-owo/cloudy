@@ -151,8 +151,6 @@ func (a *app) view(c *ui.Context) {
 	a.dialogsUp = 0 // counted as they are built, for the keys after (seekKeys)
 	// Under the dialogs its songs' menus open.
 	a.songRecognitionDialog(c)
-	a.loginDialog(c)
-	a.accountFlightView(c)
 	a.playlistNameDialog(c)
 	a.stylePickerDialog(c)
 	a.deletePlaylistDialog(c)
@@ -161,6 +159,9 @@ func (a *app) view(c *ui.Context) {
 	a.cloudDeleteDialog(c)
 	a.settingsPanel(c)
 	a.privateMessagesPanel(c)
+	// Over the settings, whose plugin page opens it.
+	a.loginDialog(c)
+	a.accountFlightView(c)
 	a.globalGlassDialog(c)
 	a.pluginDialogs(c)
 	a.automixDownloadDialog(c)
