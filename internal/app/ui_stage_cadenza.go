@@ -574,7 +574,7 @@ func (a *app) cadenzaWord(word lyrics.Word, p cadenzaPlace, n int, pos func() ti
 	}
 	box := ui.Box().Style(style.Position(style.Absolute), style.Left(cx+p.x-p.w/2), style.Top(p.y-p.h/2),
 		style.ZIndex(rank), style.Invisible(func() bool { return ink().opacity < 0.015 }),
-		ui.LivePose(func() style.Transform { return ink().pose }), ui.LiveOpacity(func() float32 { return ink().opacity })).PassThrough(true)
+		ui.LivePose(func() style.Transform { return ink().pose })).PassThrough(true)
 	box.Children(func() {
 		// The body is rastered for its largest, the hero's beat included.
 		a.stageWordBody(text, f, p.scale*1.36/1.54, ink)
@@ -589,14 +589,14 @@ func (a *app) cadenzaWord(word lyrics.Word, p cadenzaPlace, n int, pos func() ti
 						ui.Text(string(r)).Style(letter, style.TextColor(now(func() style.Color {
 							t := seconds()
 							g := cadenzaLetterGlow(t, start, to, i, len(letters)) * clamp01(cadenzaEase(t, from, to, 0, 1, 1, 16))
-							return accent().Alpha(min(0.95, g))
+							return accent().Alpha(min(0.95, g) * ink().opacity)
 						})))
 					}
 				})
 			})
 		} else {
 			ui.Show(func() bool { return ink().glow > 0.01 }, func() {
-				ui.Text(text).Style(glow, letter, style.TextColor(now(func() style.Color { return accent().Alpha(min(0.95, ink().glow)) }))).PassThrough(true)
+				ui.Text(text).Style(glow, letter, style.TextColor(now(func() style.Color { return accent().Alpha(min(0.95, ink().glow) * ink().opacity) }))).PassThrough(true)
 			})
 		}
 		// In a chorus, a ring widening about the word as it is sung.
@@ -607,7 +607,7 @@ func (a *app) cadenzaWord(word lyrics.Word, p cadenzaPlace, n int, pos func() ti
 			redrawn(ring, func() {
 				sung = clamp01((seconds() - start) / max(to-start, 0.01))
 				scale = ink().pose.Scale
-				color = accent()
+				color = accent().Alpha(ink().opacity)
 			})
 			ring.Draw(func(pt *ui.Painter, r ui.Rect) {
 				rad := max(r.W, r.H*1.08) * (0.55 + sung*0.45)
@@ -616,5 +616,5 @@ func (a *app) cadenzaWord(word lyrics.Word, p cadenzaPlace, n int, pos func() ti
 			})
 		})
 	})
-	a.stageSparks(box, func() float32 { return seconds() - start }, float64(word.Start/time.Millisecond), last, accent)
+	a.stageSparks(box, func() float32 { return seconds() - start }, float64(word.Start/time.Millisecond), last, accent, func() float32 { return ink().opacity })
 }

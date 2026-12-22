@@ -626,6 +626,21 @@ const (
 	discSmooth = time.Second / 40 // where it is large enough to be looked at
 )
 
+// withDisc is d from now, or a little longer: until the bar's cover turns,
+// for what moves slowly beside it to be drawn in the same frame rather than
+// ask for one of its own. What moves faster than the cover does not wait.
+func withDisc(now time.Time, d time.Duration) time.Duration {
+	if d < discFrame {
+		return d
+	}
+	due := now.Add(d)
+	turn := due.Truncate(discFrame)
+	if due.Sub(turn) > 4*time.Millisecond { // a timer a little late is on time
+		turn = turn.Add(discFrame)
+	}
+	return turn.Sub(now)
+}
+
 // at is how far it has turned by now.
 func (s *discState) at(now time.Time) float32 {
 	t := now.Sub(s.since).Seconds()
@@ -669,7 +684,7 @@ func (a *app) drawDisc(p painter, r ui.Rect, pic *ui.Bitmap, in float32, frame t
 		d.angle, d.since, d.on = d.at(now), now, playing
 	}
 	if d.on || now.Sub(d.since) < time.Duration(4*discCoast*float64(time.Second)) {
-		p.After(frame)
+		p.After(withDisc(now, frame))
 	}
 	p.Clip(r, r.W/2, func() {
 		p.Transform(ui.Rotation(d.at(now)).Around(r.X+r.W/2, r.Y+r.H/2), func() { drawPic(p, pic, r, in) })

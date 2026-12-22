@@ -107,16 +107,16 @@ const sparkTime = 0.6
 // accent, white-hot at first, fly out from its edge, slowing, shortening
 // and fading; more and farther off a line's last word. They are drawn only
 // while they fly, in frames the stage draws for the word anyway.
-func (a *app) stageSparks(e ui.Element, since func() float32, seed float64, last bool, accent func() style.Color) {
+func (a *app) stageSparks(e ui.Element, since func() float32, seed float64, last bool, accent func() style.Color, opacity func() float32) {
 	type spark struct {
-		t   float32
-		ink style.Color
+		t, a float32
+		ink  style.Color
 	}
 	var at spark
 	follow(func() spark {
 		if a.settings.StageSparks {
 			if t := since() / sparkTime; t >= 0 && t < 1 {
-				return spark{t, accent()}
+				return spark{t, opacity(), accent()}
 			}
 		}
 		return spark{t: -1}
@@ -141,7 +141,7 @@ func (a *app) stageSparks(e ui.Element, since func() float32, seed float64, last
 			edge := r.W/2*0.7*abs32(dx) + r.H/2*0.7*abs32(dy)
 			head := edge + reach*(0.55+0.45*lineRandom(seed, float64(i)+50))*out
 			tail := max(edge, head-reach*0.3*(1-t))
-			p.Line(cx+dx*tail, cy+dy*tail, cx+dx*head, cy+dy*head, 0.8+1.6*(1-t), color.Alpha(0.9*fade))
+			p.Line(cx+dx*tail, cy+dy*tail, cx+dx*head, cy+dy*head, 0.8+1.6*(1-t), color.Alpha(0.9*fade*at.a))
 		}
 	})
 }
@@ -587,7 +587,7 @@ func (a *app) tiltPartView(words []lyrics.Word, part tiltPart, pos func() time.D
 					ch.Style(style.LineHeight(1.35))
 				}
 				if i == 0 {
-					a.stageSparks(ch, elapsed, float64(word.Start/time.Millisecond), last && wi == len(words)-1, accent)
+					a.stageSparks(ch, elapsed, float64(word.Start/time.Millisecond), last && wi == len(words)-1, accent, func() float32 { return 1 })
 				}
 				i++
 				k++

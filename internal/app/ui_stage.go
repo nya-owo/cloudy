@@ -394,18 +394,21 @@ func (a *app) stageWord(word lyrics.Word, s wordShape, at func() time.Duration, 
 
 		return stageInk{style.Transform{X: x, Y: y, Rotate: rotate, Scale: scale}, opacity, blur, glow, color}
 	})).Get
-	box := ui.Box().Style(style.MarginEnd(s.margin), ui.LivePose(func() style.Transform { return ink().pose }), ui.LiveOpacity(func() float32 { return ink().opacity }))
+	box := ui.Box().Style(style.MarginEnd(s.margin), ui.LivePose(func() style.Transform { return ink().pose }), style.Invisible(func() bool { return ink().opacity < 0.004 }))
 	box.Children(func() {
 		a.stageWordBody(word.Text, f, s.scale, ink)
 		ui.Show(func() bool { return ink().glow > 0.01 }, func() {
-			ui.Text(word.Text).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.FontSize(f), style.FontWeight(800), style.NoWrap(true), style.TextColor(now(func() style.Color { return accent().Alpha(0.85 * ink().glow) })), style.Blur(f*0.2)).PassThrough(true)
+			ui.Text(word.Text).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.FontSize(f), style.FontWeight(800), style.NoWrap(true), style.TextColor(now(func() style.Color { return accent().Alpha(0.85 * ink().glow * ink().opacity) })), style.Blur(f*0.2)).PassThrough(true)
 		})
 	})
-	a.stageSparks(box, func() float32 { return float32((at() - word.Start).Seconds()) }, float64(word.Start/time.Millisecond), s.last, accent)
+	a.stageSparks(box, func() float32 { return float32((at() - word.Start).Seconds()) }, float64(word.Start/time.Millisecond), s.last, accent, func() float32 { return ink().opacity })
 }
 
+// stageWordBody shows a word as ink has it. Its opacity is in its color, as
+// the glow and the sparks over it have it in theirs: given to the word whole,
+// it would have them painted into a layer of their own in each frame.
 func (a *app) stageWordBody(word string, size, wordScale float32, ink func() stageInk) {
-	color := style.TextColor(func() style.Color { return ink().color })
+	color := style.TextColor(func() style.Color { return ink().color.Alpha(ink().opacity) })
 	blur := style.Blur(func() float32 {
 		if b := ink().blur; b > 0.3 {
 			return b

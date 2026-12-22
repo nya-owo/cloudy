@@ -2,6 +2,7 @@ package app
 
 import (
 	"runtime"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -462,6 +463,10 @@ func Run() error {
 	if err := prepareIsolatedProfile(); err != nil {
 		return err
 	}
+	// Half as much garbage as Go lets pile up by itself: the views stay as
+	// they were built, a heap about twice what it was as they were built
+	// anew, and twice as much garbage with it.
+	debug.SetGCPercent(50)
 	a := &app{
 		pageScroll: ui.NewScrollState(), navScroll: ui.NewScrollState(),
 		playlists:  map[music.Ref]*music.Playlist{},
