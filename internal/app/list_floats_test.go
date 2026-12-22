@@ -58,8 +58,9 @@ func TestListFloats(t *testing.T) {
 	}
 	before, _ := a.trackList.Visible()
 	tt.ClickAt(ui.Point{X: top.X + top.W/2, Y: top.Y + top.H/2})
-	tt.Advance(150 * time.Millisecond)
-	tt.Frame()
+	for range 16 { // the scroll sets out on a frame, and goes frame by frame
+		tt.Frame()
+	}
 	if mid, _ := a.trackList.Visible(); mid == 0 || mid >= before {
 		t.Fatalf("back to the top jumped: row %d, then %d", before, mid)
 	}

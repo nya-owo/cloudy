@@ -459,6 +459,12 @@ func (a *app) shortcuts(root ui.Element) {
 // menus and the dialogs take it before.
 func (a *app) escape() func() {
 	switch {
+	case a.songDrag.moving():
+		// A song in the hand is let go where it was.
+		return func() {
+			a.songDrag.pressed = false
+			a.songDrag.settle()
+		}
 	case a.nowPlaying && a.wallState.find.open:
 		return a.closeWallFind
 	case a.npFull && (a.nowPlaying || !a.batch.order):

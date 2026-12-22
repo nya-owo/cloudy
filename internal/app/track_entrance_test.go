@@ -70,6 +70,7 @@ func inked(tt *ui.Tester, r ui.Rect, w int) (n int) {
 	img := tt.Image()
 	k := float32(img.Bounds().Dx()) / float32(w)
 	at := image.Rect(int(r.X*k), int(r.Y*k), int((r.X+r.W)*k), int((r.Y+r.H)*k))
+	at = at.Intersect(img.Bounds()) // a page sliding in reaches past the window
 	back := img.RGBAAt(at.Min.X, at.Min.Y)
 	for y := at.Min.Y; y < at.Max.Y; y++ {
 		for x := at.Min.X; x < at.Max.X; x++ {

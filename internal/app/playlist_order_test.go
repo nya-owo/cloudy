@@ -189,7 +189,7 @@ func TestDragGivenUp(t *testing.T) {
 	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 20})
 	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 10})
 	tt.Release(ui.Point{X: f.X, Y: f.Y + 10})
-	tt.Frame()
+	settle(tt) // its card settles back, over the row
 	tt.Press(ui.Point{X: f.X, Y: f.Y + 8}, 0)
 	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 30})
 	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 130})

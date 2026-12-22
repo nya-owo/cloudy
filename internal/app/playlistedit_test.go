@@ -496,6 +496,7 @@ func TestSongMenuClosesOnRightClickAndScroll(t *testing.T) {
 	if a.menu.open {
 		t.Fatal("a second right click opened another menu rather than close it")
 	}
+	a.menu.closedAt = time.Time{} // long since: a Tester's clock is not this one
 	if err := tt.RightClick("填充2"); err != nil {
 		t.Fatal(err)
 	}

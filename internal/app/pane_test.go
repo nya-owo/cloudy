@@ -169,6 +169,7 @@ func TestCoverFlight(t *testing.T) {
 	a.redraw()
 	tt.Frame()
 	testFlight(a, "nowhere", ui.Rect{W: 100, H: 100})
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
