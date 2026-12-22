@@ -10,29 +10,38 @@ import (
 // has said what they hold (#60).
 func TestQualityLockedByMembership(t *testing.T) {
 	a := newTestApp()
+	locked := func(level string) string {
+		for _, q := range levelsOf(music.NetEase) {
+			if q.ID == level {
+				return a.levelLocked(music.NetEase, q)
+			}
+		}
+		t.Fatalf("no level %s", level)
+		return ""
+	}
 	a.profile = nil
-	if a.levelLocked("exhigh") != "" || a.levelLocked("lossless") == "" || a.levelLocked("jymaster") == "" {
+	if locked("exhigh") != "" || locked("lossless") == "" || locked("jymaster") == "" {
 		t.Error("signed out: lossy open, lossless and 超清母带 locked")
 	}
 	a.profile = &music.Account{ID: "1"}
 	a.vipKnown = false
-	if a.levelLocked("jymaster") != "" {
+	if locked("jymaster") != "" {
 		t.Error("locked before NetEase said what is held")
 	}
 	a.vipKnown, a.vip = true, nil
-	if a.levelLocked("hires") == "" || a.levelLocked("higher") != "" {
+	if locked("hires") == "" || locked("higher") != "" {
 		t.Error("no membership: Hi-Res open or 较高 locked")
 	}
-	a.vip = []music.MemberPlan{{Name: "黑胶VIP"}}
-	if a.levelLocked("lossless") != "" || a.levelLocked("jymaster") == "" {
+	a.vip = namedPlans([]music.MemberPlan{{Name: "黑胶VIP"}})
+	if locked("lossless") != "" || locked("jymaster") == "" {
 		t.Error("黑胶VIP: lossless locked or 超清母带 open")
 	}
-	a.vip = []music.MemberPlan{{Name: "黑胶SVIP"}}
-	if a.levelLocked("jymaster") != "" || a.levelLocked("hires") != "" {
+	a.vip = namedPlans([]music.MemberPlan{{Name: "黑胶SVIP"}})
+	if locked("jymaster") != "" || locked("hires") != "" {
 		t.Error("黑胶SVIP: something locked")
 	}
-	a.vip = []music.MemberPlan{{Name: "音乐包"}}
-	if a.levelLocked("lossless") == "" {
+	a.vip = namedPlans([]music.MemberPlan{{Name: "音乐包"}})
+	if locked("lossless") == "" {
 		t.Error("音乐包 opened lossless")
 	}
 	for _, act := range a.qualityAction(nil).sub[0] {
@@ -51,8 +60,8 @@ func TestCloudSongQualityOpen(t *testing.T) {
 	a.vipKnown, a.vip = true, nil
 	cloud := new(withRights(fixtureSong(1), 0, &fixturePrivilege{ID: 1, Pl: 320000, Cs: true}))
 	for _, act := range a.qualityAction(cloud).sub[0] {
-		if act.locked != "" || act.tag != "" {
-			t.Errorf("cloud song: %s locked %q, tagged %q", act.label, act.locked, act.tag)
+		if act.locked != "" || act.needs != nil {
+			t.Errorf("cloud song: %s locked %q, needs %v", act.label, act.locked, act.needs)
 		}
 	}
 	other := new(withRights(fixtureSong(2), 0, &fixturePrivilege{ID: 2, Pl: 320000, St: 0}))

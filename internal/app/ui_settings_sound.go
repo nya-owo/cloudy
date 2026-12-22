@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -195,8 +194,8 @@ func (a *app) soundChain(k *settingsKit) {
 // levels, what each needs, and the one chosen.
 type qualityChoice struct {
 	name   string
-	labels []string // as 无损（FLAC）
-	needs  []string // as 黑胶 VIP, or ""
+	labels []string       // as 无损（FLAC）
+	needs  []*music.Needs // the membership each takes, or nil
 	chosen int
 	pick   func(i int)
 }
@@ -212,31 +211,23 @@ func (q qualityChoice) now() string {
 func (a *app) qualitySources() []qualityChoice {
 	var out []qualityChoice
 	add := func(info music.Info) {
-		levels, netease := levelsOf(info.ID), info.ID == music.NetEase
+		levels := levelsOf(info.ID)
 		if len(levels) == 0 {
 			return
 		}
 		q := qualityChoice{name: info.Name, chosen: -1, pick: func(i int) {
-			if netease {
-				if why := a.levelLocked(levels[i].ID); why != "" {
-					a.toast = why
-					return
-				}
+			if why := a.levelLocked(info.ID, levels[i]); why != "" {
+				a.toast = why
+				return
 			}
 			a.setQuality(info.ID, levels[i].ID)
 		}}
-		if netease {
+		if info.ID == music.NetEase {
 			q.chosen = 2 // what an unknown level plays as
 		}
 		now := a.qualityFor(info.ID)
 		for i, l := range levels {
-			need := ""
-			if netease {
-				if need = levelNeeds(l.ID); need != "" {
-					need = "黑胶 " + need
-				}
-			}
-			q.labels, q.needs = append(q.labels, l.Label), append(q.needs, need)
+			q.labels, q.needs = append(q.labels, l.Label), append(q.needs, l.Needs)
 			if l.ID == now {
 				q.chosen = i
 			}
@@ -286,8 +277,8 @@ func (a *app) qualityLadder(k *settingsKit, srcs []qualityChoice) {
 			on := i == q.chosen
 			b := ui.ButtonBase(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(0, 4, 0, 4).AlignItems(ui.End).FocusRing(false).
 				Label("播放音质：" + label).Selected(on).Background(ui.Transparent).TextColor(ink.text)
-			if q.needs[i] != "" {
-				b.Tooltip("需要" + q.needs[i])
+			if n := q.needs[i]; n != nil {
+				b.Tooltip("需要" + needsName(n))
 			}
 			fill := ui.Hex(pick2(dark, "#48474f", "#d9d8df"))
 			switch {
@@ -306,8 +297,8 @@ func (a *app) qualityLadder(k *settingsKit, srcs []qualityChoice) {
 			}
 			b.Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					if q.needs[i] != "" {
-						ui.Text(c, q.needs[i]).FontSize(11).TextColor(ink.muted).TextAlign(ui.Center).SingleLine().Margin(0, 0, 3, 0)
+					if n := q.needs[i]; n != nil {
+						ui.Text(c, needsName(n)).FontSize(11).TextColor(ink.muted).TextAlign(ui.Center).SingleLine().Margin(0, 0, 3, 0)
 					}
 					ui.Box(c).Height(h).Radius(8).Background(fill)
 					ui.Text(c, name).FontSize(13).FontWeight(pick2(on, 600, 400)).TextAlign(ui.Center).SingleLine().Margin(5, 0, 0, 0)
@@ -566,11 +557,7 @@ func (a *app) soundRows(k *settingsKit) {
 				chosen = q.labels[q.chosen]
 			}
 			k.row(label, "切换后立即生效；会员不够时，播放所能播放的最高音质", func() {
-				choose := k.choose
-				if slices.ContainsFunc(q.needs, func(need string) bool { return need != "" }) {
-					choose = k.chooseLevel
-				}
-				choose(fmt.Sprint("quality-", i), label, chosen, q.labels, q.pick)
+				k.chooseLevel(fmt.Sprint("quality-", i), label, chosen, q.labels, q.needs, q.pick)
 			})
 		}
 		k.row("音量均衡", "按音源提供的响度调整音量，让每首歌听起来一样响", func() { a.normalizeSwitch(k) })

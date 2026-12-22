@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -93,7 +94,7 @@ type menuAction struct {
 	title, note string
 	icon        *ui.SVG
 	checked     bool
-	tag         string // the membership it needs, marked as NetEase marks it: "VIP" or "SVIP"
+	needs       *music.Needs // the membership it takes, marked, if any
 	// locked, if set, says why it cannot be chosen: it shows dimmed, and a
 	// press says so, keeping the menu open.
 	locked string
@@ -580,9 +581,7 @@ func (a *app) menuRowIn(c *ui.Context, act menuAction, opens bool, slot float32,
 			ui.Box(c.Key("no-icon")).Size(slot, menuIcon).Shrink(0)
 		}
 		ui.Text(c, title).FontSize(13.5).FontWeight(500).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(words)
-		if act.tag != "" {
-			vipTag(c, act.tag, act.tag == "SVIP")
-		}
+		needsTag(c, act.needs)
 		if act.note != "" {
 			ui.Text(c, act.note).FontSize(12).TextColor(ink.faint).Shrink(0)
 		}
@@ -614,8 +613,8 @@ func (a *app) valueSelect(c *ui.Context, label string, selected *string, options
 func (a *app) paneSelect(c *ui.Context, label string, selected *string, options []string, family ...func(option string) string) bool {
 	before := *selected
 	needs := func(option string) {}
-	if a.selectNeeds {
-		needs = func(option string) { needsTag(c, option) }
+	if marks := a.selectNeeds; len(marks) == len(options) {
+		needs = func(option string) { needsTag(c, marks[slices.Index(options, option)]) }
 	}
 	font := func(e ui.Element, option string) {
 		if len(family) > 0 {

@@ -3,6 +3,7 @@ package app
 import (
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,15 +195,19 @@ func (a *app) settingsStoragePage(k *settingsKit) {
 		a.downloadLayoutRows(k)
 		if sourceExtensions(music.Ref{Source: music.NetEase}).Download != nil {
 			k.row("下载音质", "可以和播放音质不同，只用于网易云的歌，其他音源的歌按各自的播放音质下载；无损、Hi-Res 与超清母带占用的空间大得多", func() {
-				labels := make([]string, len(downloadLevels))
+				labels, needs := make([]string, len(downloadLevels)), make([]*music.Needs, len(downloadLevels))
+				levels := levelsOf(music.NetEase)
 				chosen := downloadLevels[0].label
 				for i, d := range downloadLevels {
 					labels[i] = d.label
+					if at := slices.IndexFunc(levels, func(q music.Quality) bool { return q.ID == d.level }); at >= 0 {
+						needs[i] = levels[at].Needs
+					}
 					if d.level == s.DownloadQuality {
 						chosen = d.label
 					}
 				}
-				k.chooseLevel("download-quality", "下载音质", chosen, labels, func(i int) {
+				k.chooseLevel("download-quality", "下载音质", chosen, labels, needs, func(i int) {
 					s.DownloadQuality = downloadLevels[i].level
 					a.changed()
 				})

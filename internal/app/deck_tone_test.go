@@ -106,23 +106,6 @@ func hueGap(a, b float64) float64 {
 	return d
 }
 
-// contrast is the WCAG contrast ratio of a and b, as their sRGB shows
-// them.
-func contrast(a, b ui.Color) float64 {
-	rel := func(c ui.Color) float64 {
-		lin := func(v uint8) float64 {
-			x := float64(v) / 255
-			if x <= 0.04045 {
-				return x / 12.92
-			}
-			return math.Pow((x+0.055)/1.055, 2.4)
-		}
-		return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
-	}
-	la, lb := rel(a)+0.05, rel(b)+0.05
-	return math.Max(la, lb) / math.Min(la, lb)
-}
-
 // A page a shade lighter makes a ground a shade lighter, never a leap:
 // dragging the picture's share once crossed a step from #634345 to #22080c.
 func TestDeckColorsHaveNoSteps(t *testing.T) {

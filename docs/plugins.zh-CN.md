@@ -52,6 +52,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 - `minVersion`：插件能用的最旧的 Cloudy 版本。
 - `extensions`：插件实现了下面哪些扩展组，以及写的是每组的哪个版本。插件有某个组、而且版本是 Cloudy 认识的，Cloudy 才显示这个组对应的页面和按钮。
 - `qualities`：插件提供的音质，从低到高排。设置 › 播放 的「播放音质」按 `label` 列出它们，有几个音源时可以切换音源；播放时 `stream` 收到的 `quality` 是用户选的那一项的 `id`，用户没选过时是中间那一项。主平台排在第一个。播放这个插件的歌时，歌曲菜单的「音质」列的也是这些；下载它的歌也按这个音质。不写 `qualities` 时，按 mygo-music 的 `standard`、`high`、`lossless`。
+  只有会员能用的档位用 `needs` 写明，见[会员](#会员)。
 - `signInMethods`（可不写）：让用户在登录窗口里选的几种登录方式，见[登录](#登录)。
 - `services`：插件要用的宿主服务（见最后一节）。插件只能用它列出的服务。
 - `claims`：插件接管 Cloudy 以前自己保存的东西。目前只有 `netease`，即 Cloudy 1.x 存在系统钥匙串（或私有会话文件）里的网易云登录。只有官方插件（带 Cloudy 密钥签名的 `cloudy.sig`）能接管；没签名的插件写了 `claims` 会被忽略，插件照常加载。发布时把 `cloudy.sig` 放在 zip 旁边，内容是整个 zip 字节的 base64 Ed25519 签名。从文件夹安装的插件都算没签名。清单里叫 `official` 的字段一律忽略。
@@ -122,6 +123,25 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 `host.signInPrompt` 的内容会显示给当前正在进行的登录，所以 `signal` 中止后不要再调用它。Cloudy 会丢掉中止的 `signIn` 在结束前说的话，但最多等它一秒，就开始下一次登录。
 
 最后返回 `Account`。缺少设置时抛出 `setup` 错误并写明原因，原因会显示在登录窗口里。用户关掉窗口或换到别的音源时 `signal` 会中止：把它传给 `fetch`，并停止轮询。
+
+### 会员
+
+`qualities` 里要会员才能用的档位，在 `needs` 里写明是哪种会员：
+
+```json
+{ "id": "master", "label": "母带",
+  "needs": { "label": "SVIP", "name": "超级会员", "color": "#ecca90", "plans": ["svip"] } }
+```
+
+- `label` 是菜单里这一档旁边的小标签，写一个词就好。`name`（可不写）是会员的全名，用在设置 › 播放，以及「开通超级会员后才能使用」这样的提示里。
+- `color`（可不写）是标签的底色，写成 `#rrggbb`，文字颜色由 Cloudy 选看得清的。不写就是灰色。
+- `plans` 是哪些会员能用这一档，写会员的 `id`，和 `cloudy.membership.memberships` 返回的对应：`[{ id, name, level, expires, color }]`，最高的放第一个，除了 `name` 都可以不写。`expires` 是毫秒时间戳。第一个会显示在用户名字旁边。
+
+插件是主平台，并且有 `membership` 扩展组时，Cloudy 会锁住用户的会员用不了的档位：没登录，或者没有 `plans` 里的任何一种。`memberships` 还没返回时不锁；用户有一种没写 `id` 的会员时不锁；没写 `plans` 的档位也不锁。不是主平台的音源只显示标签。锁只是提示：不管 `quality` 是什么，`stream` 都要返回用户能听的最好的那一档。
+
+`membership` 组里的 `importCookie` 可以不写，只有网易云的登录窗口会用到它。
+
+`needs`、`id` 和 `color` 是 1.5.5-preview.4 之后才有的，更早的 Cloudy 会忽略它们。
 
 ### 启用、只用于匹配、停用
 

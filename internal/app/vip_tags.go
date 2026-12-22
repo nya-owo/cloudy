@@ -1,8 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"log"
+	"math"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/legacy/ui"
@@ -10,78 +13,108 @@ import (
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// The memberships of who is signed in, as NetEase tells them, and the
-// marks that show them and the qualities that need one, in the black and
-// gold NetEase's vinyl memberships wear.
+// The memberships of who is signed in, as their source tells them, and the
+// marks that show them and the qualities that need one, each in the color
+// the source gives it.
 
-// vipTag is a small mark: "VIP" or "SVIP" by a quality that needs it, or a
-// membership by the listener's name. SVIP takes the gold, VIP the black.
-func vipTag(c *ui.Context, text string, svip bool) ui.Element {
-	return vipTagSized(c, text, svip, 9.5)
-}
+// The black and gold of NetEase's vinyl memberships.
+const (
+	vinylBlack = "#2b2622"
+	vinylGold  = "#ecca90"
+)
 
-// vipTagSized is vipTag at size, its height that of a line of it.
-func vipTagSized(c *ui.Context, text string, svip bool, size float32) ui.Element {
-	bg, ink := ui.Hex("#2b2622"), ui.Hex("#f0d3a0")
-	if svip {
-		bg, ink = ui.Hex("#ecca90"), ui.Hex("#2b1f10")
+// planTag is a small mark of a membership: by a quality that needs it, or by
+// the listener's name. It is filled with color, or grey where that is none.
+func planTag(c *ui.Context, text, color string, size float32) ui.Element {
+	bg, ok := hexColor(color)
+	if !ok {
+		bg = neutralColor
 	}
-	return ui.Text(c, text).FontSize(size).FontWeight(800).LetterSpacing(0.2).LineHeight(1.25).TextColor(ink).Background(bg).
-		Padding(0, size/2).Radius(4).Shrink(0).SingleLine()
+	return ui.Text(c, text).FontSize(size).FontWeight(800).LetterSpacing(0.2).LineHeight(1.25).TextColor(planInk(bg)).Background(bg).
+		Padding(0, size/2).Radius(4).MaxWidth(size * 11).Shrink(0).SingleLine()
 }
 
-// levelNeeds is the membership a stream level needs, as NetEase marks it
-// in its quality menu: none for the lossy ones.
-func levelNeeds(level string) string {
+// planInk is the color words read best in on bg: white, or bg all but black.
+// On the vinyl's black they are its gold.
+func planInk(bg ui.Color) ui.Color {
+	if black, _ := hexColor(vinylBlack); bg == black {
+		return ui.Hex("#f0d3a0")
+	}
+	dark := bg.Mix(ui.RGB(0, 0, 0), 0.85)
+	if contrast(white, bg) >= contrast(dark, bg) {
+		return white
+	}
+	return dark
+}
+
+// contrast is the WCAG contrast ratio of a and b, as their sRGB shows
+// them.
+func contrast(a, b ui.Color) float64 {
+	rel := func(c ui.Color) float64 {
+		lin := func(v uint8) float64 {
+			x := float64(v) / 255
+			if x <= 0.04045 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+	}
+	la, lb := rel(a)+0.05, rel(b)+0.05
+	return math.Max(la, lb) / math.Min(la, lb)
+}
+
+// neteaseNeeds is the membership a level of NetEase's needs, for a plugin of
+// it that names none: none for the lossy ones.
+func neteaseNeeds(level string) *music.Needs {
 	switch level {
 	case "lossless", "hires":
-		return "VIP"
+		return &music.Needs{Label: "VIP", Name: "黑胶 VIP", Color: vinylBlack, Plans: []string{"vip", "svip"}}
 	case "jymaster":
-		return "SVIP"
+		return &music.Needs{Label: "SVIP", Name: "黑胶 SVIP", Color: vinylGold, Plans: []string{"svip"}}
 	}
-	return ""
+	return nil
 }
 
-// optionNeeds is what levelNeeds says of the quality a select's option
-// names, playing or downloading; "" for any other option.
-func optionNeeds(label string) string {
-	for _, q := range qualityLevels {
-		if q.label == label {
-			return levelNeeds(q.level)
+// namedPlans gives NetEase's memberships the ID and color a plugin from
+// before there were any leaves out, by their names.
+func namedPlans(plans []music.MemberPlan) []music.MemberPlan {
+	plans = slices.Clone(plans)
+	for i := range plans {
+		p := &plans[i]
+		id, color := "other", vinylBlack
+		switch p.Name {
+		case "黑胶SVIP":
+			id, color = "svip", vinylGold
+		case "黑胶VIP":
+			id = "vip"
 		}
+		p.ID, p.Color = cmp.Or(p.ID, id), cmp.Or(p.Color, color)
 	}
-	for _, d := range downloadLevels {
-		if d.label == label {
-			return levelNeeds(d.level)
-		}
-	}
-	return ""
+	return plans
 }
 
-// needsTag marks an option that needs a membership.
-func needsTag(c *ui.Context, label string) {
-	if t := optionNeeds(label); t != "" {
-		vipTag(c, t, t == "SVIP")
+// needsTag marks what needs a membership, if it does.
+func needsTag(c *ui.Context, n *music.Needs) {
+	if n != nil {
+		planTag(c, n.Label, n.Color, 9.5)
 	}
 }
+
+// needsName is a membership in full.
+func needsName(n *music.Needs) string { return cmp.Or(n.Name, n.Label) }
 
 // memberTag marks a membership by the listener's name: its name and level,
 // in full, or short where room is short ("SVIP 7").
 func memberTag(c *ui.Context, m music.MemberPlan, short bool) ui.Element {
-	name := m.Name
+	name, size := m.Name, float32(9.5)
 	if short {
-		name = strings.TrimPrefix(name, "黑胶")
+		name, size = strings.TrimPrefix(name, "黑胶"), 8.5
 	}
 	if m.Level > 0 {
-		name += fmt.Sprintf(" %d", m.Level)
-		if !short {
-			name = m.Name + fmt.Sprintf(" · Lv.%d", m.Level)
-		}
+		name += fmt.Sprintf(pick2(short, " %d", " · Lv.%d"), m.Level)
 	}
-	if short {
-		return vipTagSized(c, name, svip(m), 8.5)
-	}
-	return vipTag(c, name, svip(m))
+	return planTag(c, name, m.Color, size)
 }
 
 // loadMemberships asks the account's source what memberships the listener
@@ -94,7 +127,7 @@ func (a *app) loadMemberships(prof *music.Account) {
 	if prof == nil || m == nil {
 		return
 	}
-	gen := a.accountGen
+	gen, netease := a.accountGen, accountSource() == music.NetEase
 	go func() {
 		ctx, cancel := sourceContext()
 		defer cancel()
@@ -102,6 +135,9 @@ func (a *app) loadMemberships(prof *music.Account) {
 		if err != nil {
 			log.Printf("vip info: %v", err)
 			return
+		}
+		if netease {
+			ms = namedPlans(ms)
 		}
 		a.post(func() {
 			if gen == a.accountGen {
@@ -113,35 +149,24 @@ func (a *app) loadMemberships(prof *music.Account) {
 	}()
 }
 
-// svip reports whether m is 黑胶SVIP, the one that plays 超清母带.
-func svip(m music.MemberPlan) bool { return m.Name == "黑胶SVIP" }
-
-// levelLocked reports why level is of no use to who listens, or "": a
-// lossless level needs 黑胶VIP or SVIP and 超清母带 SVIP, so none of them
-// signed out. Signed in, it waits for NetEase to say what they hold. With
-// another main source, whose account a.profile is, nothing is known of it.
-func (a *app) levelLocked(level string) string {
-	need := levelNeeds(level)
-	if need == "" || accountSource() != music.NetEase {
-		return ""
+// levelLocked reports why q, a level of source's, is of no use to who
+// listens, or "": it needs a membership they don't hold. Signed in, it waits
+// for the source to say what they hold, and one without an ID may be any.
+// Nothing is known of a source other than the main one, whose account
+// a.profile is, nor of one that tells no memberships.
+func (a *app) levelLocked(source string, q music.Quality) string {
+	if neteaseLevels(source) {
+		source = music.NetEase
 	}
-	name := "黑胶 VIP"
-	if need == "SVIP" {
-		name = "黑胶 SVIP"
+	n := q.Needs
+	if n == nil || len(n.Plans) == 0 || source != accountSource() || accountExtensions().Membership == nil {
+		return ""
 	}
 	if a.profile == nil {
-		return "登录并开通" + name + "后才能使用"
+		return "登录并开通" + needsName(n) + "后才能使用"
 	}
-	if !a.vipKnown {
+	if !a.vipKnown || slices.ContainsFunc(a.vip, func(m music.MemberPlan) bool { return m.ID == "" || slices.Contains(n.Plans, m.ID) }) {
 		return ""
 	}
-	vip, top := false, false
-	for _, m := range a.vip {
-		top = top || svip(m)
-		vip = vip || svip(m) || m.Name == "黑胶VIP"
-	}
-	if need == "SVIP" && !top || need == "VIP" && !vip {
-		return "开通" + name + "后才能使用"
-	}
-	return ""
+	return "开通" + needsName(n) + "后才能使用"
 }
