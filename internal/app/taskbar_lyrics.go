@@ -284,29 +284,9 @@ func (a *app) tbView() {
 	l := newLive()
 	t.live = l
 	a.nFloatTheme(l, true)
-	c, pl := nui.Current(), a.pl
-	nui.Watch(from(l, func() string { return a.shownCover() }), func(_, _ string) { a.followCover() })
-
-	// Read again as the line changes, not on a clock.
-	next := nui.NewSignal(0)
-	stop := func() {}
-	nui.Effect(func() {
-		l.rev.Get()
-		next.Get()
-		stop()
-		stop = func() {}
-		if !pl.Playing() {
-			return
-		}
-		lines, _ := a.shownLyrics()
-		pos := a.lyricPos()
-		wait := time.Second
-		if i := lyrics.Index(lines, pos); i+1 < len(lines) {
-			wait = max(lines[i+1].At-pos, 30*time.Millisecond)
-		}
-		stop = c.After(wait, func() { next.Set(next.Peek() + 1) })
-	})
-	sh := nui.NewMemo(from(l, func() tbShown { next.Get(); return a.tbLines() }))
+	nui.Effect(func() { l.rev.Get(); a.followCover() })
+	next := a.nLyricTick(l) // read again as the line changes, not on a clock
+	sh := nui.NewMemo(from(l, func() tbShown { next(); return a.tbLines() }))
 	ink := from(l, a.tbInk)
 	left := nui.NewMemo(from(l, func() bool { _, left := t.layout.roomFor(a.settings.TaskbarLyricsSide); return left }))
 
@@ -543,10 +523,10 @@ func (a *app) tbButtons(l *live, ink func() ui.Color, shown *nui.Animated, left 
 			return s.Right(tbPad)
 		})).Children(func() {
 		size := s.Of(s.Width(tbButton), s.Height(tbButton))
-		a.nLikeButton(l, a.pl.Current, 16, ink, just(ui.Hex("#ff3b43"))).Style(s.Margin((tbButton - 32) / 2))
-		a.nIconButton(just(iconPrev), 16, ink, says("上一首"), a.did(a.pl.Prev)).Style(size)
-		a.nPlayButton(l, 18, ink).Style(size)
-		a.nIconButton(just(iconNext), 16, ink, says("下一首"), a.did(a.pl.Next)).Style(size)
+		a.nLikeButton(l, a.pl.Current, just(float32(16)), ink, just(ui.Hex("#ff3b43"))).Style(size)
+		a.nIconButton(just(iconPrev), just(float32(16)), ink, says("上一首"), a.did(a.pl.Prev)).Style(size)
+		a.nPlayButton(l, just(float32(18)), ink).Style(size)
+		a.nIconButton(just(iconNext), just(float32(16)), ink, says("下一首"), a.did(a.pl.Next)).Style(size)
 	})
 }
 
