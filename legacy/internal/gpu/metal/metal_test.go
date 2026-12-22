@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,16 @@ import (
 	"github.com/egoist/mygo/legacy/internal/gpu/gputest"
 	"github.com/egoist/mygo/legacy/internal/scene"
 )
+
+// appleGPU skips a test that compares two ways to draw bit for bit but on
+// Apple's GPUs: those of Intel Macs, as of GitHub's Intel runners, round the
+// last bit of a component differently between two pipelines.
+func appleGPU(t *testing.T) {
+	t.Helper()
+	if runtime.GOARCH != "arm64" {
+		t.Skip("bit-exact on Apple GPUs only")
+	}
+}
 
 // unavailable ends a test for which Metal cannot be used: it skips it, or, where
 // MYGO_GPU_REQUIRED is set (a machine with a GPU, CI for it), fails it, so that
@@ -393,6 +404,7 @@ func TestCullDrawsTheSamePixels(t *testing.T) {
 // inside their border and whole, in BGRA8 and float16 targets, and requires
 // the same bytes, and the CPU renderer's pixels.
 func TestRingSplitDrawsTheSamePixels(t *testing.T) {
+	appleGPU(t)
 	r, err := newRenderer()
 	if err != nil {
 		unavailable(t, err)
@@ -511,6 +523,7 @@ func identityCases() []gputest.CullCase {
 // their classes, gpu.Batch.Joined) and apart (gpu.Builder.NoJoin), and with
 // the general one, in BGRA8 and float16 targets, and requires the same bytes.
 func TestClassesDrawTheSamePixels(t *testing.T) {
+	appleGPU(t)
 	r, err := newRenderer()
 	if err != nil {
 		unavailable(t, err)
@@ -583,6 +596,7 @@ func TestClassesDrawTheSamePixels(t *testing.T) {
 // bytes. The cases include rounded, continuous and rotated clips with masks,
 // where the pieces must not change the clip's mask area.
 func TestSplitsDrawTheSamePixels(t *testing.T) {
+	appleGPU(t)
 	r, err := newRenderer()
 	if err != nil {
 		unavailable(t, err)
@@ -782,6 +796,7 @@ var upstreamShader string
 // knob-against-knob tests cannot: the restructured plain path, the early return
 // of frameOf and the guarded paths of the shader, against the old shader.
 func TestMatchesTheUpstreamShader(t *testing.T) {
+	appleGPU(t)
 	r, err := newRenderer()
 	if err != nil {
 		unavailable(t, err)
@@ -877,6 +892,7 @@ func TestCullTransformedShadows(t *testing.T) {
 // targets, at the size of a window of a retina display too, and requires the
 // same bytes.
 func TestFastFillDrawsTheSamePixels(t *testing.T) {
+	appleGPU(t)
 	r, err := newRenderer()
 	if err != nil {
 		unavailable(t, err)
