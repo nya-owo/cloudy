@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // How things move across the app: three speeds, for one hand. What follows
@@ -755,10 +756,15 @@ func (a *app) sidebarColor() s.Color {
 // little more on the beat, as the progress is lit.
 func (a *app) rowGlow() {
 	when(func() bool { return a.settings.NpLight }, func() {
-		ui.Box().PassThrough(true).Style(fills).Draw(func(p *ui.Painter, r ui.Rect) {
+		glow := ui.Box().PassThrough(true).Style(fills)
+		glow.Draw(func(p *ui.Painter, r ui.Rect) {
 			bass, gain, accent := a.rowBars.group(0, 6), a.glowGain(), a.pal.accent
 			p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: min(r.W, 280), H: r.H}, ui.LinearGradient{Angle: 90, Oklab: true,
 				From: accent.Alpha(min((0.1+0.14*bass)*gain, 1)), To: accent.Alpha(0)}, 14)
+			if _, live := a.pl.Levels(); live || a.rowBars.group(0, player.Bands) > 0.01 {
+				p.AnimationFrame() // as the bars move
+			}
 		})
+		redrawn(glow, func() { a.pl.Playing() })
 	})
 }
