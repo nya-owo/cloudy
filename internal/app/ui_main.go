@@ -89,6 +89,9 @@ func (a *app) view() {
 	a.live = newLive()
 	a.live.before = a.dress
 	livesIn(a.live)
+	// The view may run again, in a window let go of while hidden: it has no
+	// theme yet, whatever the one before was given.
+	a.dressed = dressing{}
 	a.dress()
 	// The desktop turned light or dark, or asked for less motion.
 	ui.Watch(func() [2]bool { return [2]bool{c.Theme().Dark, c.Preferences().ReduceMotion} }, func(_, _ [2]bool) { a.live.changed() })

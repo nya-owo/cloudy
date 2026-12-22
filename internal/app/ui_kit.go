@@ -137,6 +137,8 @@ func (p palette) themed(t *ui.Theme) *ui.Theme {
 	n.Warning, n.BorderStrong = p.hover.Over(p.bg), p.press.Over(p.bg)
 	n.Success = n.Warning.Mix(white, 0.12)
 	n.AccentHover, n.AccentPressed = p.accent.Mix(white, 0.12), p.accent
+	// A player mostly plays behind other windows: its accent stays there.
+	n.InactiveAccent = s.Color{}
 	n.Selection = p.accent.Alpha(0.3)
 	return &n
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"image"
 	"testing"
 	"time"
 
@@ -180,6 +179,16 @@ func TestNowPlayingGlowIsTheWholeLine(t *testing.T) {
 	a.redraw()
 	tt.Advance(time.Second)
 	plain := tt.Image()
+	// The line runs across the pane: its words are where it is bright.
+	left, right := r.X+r.W, r.X
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if plain.RGBAAt(x, y).G > 100 {
+				left, right = min(left, float32(x)), max(right, float32(x+1))
+			}
+		}
+	}
+	r.X, r.W = left, max(0, right-left)
 	// How much the glow changes the line between from and to, of its width,
 	// for each pixel.
 	added := func(from, to float32) float64 {
@@ -197,20 +206,6 @@ func TestNowPlayingGlowIsTheWholeLine(t *testing.T) {
 	// over those, and next to none over the last.
 	sung, coming := added(0, 1.0/3), added(5.0/6, 1)
 	if sung == 0 || coming > sung/3 {
-		bright := func(m *image.RGBA) (n int, x0, x1 int) {
-			x0 = 9999
-			for y := int(r.Y); y < int(r.Y+r.H); y++ {
-				for x := int(r.X); x < int(r.X+r.W); x++ {
-					if m.RGBAAt(x, y).G > 100 {
-						n, x0, x1 = n+1, min(x0, x), max(x1, x)
-					}
-				}
-			}
-			return
-		}
-		n, x0, x1 := bright(lit)
-		m, y0, y1 := bright(plain)
-		t.Logf("line at %+v; lit %d bright from %d to %d, plain %d from %d to %d; glow %+v gain %v, at %v, lamp %v", r, n, x0, x1, m, y0, y1, a.glowColor, a.glowGain(), a.pl.Position(), a.npScrub.lamp)
 		t.Fatalf("the glow adds %.2f a pixel over the words sung and %.2f over the last to come", sung, coming)
 	}
 }

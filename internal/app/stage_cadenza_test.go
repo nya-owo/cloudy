@@ -220,8 +220,10 @@ func TestCadenzaSeekShowsThePlayedFrame(t *testing.T) {
 		played = append(played, pos)
 	}
 	played = append(played, moment)
-	if n := pixelsApart(frame(played, 0), frame([]time.Duration{moment}, len(played)), 0); n > 16 {
-		t.Errorf("seeking showed another frame than playing to the same moment: %d pixels apart", n)
+	// Text settles on the pixels from where it came, a shade apart at most.
+	a, b := frame(played, 0), frame([]time.Duration{moment}, len(played))
+	if n := pixelsApart(a, b, 8); n > 0 {
+		t.Errorf("seeking showed another frame than playing to the same moment: %d pixels apart, %d by more than 8, %d by more than 32", pixelsApart(a, b, 0), n, pixelsApart(a, b, 32))
 	}
 	// The frames do follow the position, or the two above are one by default.
 	if pixelsApart(frame(played, 0), frame(append(played[:len(played)-1:len(played)-1], l.Words[1].Start), 0), 0) < 100 {

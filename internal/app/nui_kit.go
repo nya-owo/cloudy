@@ -38,7 +38,7 @@ func (a *app) nFloatTheme(l *live, dark bool) {
 		if dark {
 			t = ui.DarkTheme()
 		}
-		t.Font = family
+		t.Font, t.InactiveAccent = family, s.Color{}
 		c.SetTheme(t)
 	})
 	ui.Watch(from(l, func() ui.MotionSetting {
