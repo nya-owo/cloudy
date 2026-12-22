@@ -46,7 +46,7 @@ Cloudy 从「音源」放音乐。本地文件是一个音源（`local`），由
 }
 ```
 
-除了 `cloudy`，其他字段都是 mygo-music 的清单格式。`cloudy` 里的字段：
+除了 `cloudy` 和 `color`，其他字段都是 mygo-music 的清单格式。`color` 是可选的音源颜色，写成 `#rrggbb`（比如 `"#e5484d"`）：登录窗口选中这个音源时窗口会带上这个颜色，账号的标记也用它画。不写就是中性的灰色。`cloudy` 里的字段：
 
 - `api`：这份规范的版本，现在是 1。Cloudy 只加载它认识的 `api`；更新的版本表示插件需要更新的 Cloudy。
 - `minVersion`：插件能用的最旧的 Cloudy 版本。
@@ -319,6 +319,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 - **听歌上报**用成对的 `start` 和 `end`，切得很快的歌也要配对。
 - **音质 ID** 里 `lossless`、`hires` 和 `jymaster` 表示无损。
 - **播放地址不保存**：Cloudy 从不保存 `url` 或 `headers`，需要时会重新请求。
+- **音频格式**：`Stream` 可以是 MP3、FLAC、Ogg Vorbis 或 WAV，三个系统都能播；M4A、AAC 和 WMA 只有 Windows 能播。Cloudy 按文件开头的字节辨认格式；`type`（`mp3`、`flac`、`ogg`、`wav`、`m4a`、`aac`、`wma`）用来给缓存里的文件命名，不写就不进缓存。Ogg Vorbis 是 1.5.5-preview.4 之后才支持的，Opus 不能播。
 
 ## 宿主服务
 

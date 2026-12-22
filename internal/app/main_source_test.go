@@ -101,13 +101,18 @@ func TestLoginWindowMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt)
+	settle(tt)
 	if accountSource() != "main" {
 		t.Fatal("设为主平台 did nothing")
 	}
+	if a.login.open {
+		t.Error("设为主平台 left the login window open")
+	}
+	a.login = loginState{open: true, gen: a.login.gen + 1, pick: "main"}
 	a.plugins.mainSwitching = false
 	a.profile = &music.Account{ID: "u1", Name: "小红"}
 	settle(tt)
-	if !tt.HasText("主平台 · 小红") {
+	if !tt.HasText("（主平台）：小红") {
 		t.Error("the list doesn't say which is the main source")
 	}
 	list := a.loginSources()

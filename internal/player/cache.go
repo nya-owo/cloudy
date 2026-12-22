@@ -89,7 +89,7 @@ func cacheKey(name, level string) string { return name + "-" + level }
 var cacheLevels = []string{"standard", "higher", "exhigh", "lossless", "hires", "jymaster"}
 
 // streamTypes are the formats the player takes from a source's stream.
-var streamTypes = []string{"mp3", "flac", "wav", "m4a", "aac", "wma"}
+var streamTypes = []string{"mp3", "flac", "ogg", "wav", "m4a", "aac", "wma"}
 
 // keepable reports whether a song of level and type ext may be kept: they
 // name its file, so only those known, which keep it in the cache's folder.

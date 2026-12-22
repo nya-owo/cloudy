@@ -185,6 +185,10 @@ type Manifest struct {
 	// Icon is a picture of the plugin in its folder, PNG, JPEG or WebP, which
 	// the Plugins page shows: square, at least 120 pixels across.
 	Icon string `json:"icon,omitempty"`
+	// Color is the source's color, #rrggbb, which the login window takes
+	// on as the source is picked, and its account's marks are drawn in.
+	// With none they are a quiet grey.
+	Color string `json:"color,omitempty"`
 	// MinAppVersion is the oldest version of the app the plugin works with,
 	// such as 0.1.8. An older one won't install it, or load it.
 	MinAppVersion  string           `json:"minAppVersion,omitempty"`

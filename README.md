@@ -93,7 +93,7 @@ Cloudy 由 nya 维护，由 egoist 的 mygo-cloudmusic 修改而来（旧仓库�
 - 私人 FM、心动模式、历史日推、听歌周报
 - 云盘：上传、删除、读取你上传的歌词
 - 下载：按歌手、专辑分文件夹，自定义文件名，写入标签、封面和歌词
-- 本地音乐：MP3、FLAC、M4A、WAV、AIFF、WMA、DSD
+- 本地音乐：MP3、FLAC、OGG、M4A、WAV、AIFF、WMA、DSD
 - 私信、评论、歌曲百科
 - 歌单、专辑、搜索结果里批量操作
 

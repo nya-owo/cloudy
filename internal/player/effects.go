@@ -5,7 +5,7 @@ import (
 	"math"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/nya-owo/cloudy/internal/audio"
 )
 
 // Effects shape the sound of what plays: a ten-band equalizer, the bass
