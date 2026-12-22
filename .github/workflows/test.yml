@@ -103,7 +103,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # Intel for macOS: jobs wait for GitHub's arm64 runners until they
+        # are canceled (see preview.yml).
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
     steps:
       - name: Keep LF line endings
         run: git config --global core.autocrlf false
