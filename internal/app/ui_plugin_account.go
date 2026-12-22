@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,6 +47,8 @@ type pluginLogin struct {
 	gen      int
 	p        *plugin.Plugin
 	name     string
+	methods  []plugin.SignInMethod // the ways to sign in, where there are several
+	method   int                   // which of them this is
 	cancel   context.CancelFunc
 	code     *qr.Code
 	picture  *ui.Bitmap // the code, where the service answers a picture
@@ -245,11 +248,17 @@ func (a *app) openPluginLogin(p *plugin.Plugin) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pluginLoginTime)
 	*l = pluginLogin{open: true, gen: l.gen + 1, p: p, name: p.Manifest().Name, cancel: cancel}
+	method := ""
+	if l.methods = p.SignInMethods(); len(l.methods) > 0 {
+		last := a.settings.SignInMethods[p.Info().ID]
+		l.method = max(0, slices.IndexFunc(l.methods, func(m plugin.SignInMethod) bool { return m.ID == last }))
+		method = l.methods[l.method].ID
+	}
 	gen := l.gen
 	current := func() bool { return gen == l.gen && l.open }
 	go func() {
 		defer cancel()
-		_, err := p.SignIn(ctx, func(s music.SignInPrompt) {
+		_, err := p.SignInWith(ctx, method, func(s music.SignInPrompt) {
 			// Decoded here, off the main thread, once.
 			var code *qr.Code
 			var picture *ui.Bitmap
@@ -299,6 +308,21 @@ func (a *app) openPluginLogin(p *plugin.Plugin) {
 			})
 		})
 	}()
+}
+
+// pickSignInMethod starts the sign-in over in another of its ways, which is
+// the one it starts with from then on.
+func (a *app) pickSignInMethod(at int) {
+	l := &a.pluginUI.login
+	if l.finished || at == l.method {
+		return
+	}
+	if a.settings.SignInMethods == nil {
+		a.settings.SignInMethods = map[string]string{}
+	}
+	a.settings.SignInMethods[l.p.Info().ID] = l.methods[at].ID
+	a.settings.save()
+	a.openPluginLogin(l.p)
 }
 
 // prompted takes in what the plugin wants shown. A prompt with a code starts
@@ -398,8 +422,27 @@ func (a *app) pluginLoginSide(c *ui.Context) {
 		sub = "正在等待插件…"
 	}
 	ui.Text(c, title).FontSize(20).FontWeight(700).TextAlign(ui.Center)
+	if len(l.methods) > 1 {
+		segs := make([]segment, len(l.methods))
+		for i, m := range l.methods {
+			segs[i] = segment{label: clampText(m.Label, 8)}
+		}
+		at := l.method
+		ui.Box(c.Key("login-methods")).Margin(8, 0, 4, 0).Children(func() {
+			a.segmentedOf(c, "登录方式", &at, segs, true, a.pickSignInMethod)
+		})
+	}
+	// Under the switch, what changes comes in by itself.
+	comes := func(el ui.Element) {
+		if a.lm.within {
+			a.loginRiseIn(c, el)
+		}
+	}
 	if sub != "" {
-		ui.Text(c, sub).FontSize(13).TextColor(p.muted).LineHeight(1.45).TextAlign(ui.Center)
+		text := ui.Text(c, sub).FontSize(13).TextColor(p.muted).LineHeight(1.45).TextAlign(ui.Center)
+		if !l.finished {
+			comes(text)
+		}
 	}
 	again := func(label string) {
 		if l.err != "" && pillButton(c.Key("again"), iconRefresh, label, p.accent, p.onAccent).Clicked() {
@@ -407,10 +450,17 @@ func (a *app) pluginLoginSide(c *ui.Context) {
 		}
 	}
 	if l.code == nil && l.picture == nil && l.err != "" {
-		ui.Box(c).Margin(14, 0, 0, 0).Children(func() { again("重试") })
+		a.lm.tiled = false
+		retry := ui.Box(c).Margin(14, 0, 0, 0)
+		comes(retry)
+		retry.Children(func() { again("重试") })
 		return
 	}
+	a.lm.tiled = true
 	box := ui.Box(c.Key("login-tile")).Size(212, 212).Radius(14).Margin(14, 0, 0, 0).Background(white).Border(1, p.hairline).Clip()
+	if !a.lm.stays {
+		comes(box)
+	}
 	a.loginTilePop(c, box)
 	if l.code == nil {
 		a.loginRevealOver(c, box)

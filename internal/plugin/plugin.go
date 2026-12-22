@@ -170,6 +170,15 @@ type Cloudy struct {
 	Qualities  []music.Quality `json:"qualities"`
 	Services   []string        `json:"services"`
 	Claims     string          `json:"claims"`
+	// SignInMethods are the ways to sign in the listener chooses from in the
+	// login window, such as with QQ or with WeChat.
+	SignInMethods []SignInMethod `json:"signInMethods"`
+}
+
+// SignInMethod is one way to sign in: signIn is told its ID, as method.
+type SignInMethod struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 
 // Manifest is a plugin's plugin.json.

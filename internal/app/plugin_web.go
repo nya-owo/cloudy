@@ -80,6 +80,11 @@ func pluginWebSignIn(o plugin.WebSignIn) (string, error) {
 	if result.Button != 1 {
 		return "", errWebSignInClosed
 	}
+	select {
+	case <-o.Done:
+		return "", errWebSignInClosed
+	default:
+	}
 	if err := forgetWebPages(); err != nil {
 		return "", err
 	}
@@ -95,6 +100,8 @@ func pluginWebSignIn(o plugin.WebSignIn) (string, error) {
 	defer timeout.Stop()
 	for {
 		select {
+		case <-o.Done:
+			return "", errWebSignInClosed
 		case <-timeout.C:
 			return "", fmt.Errorf("登录超时：%w", context.DeadlineExceeded)
 		case <-tick.C:

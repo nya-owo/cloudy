@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,9 +34,14 @@ const accountPlugin = `{"id":"demo","name":"示例音源","version":"1.0.0",
 // loadDemo installs a plugin with an account in a's settings.
 func loadDemo(t *testing.T, a *app, script string) *plugin.Plugin {
 	t.Helper()
+	return loadDemoOf(t, a, accountPlugin, script)
+}
+
+func loadDemoOf(t *testing.T, a *app, manifest, script string) *plugin.Plugin {
+	t.Helper()
 	withSources(t)
 	dir := t.TempDir()
-	for name, text := range map[string]string{"plugin.json": accountPlugin, "index.js": script} {
+	for name, text := range map[string]string{"plugin.json": manifest, "index.js": script} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -125,6 +131,134 @@ func TestPluginLoginCloses(t *testing.T) {
 	settle(tt)
 	if ctx.Err() == nil || a.pluginUI.login.open {
 		t.Error("the plugin still waits")
+	}
+}
+
+// A plugin with several ways to sign in has a switch between them: picking
+// one starts over with it, and the next sign-in starts with it too.
+func TestPluginLoginMethods(t *testing.T) {
+	asked := make(chan string, 4)
+	plugin.SetWebSignIn(func(o plugin.WebSignIn) (string, error) {
+		asked <- o.URL
+		<-o.Done
+		return "", errors.New("left")
+	})
+	t.Cleanup(func() {
+		plugin.SetWebSignIn(func(plugin.WebSignIn) (string, error) { return "", errors.New("no page here") })
+	})
+	starts := func(want string) {
+		t.Helper()
+		select {
+		case got := <-asked:
+			if got != "https://api.example.com/"+want {
+				t.Fatalf("signs in at %s, want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no sign-in with", want)
+		}
+	}
+	a := newTestApp()
+	p := loadDemoOf(t, a, strings.Replace(accountPlugin, `"version"`,
+		`"cloudy":{"signInMethods":[{"id":"qq","label":"QQ"},{"id":"wechat","label":"微信"}]},"version"`, 1), `
+export const account = () => null;
+export const signIn = ({method}) => host.webSignIn({
+  url: "https://api.example.com/" + method, cookiesOf: "https://api.example.com/", until: ["session"]});`)
+	answered(a, p, nil)
+	// Over the settings, as its page there opens it.
+	a.login = loginState{open: true, pick: "demo"}
+	a.openPluginLogin(p)
+	t.Cleanup(func() { a.login.open = false; a.stopPluginLogin() })
+	starts("qq")
+	if len(a.settings.SignInMethods) != 0 {
+		t.Error("nobody picked yet", a.settings.SignInMethods)
+	}
+	tt := ui.NewTester(a.view, 1100, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	settle(tt)
+	if err := tt.Click("微信"); err != nil {
+		t.Fatal(err)
+	}
+	starts("wechat")
+	if a.settings.SignInMethods["demo"] != "wechat" {
+		t.Error("not kept", a.settings.SignInMethods)
+	}
+	a.openPluginLogin(p) // another day
+	starts("wechat")
+
+	// Gone through, the switch does nothing more.
+	a.pluginUI.login.finished = true
+	gen := a.pluginUI.login.gen
+	a.pickSignInMethod(0)
+	if a.pluginUI.login.gen != gen || a.settings.SignInMethods["demo"] != "wechat" {
+		t.Error("started over once signed in")
+	}
+}
+
+// As another way to sign in is picked, the title, the switch and the code's
+// tile stay as they are; the code before is blown off the tile, and the next
+// waits for that.
+func TestPluginLoginSwitchStays(t *testing.T) {
+	a := newTestApp()
+	p := loadDemoOf(t, a, strings.Replace(accountPlugin, `"version"`,
+		`"cloudy":{"signInMethods":[{"id":"qq","label":"QQ"},{"id":"wechat","label":"微信"}]},"version"`, 1), `
+export const account = () => null;
+export const signIn = () => new Promise(() => {});`)
+	answered(a, p, nil)
+	a.settingsView.open = false
+	a.login = loginState{open: true, pick: "demo"}
+	a.openPluginLogin(p)
+	t.Cleanup(func() { a.login.open = false; a.stopPluginLogin() })
+	tt := ui.NewTester(a.view, 1100, 760)
+	run := func(d time.Duration) {
+		for end := tt.Now().Add(d); tt.Now().Before(end); {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	code := func(s string) *qr.Code {
+		code, err := qr.Encode(s, qr.Q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	run(500 * time.Millisecond)
+	a.pluginUI.login.code = code("https://example.com/qq")
+	run(settleEnd + 500*time.Millisecond)
+	title, ok := tt.Find("登录示例音源")
+	if !ok {
+		t.Fatal("no title")
+	}
+	// The title, and the corner of the white tile under it.
+	at := image.Rect(int(title.X), int(title.Y), int(title.X+title.W), int(title.Y+title.H))
+	corner := image.Pt(int(a.lm.tile.X)+8, int(a.lm.tile.Y)+8)
+	look := func() (px []color.RGBA) {
+		img := tt.Image()
+		for y := at.Min.Y; y < at.Max.Y; y++ {
+			for x := at.Min.X; x < at.Max.X; x++ {
+				px = append(px, img.RGBAAt(x, y))
+			}
+		}
+		return append(px, img.RGBAAt(corner.X, corner.Y))
+	}
+	before := look()
+	if err := tt.Click("微信"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		run(48 * time.Millisecond)
+		if !slices.Equal(look(), before) {
+			t.Fatalf("something above the code moved, frame %d", i)
+		}
+	}
+	q := &a.lm.qr
+	if q.old == nil {
+		t.Fatal("the code before is gone at once")
+	}
+	a.pluginUI.login.code = code("https://example.com/wechat")
+	run(32 * time.Millisecond)
+	if !q.at.Equal(q.oldAt.Add(blowEnd)) || !q.fromCloud || !slices.Equal(look(), before) {
+		t.Error("the next code doesn't wait for the one before to go")
 	}
 }
 

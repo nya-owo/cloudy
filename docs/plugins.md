@@ -48,12 +48,14 @@ Everything but `cloudy` and `color` is mygo-music's manifest. `color`, optional,
   version of the group it was written to. Cloudy shows a group's pages and
   buttons only where the plugin has it, at a version it knows.
 - `qualities` are the levels of audio the plugin offers, the lowest first.
-  设置 › 播放 has a row of the plugin's own for them, `<name>音质`, showing
-  their labels; `stream` gets the chosen one's `id` as `quality`, the middle
-  one until the listener picks. The main source's row is 播放音质 instead.
+  播放音质 in 设置 › 播放 shows their labels, with a switch between the
+  sources where there are several, the main one first; `stream` gets the
+  chosen one's `id` as `quality`, the middle one until the listener picks.
   They are also 音质 in the menu of a song of the plugin's that plays, and
-  the level its songs download at. Without `qualities`, mygo-music's `standard`, `high` and
-  `lossless`.
+  the level its songs download at. Without `qualities`, mygo-music's
+  `standard`, `high` and `lossless`.
+- `signInMethods`, optional, are the ways to sign in the listener chooses
+  from. See [Signing in](#signing-in).
 - `services` are the host services below the plugin uses. Cloudy gives a
   plugin only those it names.
 - `claims` names what Cloudy kept before the plugin that the plugin takes
@@ -151,6 +153,23 @@ page opens, and when the plugin calls `host.emit("accountChanged")` (with
 - `scanned: true`, with `name` and `avatar` if known, once someone scanned
   it. A new `qr` or `qrImage` starts over.
 
+A service with several ways to sign in names them, up to four, as
+`signInMethods` in `cloudy`, the usual one first and the labels short:
+
+```json
+"signInMethods": [{ "id": "qq", "label": "QQ" }, { "id": "wechat", "label": "微信" }]
+```
+
+The login window has a switch between them, and `signIn({signal, method})` is
+told the `id` of the one picked. Picking another aborts `signal` and calls
+`signIn` again with it; the next sign-in starts with the way picked last. The
+switch came after 1.5.5-preview.4: an older Cloudy gives no `method`, so take
+none as the first.
+
+`host.signInPrompt` shows for whichever sign-in runs. Once `signal` aborts,
+call it no more: Cloudy drops what an aborted `signIn` says as it ends, but
+waits only a second for that before it starts the next.
+
 Answer the `Account`. Throw `setup` with a message when a setting is missing:
 the message shows in the login window. Closing it, or picking another source,
 aborts `signal`: pass it to `fetch` and stop polling.
@@ -172,7 +191,7 @@ The plugin loads again as it is switched, so it has nothing to do for this.
 
 `host.webSignIn({url, cookiesOf, until, userAgent})` shows a page in a window
 with nobody signed in, and forgets the page's cookies and storage after, so
-the listener can pick another account each time.
+the listener can pick another account each time. It closes as `signal` aborts.
 
 `fetch(url, {redirect: "manual"})` answers a redirect as it is: read
 `headers.get("location")` and `headers.getSetCookie()`. Every hop has to be a
