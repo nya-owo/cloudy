@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/nya-owo/cloudy/internal/audio"
 )
 
 // A stretch plays a decoder faster or slower without changing its pitch,

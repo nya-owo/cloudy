@@ -3,8 +3,7 @@ package player
 import (
 	"testing"
 
-	"github.com/egoist/mygo/audio"
-
+	"github.com/nya-owo/cloudy/internal/audio"
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
