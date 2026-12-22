@@ -33,6 +33,8 @@ type loginState struct {
 	cookieText string
 	cookieBusy bool
 	cookieErr  string
+	// stopQR stops waiting for the code to be scanned.
+	stopQR context.CancelFunc
 }
 
 // boot signs in with the session in the keychain, if any, then loads the
@@ -143,9 +145,9 @@ func (a *app) openLogin() {
 		return
 	}
 	a.closePrivateMessages()
-	a.login = loginState{open: true, gen: a.login.gen + 1, pick: accountSource()}
-	gen := a.login.gen
 	ctx, cancel := context.WithCancel(context.Background())
+	a.login = loginState{open: true, gen: a.login.gen + 1, pick: accountSource(), stopQR: cancel}
+	gen := a.login.gen
 	go a.watchLogin(ctx, cancel, gen)
 	go func() {
 		defer cancel()
@@ -311,7 +313,29 @@ func (a *app) neteaseLogin(c *ui.Context, panel ui.Element) {
 	})
 	ui.Text(c, "登录后，每日推荐与歌单将根据你的口味生成").FontSize(11.5).TextColor(p.faint).Margin(16, 0, 0, 0)
 	if !l.finished && textLink(c.Key("to-cookie"), "没有手机 App？使用 Cookie 登录", p.muted).Clicked() {
-		l.cookie, l.cookieErr = true, ""
+		a.showCookieLogin()
+	}
+}
+
+// showCookieLogin turns the login dialog to the cookie field. Nobody scans
+// the code meanwhile, and waiting for that would hold up the cookie: a plugin
+// takes one sign-in at a time.
+func (a *app) showCookieLogin() {
+	l := &a.login
+	l.cookie, l.cookieErr = true, ""
+	if l.stopQR != nil {
+		l.stopQR()
+	}
+}
+
+// showQRLogin turns the login dialog back to the QR code, a new one, as the
+// last stopped being waited for.
+func (a *app) showQRLogin() {
+	text := a.login.cookieText
+	a.login.cookie, a.login.cookieErr = false, ""
+	if a.login.stopQR != nil {
+		a.openLogin()
+		a.login.cookieText = text
 	}
 }
 
@@ -335,8 +359,8 @@ func (a *app) cookieLogin(c *ui.Context, panel ui.Element) {
 	ui.Text(c, "Cookie 等同于账号密码，不要发给任何人。Cloudy 只把它存在本机的系统凭据里").
 		FontSize(11.5).TextColor(p.faint).LineHeight(1.45).Margin(8, 0, 0, 0)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(16, 0, 0, 0).Children(func() {
-		if textLink(c.Key("to-qr"), "返回扫码登录", p.muted).Clicked() {
-			l.cookie, l.cookieErr = false, ""
+		if textLink(c.Key("to-qr"), "返回扫码登录", p.muted).Clicked() && !l.cookieBusy {
+			a.showQRLogin()
 		}
 		ui.Box(c).Grow(1)
 		label := "登录"
@@ -370,6 +394,9 @@ func (a *app) importCookie() {
 				l.cookieErr = cmp.Or(refusal(err), "Cookie 无效或已过期，请重新复制 MUSIC_U")
 			case prof == nil:
 				l.cookieErr = "无法验证 Cookie，请检查网络"
+				if why := cmp.Or(refusal(err), netTrouble(err)); why != "" {
+					l.cookieErr += "（" + why + "）"
+				}
 			default:
 				// Signed in, even if the keychain would not keep the session:
 				// then it lasts until the app quits.
