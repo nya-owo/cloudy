@@ -392,3 +392,8 @@ func nPlayPause(playing func() bool, size func() float32) {
 		}
 	})
 }
+
+// noMenu is a context menu of nothing. An element where a right click opens
+// something of the app's has it by its OnMenuPress, which runs only over a
+// menu, anywhere on the element, its buttons too.
+func noMenu(*nui.Menu) {}

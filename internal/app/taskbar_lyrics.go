@@ -335,15 +335,7 @@ func (a *app) tbView() {
 		// more than them.
 		nui.Row().Style(s.Width(wide.Get), s.Shrink(0), s.Height(s.Fill), s.Align(s.Center), s.PaddingX(tbPad), s.Gap(tbGap)).
 			OnScroll(a.nScrollVolume).
-			OnMenuPress(func(nui.Point) {
-				// The app's menu, where the click is: the tray's own, or with
-				// no tray icon the system's.
-				if a.tray != nil {
-					a.toggleTrayPopup()
-				} else if win := t.win; win != nil {
-					a.post(func() { a.trayMenu().Popup(win) })
-				}
-			}).
+			ContextMenu(noMenu).OnMenuPress(func(nui.Point) { tbRightClick(a) }).
 			OnHover(func(in bool) {
 				over.Set(in)
 				t.over = in
@@ -558,4 +550,19 @@ func (a *app) tbWidth() float32 {
 		}
 	}
 	return min(max(tbPad*2+tbCover+tbGap+words+2, tbMinW), tbMaxW)
+}
+
+// tbRightClick is what a right click on them does; tests watch it.
+var tbRightClick func(*app)
+
+func init() { tbRightClick = (*app).tbMenu }
+
+// tbMenu opens the app's menu, where the click is: the tray's own, or with
+// no tray icon the system's.
+func (a *app) tbMenu() {
+	if a.tray != nil {
+		a.toggleTrayPopup()
+	} else if win := a.tb.win; win != nil {
+		a.post(func() { a.trayMenu().Popup(win) })
+	}
 }

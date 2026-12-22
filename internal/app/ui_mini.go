@@ -254,7 +254,7 @@ func (a *app) miniView() {
 		root := nui.Box().OnHover(v.over.Set).
 			// Its panel, from anywhere on it: a narrow strip has no room
 			// for the gear.
-			OnMenuPress(func(nui.Point) { miniRightClick(a) }).
+			ContextMenu(noMenu).OnMenuPress(func(nui.Point) { miniRightClick(a) }).
 			OnScroll(func(ev nui.ScrollEvent) bool {
 				v.turned.touch()
 				defer l.changed()
