@@ -174,7 +174,7 @@ func TestMiniMorePanel(t *testing.T) {
 	if cur := a.pl.Current(); cur == nil || cur.ID != "8" {
 		t.Errorf("a click on the next song plays %v", cur)
 	}
-	a.pl.Cue(nil)
+	a.pl.Clear()
 	a.more.miniMore.live.changed()
 	tt.Frame()
 	if !tt.HasText("待播清单是空的") {

@@ -372,7 +372,7 @@ func (a *app) deskFontList(l *live) {
 			Style(s.Grow(1), s.MinWidth(0), s.FontSize(12.5), s.TextColor(nWhite(1)))
 		nui.Show(func() bool { return query.Get() != "" }, func() {
 			nui.ButtonBase().Label("清除搜索").OnClick(func() { query.Set("") }).Style(
-				s.Width(20), s.Height(20), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.TextColor(nWhite(0.6)),
+				s.Width(20), s.Height(20), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.TextColor(nWhite(0.6)),
 				nui.Animate(nHover), s.Background(nWhite(0)), s.Hover(s.Background(nWhite(0.1)), s.TextColor(nWhite(1))),
 			).Children(func() { nui.Icon(nIconX).Style(s.Width(10), s.Height(10)) })
 		})
