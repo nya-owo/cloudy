@@ -178,9 +178,12 @@ func TestDeskMoreColorAndFont(t *testing.T) {
 	}
 	fill := func(field, text string) {
 		t.Helper()
-		if err := tt.Focus(field); err != nil {
-			t.Fatal(err)
+		// By its role: the word beside it has the same name.
+		in, ok := tt.AccessByRole(nui.RoleTextField, field)
+		if !ok {
+			t.Fatalf("no field %s among %q", field, tt.Texts())
 		}
+		tt.ClickAt(in.Bounds.Center())
 		tt.Command("selectAll")
 		tt.Type(text)
 		tt.Frame()
