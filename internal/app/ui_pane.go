@@ -382,7 +382,8 @@ func (a *app) menuOverlay() {
 					// right as the menu goes out to the left, and back the other way.
 					by(func() *menuAction { return m.sub }, func(sub *menuAction) { a.menuPage(sub, win.Height, ink) })
 				})
-				shape.OnPressOutside(a.shutMenu).OverlayShortcut(0, ui.KeyEscape, a.shutMenu)
+				shape.OnPressOutside(a.shutMenu)
+				escapes(shape, g.open, a.shutMenu)
 				ui.AfterFrame(func() {
 					// What it was opened on moved: its list scrolled, under the
 					// wheel. The menu goes, as a context menu does (1.3.12). Laid

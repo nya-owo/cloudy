@@ -58,11 +58,17 @@ func TestListFloats(t *testing.T) {
 	}
 	before, _ := a.trackList.Visible()
 	tt.ClickAt(ui.Point{X: top.X + top.W/2, Y: top.Y + top.H/2})
-	for range 16 { // the scroll sets out on a frame, and goes frame by frame
+	// It glides there: rows between show on the way.
+	glides := false
+	for range 60 {
 		tt.Frame()
+		if mid, _ := a.trackList.Visible(); mid > 0 && mid < before {
+			glides = true
+		}
 	}
-	if mid, _ := a.trackList.Visible(); mid == 0 || mid >= before {
-		t.Fatalf("back to the top jumped: row %d, then %d", before, mid)
+	if !glides {
+		mid, _ := a.trackList.Visible()
+		t.Fatalf("back to the top did not glide: row %d, then %d, at %v", before, mid, a.pageScroll.Y())
 	}
 	settle()
 	if first, _ := a.trackList.Visible(); first != 0 {

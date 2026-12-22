@@ -381,8 +381,17 @@ func (a *app) pop(sp popSpec, fill func(body ui.Element, g *grown)) {
 					sp.shut()
 				}
 			}
-			shape.OnPressOutside(shut).OverlayShortcut(0, ui.KeyEscape, shut)
+			shape.OnPressOutside(shut)
+			escapes(shape, g.open, shut)
 		})
+	})
+}
+
+// escapes has Escape shut pane, over the page, while it is open: going, it
+// leaves the key to what is under it.
+func escapes(pane ui.Element, open func() bool, shut func()) {
+	pane.Children(func() {
+		ui.Show(open, func() { ui.Box().Style(s.Position(s.Absolute)).OverlayShortcut(0, ui.KeyEscape, shut) })
 	})
 }
 
