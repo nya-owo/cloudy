@@ -45,7 +45,7 @@ func TestAnalysisSleeveFadesToNext(t *testing.T) {
 	tt.Advance(3 * time.Second)
 	tt.Frame()
 
-	// How red and how blue the reddest and the bluest pixels of the left
+	// How red and how blue the reddest and the bluest patches of the left
 	// half are, where the covers go by.
 	n := 0
 	look := func() (r, b int) {
@@ -62,14 +62,20 @@ func TestAnalysisSleeveFadesToNext(t *testing.T) {
 		w := img.Bounds().Dx()
 		for y := 0; y < img.Bounds().Dy(); y += 4 {
 			for x := 0; x < w/2; x += 4 {
-				cr, cg, cb, _ := img.At(x, y).RGBA()
-				r = max(r, (int(cr)-max(int(cg), int(cb)))>>8)
-				b = max(b, (int(cb)-max(int(cg), int(cr)))>>8)
+				// The least of a patch: the edges of text are colored too, a
+				// pixel wide.
+				pr, pb := 255, 255
+				for _, d := range [...]image.Point{{}, {X: 10}, {Y: 10}, {X: 10, Y: 10}, {X: 5, Y: 5}} {
+					cr, cg, cb, _ := img.At(x+d.X, y+d.Y).RGBA()
+					pr = min(pr, (int(cr)-max(int(cg), int(cb)))>>8)
+					pb = min(pb, (int(cb)-max(int(cg), int(cr)))>>8)
+				}
+				r, b = max(r, pr), max(b, pb)
 			}
 		}
 		return r, b
 	}
-	if r, b := look(); r < 200 || b > 80 {
+	if r, b := look(); r < 200 || b > 40 {
 		t.Fatalf("before: red %d, blue %d, want the first song's cover", r, b)
 	}
 	a.pl.Next()
@@ -85,13 +91,12 @@ func TestAnalysisSleeveFadesToNext(t *testing.T) {
 		}
 		last = r
 	}
-	// The edges of text are up to 64 red.
-	if last > 80 {
+	if last > 40 {
 		t.Errorf("the cover before is still there, red %d", last)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if r, b := look(); r > 80 || b < 200 {
+	if r, b := look(); r > 40 || b < 200 {
 		t.Errorf("after: red %d, blue %d, want the second song's cover alone", r, b)
 	}
 }
