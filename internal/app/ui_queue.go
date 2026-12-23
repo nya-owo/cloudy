@@ -159,7 +159,7 @@ func (a *app) queueRows(c *ui.Context, list *ui.ListState, at *int, look queueLo
 			} else {
 				// It may play now, a membership renewed: the player takes
 				// the answer by ID.
-				a.playGrey([]music.Track{*tr}, 0, func(music.Track) { pl.Jump(i) })
+				a.playGrey([]music.Track{*tr}, 0, func(now music.Track) { a.jumpQueued(i, now) })
 			}
 		}
 	}).Grow(1).Padding(8, 0, 40, 0).Gap(2)

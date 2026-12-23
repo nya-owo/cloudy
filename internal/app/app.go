@@ -285,6 +285,7 @@ type app struct {
 	fmCoversState fmCoverStack
 	radioStarting string        // the radio asked for its first songs, or ""
 	playGen       int           // counts what was asked to play once loaded (play_request.go)
+	greyPress     int           // counts presses on grey songs: the last one's answer plays (playGrey)
 	playlistPlay  *playlistPlay // the playlist to play once it has loaded, if one is
 
 	volume      float64

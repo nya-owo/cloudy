@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
@@ -172,14 +174,18 @@ func (a *app) recheckQueue(force bool) {
 func (a *app) playGrey(tracks []music.Track, i int, play func(music.Track)) {
 	// Something chosen while NetEase answers takes its place. It takes the
 	// place of what still loads only if it plays.
+	// Of grey songs pressed one after another, the last plays, whichever
+	// answer comes first.
 	req := playRequest{a.playGen, a.pl.Choice(), a.accountGen}
+	a.greyPress++
+	press := a.greyPress
 	song := tracks[i]
 	if song.Source != music.NetEase {
 		a.say("unplayable", "这首歌暂时无法播放")
 		return
 	}
 	a.recheckPlayable(tracks, false, func() {
-		if !a.acceptPlay(req) {
+		if !a.acceptPlay(req) || press != a.greyPress {
 			return
 		}
 		for j := range tracks {
@@ -196,6 +202,62 @@ func (a *app) playGrey(tracks []music.Track, i int, play func(music.Track)) {
 			a.say("unplayable", "这首歌暂无版权")
 			return
 		}
-		a.say("unplayable", "这首歌需要 VIP 才能播放")
+		a.playIfStreams(req, press, song, play)
 	})
+}
+
+// streamProbe asks the source for where song plays from; tests replace it.
+var streamProbe = func(ctx context.Context, song music.Track, quality string) (*music.Stream, error) {
+	return sources.Stream(ctx, song.Ref(), quality)
+}
+
+// playIfStreams plays song, which its privilege says needs VIP, if the
+// source gives where the whole of it plays from all the same: the official
+// client plays the VIP songs of the daily picks to a listener without one
+// (#502), which their privilege does not show. Otherwise a toast says why.
+func (a *app) playIfStreams(req playRequest, press int, song music.Track, play func(music.Track)) {
+	if a.profile == nil {
+		a.say("unplayable", vipToast(nil, nil))
+		return
+	}
+	quality := a.qualityFor(song.Source)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		st, err := streamProbe(ctx, song, quality)
+		a.post(func() {
+			if !a.acceptPlay(req) || press != a.greyPress {
+				return
+			}
+			if toast := vipToast(st, err); toast != "" {
+				a.say("unplayable", toast)
+				return
+			}
+			song.Unavailable = false
+			play(song)
+		})
+	}()
+}
+
+// vipToast is what a toast says of a VIP song the source gave st for, or
+// err: "" when it plays whole all the same.
+func vipToast(st *music.Stream, err error) string {
+	if err == nil && st != nil && st.URL != "" {
+		return ""
+	}
+	return cmp.Or(refusal(err), "这首歌需要 VIP 才能播放")
+}
+
+// jumpQueued plays song, pressed at i of the queue: where it is now, as the
+// queue may have changed while NetEase was asked of it, or not at all once
+// it has gone from it.
+func (a *app) jumpQueued(i int, song music.Track) {
+	q, ref := a.pl.Queue(), song.Ref()
+	if i < len(q) && q[i].Ref() == ref {
+		a.pl.Jump(i)
+		return
+	}
+	if k := slices.IndexFunc(q, func(t music.Track) bool { return t.Ref() == ref }); k >= 0 {
+		a.pl.Jump(k)
+	}
 }
