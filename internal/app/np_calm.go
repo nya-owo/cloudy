@@ -17,6 +17,10 @@ import (
 const (
 	npCalmStill = 3 * time.Second
 	npCalmAway  = 1200 * time.Millisecond
+	// npCalmLook is how often it looks where the pointer is while awake:
+	// what lies over the view, as the lyrics, hears the moves in its place,
+	// and one found only once the wait is over would have it wait anew.
+	npCalmLook = 500 * time.Millisecond
 )
 
 // npCalmState follows the pointer over Now Playing.
@@ -56,6 +60,9 @@ func (a *app) npCalmness(root ui.Element) func() float32 {
 		calm := a.settings.NpCalm && !a.npBusy() && a.pl.Current() != nil && a.npPane != paneWall
 		if left := wait - c.Now().Sub(st.moved); calm && left > 0 {
 			calm = false
+			if a.npPointer {
+				left = min(left, npCalmLook)
+			}
 			stop = c.After(left, func() {}) // and look again
 		}
 		if calm == st.calm {
