@@ -252,6 +252,7 @@ func (a *app) miniView(c *ui.Context) {
 	layout := miniLayoutOf(w, h)
 	root := ui.Box(c.Key("mini")).Fill().Radius(miniRadius(layout, h)).TextColor(white).
 		Background(a.miniSurface()).Border(1, white.Alpha(0.14))
+	grayText(root)
 	locked := a.settings.MiniLocked
 	if !locked {
 		root.DragWindow()
