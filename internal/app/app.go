@@ -490,6 +490,7 @@ func Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	go barGlassShader() // the first frame draws with it (warmShaders)
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		// Started out of sight (the MCP server, in the background): the
 		// window stays where it is.
@@ -655,6 +656,7 @@ func Run() error {
 		})
 		a.listenForDrops()
 		a.watchQuiet()
+		a.warmShaders()
 		a.loadLibraryLater()
 		a.scanDownloadsSoon()
 		a.applyTray()
