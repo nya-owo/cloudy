@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nya-owo/mygo
-          ref: cf5c21cf3373669aa14a40c1c10906e20129f272
+          ref: e480aa4cf67391e7fee4e0b2b6a1b105f3c52f7c
       - uses: ./.github/actions/setup-go
         with:
           cache-scope: test
@@ -306,7 +306,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nya-owo/mygo
-          ref: cf5c21cf3373669aa14a40c1c10906e20129f272
+          ref: e480aa4cf67391e7fee4e0b2b6a1b105f3c52f7c
       - uses: ./.github/actions/setup-go
         with:
           cache-scope: build-${{ matrix.goos }}
@@ -436,7 +436,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nya-owo/mygo
-          ref: cf5c21cf3373669aa14a40c1c10906e20129f272
+          ref: e480aa4cf67391e7fee4e0b2b6a1b105f3c52f7c
       # Kept as the test job keeps its own, under a key of the same files.
       - name: Restore the SQLite plugin's native module
         id: sqlitecore-cache
@@ -489,7 +489,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nya-owo/mygo
-          ref: cf5c21cf3373669aa14a40c1c10906e20129f272
+          ref: e480aa4cf67391e7fee4e0b2b6a1b105f3c52f7c
       - uses: ./.github/actions/setup-go
         with:
           cache-scope: windows-arm64
