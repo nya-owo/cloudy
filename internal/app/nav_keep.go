@@ -25,6 +25,9 @@ func (a *app) keepPage() {
 	if v := &a.plView; v.route == r {
 		k.query, k.sort, k.album = v.query, v.sort, v.album
 		k.indexOpen, k.indexQuery = v.indexOpen, v.indexQuery
+	} else {
+		// The songs may not have loaded before the listener left.
+		k.sort = a.settings.savedListSort(r.page)
 	}
 	if a.scrolled == r {
 		k.row, _ = a.trackList.Visible()

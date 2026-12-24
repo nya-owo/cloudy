@@ -465,6 +465,10 @@ type settings struct {
 	// PlaylistSort is how the listener's page lists playlists: empty for
 	// NetEase's own order, name or songs.
 	PlaylistSort string `json:"playlistSort,omitempty"`
+	// Each library keeps its own order in plSorts, zero for the original order.
+	LocalSort    int `json:"localSort,omitempty"`
+	DownloadSort int `json:"downloadSort,omitempty"`
+	CloudSort    int `json:"cloudSort,omitempty"`
 	// Scrobble tells NetEase of the songs played, for them to count in the
 	// listener's listening: off unless they turn it on, as NetEase does not
 	// document it.

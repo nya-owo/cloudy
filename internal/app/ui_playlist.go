@@ -97,6 +97,27 @@ func artistGroups(tracks []music.Track) []albumGroup {
 // How a list of songs can be sorted.
 var plSorts = []string{"默认排序", "按歌名", "按歌手", "按时长", "按专辑"}
 
+// Only the three libraries keep their order across visits. A playlist's
+// order belongs to that visit alone.
+func (s *settings) listSort(page pageKind) *int {
+	switch page {
+	case pageLocal:
+		return &s.LocalSort
+	case pageDownloads:
+		return &s.DownloadSort
+	case pageCloud:
+		return &s.CloudSort
+	}
+	return nil
+}
+
+func (s *settings) savedListSort(page pageKind) int {
+	if order := s.listSort(page); order != nil && *order >= 0 && *order < len(plSorts) {
+		return *order
+	}
+	return 0
+}
+
 // albumArtist tells apart albums of one name that NetEase does not know,
 // as files of the listener's: by their artist, as albumLead names it, in
 // any case. NetEase's own albums are told apart by their ID, and keep
@@ -272,7 +293,7 @@ func albumKey(t *music.Track) string {
 func (a *app) listShown(tracks []music.Track) []music.Track {
 	v := &a.plView
 	if v.route != a.route {
-		*v = plView{route: a.route}
+		*v = plView{route: a.route, sort: a.settings.savedListSort(a.route.page)}
 	}
 	q := strings.ToLower(strings.TrimSpace(v.query))
 	if len(tracks) == 0 || q == "" && v.sort == 0 {
@@ -685,7 +706,13 @@ func (a *app) listTools(c *ui.Context, tracks, shown []music.Track) {
 		if sort.Clicked() {
 			acts := make([]menuAction, len(plSorts))
 			for i, label := range plSorts {
-				acts[i] = menuAction{label: label, checked: i == v.sort, do: func() { v.sort = i }}
+				acts[i] = menuAction{label: label, checked: i == v.sort, do: func() {
+					v.sort = i
+					if order := a.settings.listSort(v.route.page); order != nil && *order != i {
+						*order = i
+						a.settings.save()
+					}
+				}}
 			}
 			a.menuBelow(sort, false, [][]menuAction{acts}, nil)
 		}
