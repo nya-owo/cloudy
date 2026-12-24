@@ -453,7 +453,7 @@ func (a *app) batchBar(c *ui.Context, foreground float32) {
 		a.orderBar(c, pl, foreground)
 		return
 	}
-	a.songsBar(c, pl.Tracks, pl.Fixed, foreground)
+	a.songsBar(c, a.shownTracks, pl.Fixed, foreground)
 }
 
 // songsBar is the row over the player bar while songs of tracks are being

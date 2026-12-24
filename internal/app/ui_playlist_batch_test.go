@@ -109,6 +109,36 @@ func TestPlaylistBatchInPage(t *testing.T) {
 	}
 }
 
+// After a playlist search, Select All and Add to Queue act only on the matches.
+func TestPlaylistBatchFiltered(t *testing.T) {
+	a := editTestApp()
+	pl := a.playlists[a.route.ref]
+	pl.Tracks = append(pl.Tracks, namedSong(3, "旧相片"))
+	tt := ui.NewTester(a.view, 1480, 820)
+	a.startBatch(a.route.ref)
+	if err := chooseItem(tt, "宝船", "在列表内搜索"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("已选 1 首") {
+		t.Fatal("song not selected before searching")
+	}
+	tt.Type("相片")
+	settle(tt)
+	if !tt.HasText("找到 2 首") || !tt.HasText("已选 0 首") {
+		t.Error("expected two matches with no selection")
+	}
+	if err := chooseItem(tt, "全选", "加入队列"); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, tr := range a.pl.Queue() {
+		ids = append(ids, tr.ID)
+	}
+	if !slices.Equal(ids, []string{"1", "3"}) {
+		t.Fatalf("queued %v, want [1 3]", ids)
+	}
+}
+
 // The batch removes just the chosen songs after confirmation, and can
 // retry the same choice if NetEase refuses.
 func TestPlaylistBatchRemove(t *testing.T) {
