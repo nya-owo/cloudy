@@ -233,3 +233,25 @@ func TestCommentSelectCopy(t *testing.T) {
 		t.Fatal("dragging over the words liked the comment")
 	}
 }
+
+// The composer sits under the comments: at the foot of the pane it types on.
+func TestCommentComposerUnderTheComments(t *testing.T) {
+	a, tt, _ := coverApp(t)
+	a.profile = &music.Account{ID: "1"}
+	best := music.Comment{ID: "8", Text: "精彩的一条"}
+	a.comments = commentState{track: neteaseKey(2), source: music.NetEase, thread: "R_SO_4_2", loaded: true, total: 1, hot: []music.Comment{best}}
+	a.npComments = true
+	tt.Advance(time.Second)
+	tt.Frame()
+	row, ok := tt.Find("精彩的一条")
+	if !ok {
+		t.Fatal("the comment does not show")
+	}
+	composer, ok := tt.Find("发表评论")
+	if !ok {
+		t.Fatal("the pane has no composer")
+	}
+	if composer.Y < row.Y+row.H {
+		t.Errorf("composer at %v, above the comment at %v", composer, row)
+	}
+}

@@ -259,6 +259,7 @@ func (a *app) miniView(c *ui.Context) {
 	over := root.Hovered()
 	root.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+			a.dismissMiniTip()
 			// Its panel, from anywhere on it: a narrow strip has no room
 			// for the gear. Taken here, not with RightClicked, which makes
 			// the window's handle a button that a press no longer moves.
@@ -294,6 +295,7 @@ func (a *app) miniView(c *ui.Context) {
 	case pl.Playing():
 		c.After(time.Second)
 	}
+	a.showMiniTip(c)
 }
 
 func miniRadius(l miniLayout, h float32) float32 {
@@ -322,9 +324,6 @@ func (a *app) miniCover(c *ui.Context, tr *music.Track, size float32, square boo
 		Cursor(ui.CursorPointer).Label("迷你窗口封面")
 	a.more.miniCoverAt = box.LayoutBounds()
 	radius := size / 2
-	if square && tr != nil {
-		radius = 14
-	}
 	a.more.miniCoverRound = radius
 	if box.Clicked() {
 		restoreFromMini(a)
@@ -335,8 +334,8 @@ func (a *app) miniCover(c *ui.Context, tr *music.Track, size float32, square boo
 		case tr == nil:
 			ui.Box(c).Size(size, size).Radius(999).Center().Background(white.Alpha(0.08)).Children(func() { markView(c, size*0.72, white.Alpha(.4)) })
 		case square:
-			ui.Box(c).Size(size, size).Radius(14).Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
-				a.coverFill(c, tr.Album.ImageURL, miniArtPx(size, size), 14)
+			ui.Box(c).Size(size, size).Radius(radius).Shadow(0, 8, 24, -6, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+				a.coverFill(c, tr.Album.ImageURL, miniArtPx(size, size), radius)
 			})
 		case !a.miniSpins():
 			// Still, as chosen, or as motion is less (#204).
@@ -377,21 +376,14 @@ func (a *app) miniTitle(c *ui.Context, tr *music.Track, size float32, percent bo
 	})
 }
 
-// miniBack goes back to the main window, after the lock if lock and the
-// gear of its panel if gear.
+// miniBack is the lock if lock and the gear of its panel if gear: the cover
+// itself is the way back to the main window.
 func (a *app) miniBack(c *ui.Context, over, lock, gear bool) {
 	if lock {
 		a.miniLock(c, over)
 	}
 	if gear {
 		a.miniGear(c, over)
-	}
-	ink := white.Alpha(0.35)
-	if over {
-		ink = white.Alpha(0.85)
-	}
-	if iconButton(c.Key("back"), iconExpand, 14, ink, "回到主窗口").Size(26, 26).Shrink(0).Tooltip("回到主窗口").Clicked() {
-		a.closeMini()
 	}
 }
 
@@ -697,7 +689,8 @@ func (a *app) miniLock(c *ui.Context, over bool) {
 	if a.settings.MiniLocked {
 		ink, tip, icon = miniOnInk, "解除锁定", iconLock
 	}
-	lock := roundButton(c.Key("lock"), 13, ink, tip).Size(26, 26).Shrink(0).Tooltip(tip)
+	lock := roundButton(c.Key("lock"), 13, ink, tip).Size(26, 26).Shrink(0).Description(tip)
+	a.miniTipOf(lock, "lock", tip)
 	lock.Children(func() {
 		// The shackle closes or opens as the icon changes, on a little
 		// spring, the old one fading.
@@ -705,6 +698,7 @@ func (a *app) miniLock(c *ui.Context, over bool) {
 			Transition(ui.ElementTransition{Animation: &motionPress, Enter: &ui.Motion{Scale: 0.7}, Exit: &ui.Motion{Scale: 0.7}})
 	})
 	if lock.Clicked() {
+		a.dismissMiniTip()
 		a.settings.MiniLocked = !a.settings.MiniLocked
 		a.settings.save()
 	}
@@ -719,8 +713,10 @@ func (a *app) miniGear(c *ui.Context, over bool) {
 	if a.more.miniMore.win != nil {
 		ink = miniOnInk
 	}
-	gear := iconButton(c.Key("gear"), iconSettings, 14, ink, "迷你窗口设置").Size(26, 26).Shrink(0).Tooltip("设置")
+	gear := iconButton(c.Key("gear"), iconSettings, 14, ink, "迷你窗口设置").Size(26, 26).Shrink(0).Description("设置")
+	a.miniTipOf(gear, "gear", "设置")
 	if gear.Clicked() {
+		a.dismissMiniTip()
 		a.toggleMiniMore()
 	}
 }

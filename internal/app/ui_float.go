@@ -1464,6 +1464,7 @@ func (a *app) closeMini() {
 	if a.morph.win != nil {
 		return
 	}
+	a.closeMiniTip()
 	a.closeMiniMore()
 	var x, y int
 	if a.miniWin != nil {

@@ -225,8 +225,8 @@ type commentKey struct {
 // It is on the drawer, a pane that takes the theme (the user, 1.3.7-test.6),
 // in the drawer's ink.
 func (a *app) commentsPane(c *ui.Context, cs *commentState) {
-	ink := a.cmInk()
 	if cs.source != "" && sourceExtensions(music.Ref{Source: cs.source}).Threads == nil {
+		ink := a.cmInk()
 		msg := "还没有可用音源，装一个插件才能查看评论"
 		if !installedSource(cs.source) && (cs == &a.comments || a.more.social.songOn) {
 			msg = music.MissingSongSource(cs.source)
@@ -237,7 +237,13 @@ func (a *app) commentsPane(c *ui.Context, cs *commentState) {
 		})
 		return
 	}
+	a.commentList(c, cs)
 	a.commentComposer(c, cs)
+}
+
+// commentList is the comments, above the composer at the foot of the pane.
+func (a *app) commentList(c *ui.Context, cs *commentState) {
+	ink := a.cmInk()
 	if len(cs.hot) == 0 && len(cs.latest) == 0 {
 		if cs.loading || !cs.loaded && cs.err == "" {
 			a.mk.comments = time.Now() // what comes in place of the skeleton fades in
@@ -271,7 +277,7 @@ func (a *app) commentsPane(c *ui.Context, cs *commentState) {
 	if newest && cs.choosable() {
 		key, at = "comments-new", &cs.scrollNew
 	}
-	scroll := ui.Scroll(c.Key(key)).Grow(1).TrackScroll(at).Padding(4, 8, 48, 0)
+	scroll := ui.Scroll(c.Key(key)).Grow(1).TrackScroll(at).Padding(4, 8, 8, 0)
 	if cs.swapped {
 		a.enterAfterPaint(scroll, ui.Pose{Fade: 1}, motionSwap)
 	}

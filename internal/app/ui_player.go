@@ -645,14 +645,13 @@ func (a *app) playerBar(c *ui.Context, foreground float32) {
 	a.barScrub.lens = liquid && floats
 	// Glass shows anything through: what is on it keeps its contrast by
 	// being stronger than over the plain page.
-	muted, faint, track, cover := p.muted, p.faint, p.press, float32(8)
+	// The cover is round, as the mini window's: a circle under the record.
+	muted, faint, track, cover := p.muted, p.faint, p.press, float32(24)
 	glassH := float32(playerBarHeight - glassBarFoot)
 	if liquid {
 		muted, faint, track = p.text.Alpha(0.84), p.text.Alpha(0.74), p.text.Alpha(0.22)
 	}
-	if floats {
-		cover = glassH/2 - glassBarInset - 8
-	} else {
+	if !floats {
 		// Over the foot of the page: while content is under it, its edge
 		// frosts it, with a hairline along the top.
 		edge := ui.Box(c.Key("bottom-edge")).Absolute().Left(0).Right(0).Bottom(0).Height(playerBarHeight).
@@ -661,9 +660,6 @@ func (a *app) playerBar(c *ui.Context, foreground float32) {
 	}
 	// A record, as it turns.
 	spinning := tr != nil && a.spins()
-	if spinning {
-		cover = 24
-	}
 	// Budget the room INSIDE the bar, not the window (whose sidebar can
 	// grow). The title gets its own share before progress takes the rest.
 	ww, _ := c.Size()
