@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -16,9 +17,10 @@ import (
 // plView is how a list of songs is looked at: what it is searched for and how
 // it is sorted, for as long as its page stays open.
 type plView struct {
-	route route
-	query string
-	sort  int
+	route    route
+	query    string
+	sort     int
+	timeline playlistTimeline
 	// What these gave last, sorting and searching a thousand songs being more
 	// than a frame should do each time.
 	of      *music.Track
@@ -59,6 +61,7 @@ type albumGroup struct {
 const (
 	sortArtist = 2
 	sortAlbum  = 4
+	sortAdded  = 5
 )
 
 // artistGroups finds the artists of tracks, sorted by their first artist.
@@ -95,7 +98,7 @@ func artistGroups(tracks []music.Track) []albumGroup {
 }
 
 // How a list of songs can be sorted.
-var plSorts = []string{"默认排序", "按歌名", "按歌手", "按时长", "按专辑"}
+var plSorts = []string{"默认排序", "按歌名", "按歌手", "按时长", "按专辑", "按加入时间"}
 
 // albumArtist tells apart albums of one name that NetEase does not know,
 // as files of the listener's: by their artist, as albumLead names it, in
@@ -274,6 +277,14 @@ func (a *app) listShown(tracks []music.Track) []music.Track {
 	if v.route != a.route {
 		*v = plView{route: a.route}
 	}
+	if a.route.page == pagePlaylist && a.settings.PlaylistTimeline {
+		if pl := a.playlists[a.route.ref]; pl != nil && v.timeline.readDates(pl.TrackIDs, pl.TrackAddedAt) {
+			v.matched = false
+		}
+	}
+	if v.sort == sortAdded && (!a.settings.PlaylistTimeline || len(v.timeline.dates) == 0) {
+		v.sort = 0
+	}
 	q := strings.ToLower(strings.TrimSpace(v.query))
 	if len(tracks) == 0 || q == "" && v.sort == 0 {
 		// What was sorted before goes with its groups: sorted by album
@@ -329,6 +340,11 @@ func (a *app) sortShown(tracks []music.Track) {
 		a.numberTracks(tracks)
 		joinKnownAlbums(tracks) // tracks are the list's copies
 		slices.SortStableFunc(tracks, byAlbum)
+	case sortAdded:
+		dates := a.plView.timeline.dates
+		slices.SortStableFunc(tracks, func(x, y music.Track) int {
+			return cmp.Compare(dates[y.ID], dates[x.ID])
+		})
 	}
 }
 
@@ -683,8 +699,12 @@ func (a *app) listTools(c *ui.Context, tracks, shown []music.Track) {
 			}
 		}
 		if sort.Clicked() {
-			acts := make([]menuAction, len(plSorts))
-			for i, label := range plSorts {
+			choices := plSorts
+			if !a.settings.PlaylistTimeline || len(v.timeline.dates) == 0 {
+				choices = choices[:sortAdded]
+			}
+			acts := make([]menuAction, len(choices))
+			for i, label := range choices {
 				acts[i] = menuAction{label: label, checked: i == v.sort, do: func() { v.sort = i }}
 			}
 			a.menuBelow(sort, false, [][]menuAction{acts}, nil)

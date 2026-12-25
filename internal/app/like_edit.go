@@ -12,8 +12,13 @@ import (
 type likeEdit struct {
 	track                    music.Track
 	confirmed, desired, busy bool
-	positions                map[music.Ref]int
+	positions                map[music.Ref]likePosition
 	timer                    *time.Timer
+}
+
+type likePosition struct {
+	index   int
+	addedAt int64
 }
 
 const (
@@ -24,10 +29,15 @@ const (
 // newLikeEdit is the edit of the heart of tr, a song of the account's
 // source.
 func (a *app) newLikeEdit(tr *music.Track) *likeEdit {
-	e := &likeEdit{track: *tr, confirmed: a.liked[tr.Ref()], positions: map[music.Ref]int{}}
+	e := &likeEdit{track: *tr, confirmed: a.liked[tr.Ref()], positions: map[music.Ref]likePosition{}}
 	for ref, pl := range a.playlists {
 		if a.isLikedPlaylist(ref) {
-			e.positions[ref] = slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.Ref() == tr.Ref() && !t.IsEpisode() })
+			index := slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.Ref() == tr.Ref() && !t.IsEpisode() })
+			place := likePosition{index: index}
+			if index >= 0 && index < len(pl.TrackAddedAt) {
+				place.addedAt = pl.TrackAddedAt[index]
+			}
+			e.positions[ref] = place
 		}
 	}
 	return e
@@ -134,12 +144,17 @@ func (a *app) applyLike(e *likeEdit, like bool) {
 		oldCount := max(pl.TrackCount, len(pl.Tracks))
 		at := slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.Ref() == id && !t.IsEpisode() })
 		if like && at < 0 {
-			pos, known := e.positions[pid]
+			place, known := e.positions[pid]
+			pos := place.index
 			if !known || pos < 0 {
 				pos = 0
 			}
 			pl.Tracks = slices.Insert(slices.Clone(pl.Tracks), min(pos, len(pl.Tracks)), e.track)
+			parallelDates := len(pl.TrackAddedAt) == len(pl.TrackIDs)
 			pl.TrackIDs = slices.Insert(slices.Clone(pl.TrackIDs), min(pos, len(pl.TrackIDs)), song)
+			if parallelDates {
+				pl.TrackAddedAt = slices.Insert(slices.Clone(pl.TrackAddedAt), min(pos, len(pl.TrackAddedAt)), place.addedAt)
+			}
 		} else if !like && at >= 0 {
 			pl.Tracks = slices.Delete(slices.Clone(pl.Tracks), at, at+1)
 			// TrackIDs can include songs that have not loaded yet.
@@ -148,6 +163,12 @@ func (a *app) applyLike(e *likeEdit, like bool) {
 				index = slices.Index(pl.TrackIDs, song)
 			}
 			if index >= 0 {
+				if len(pl.TrackAddedAt) == len(pl.TrackIDs) {
+					place := e.positions[pid]
+					place.index, place.addedAt = at, pl.TrackAddedAt[index]
+					e.positions[pid] = place
+					pl.TrackAddedAt = slices.Delete(slices.Clone(pl.TrackAddedAt), index, index+1)
+				}
 				pl.TrackIDs = slices.Delete(slices.Clone(pl.TrackIDs), index, index+1)
 			}
 		}

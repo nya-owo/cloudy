@@ -51,6 +51,11 @@ func TestUnlikeKeepsPlaylistAndScroll(t *testing.T) {
 	defer func() { likeSong = old }()
 	a, pl := likedTestPage()
 	original := slices.Clone(pl.Tracks)
+	for _, tr := range pl.Tracks {
+		pl.TrackIDs = append(pl.TrackIDs, tr.ID)
+		pl.TrackAddedAt = append(pl.TrackAddedAt, 1700000000000-neteaseNum(tr.ID))
+	}
+	entries, addedAt := slices.Clone(pl.TrackIDs), slices.Clone(pl.TrackAddedAt)
 	a.plView = plView{route: a.route, query: "歌曲", sort: 1}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -92,6 +97,12 @@ func TestUnlikeKeepsPlaylistAndScroll(t *testing.T) {
 	tt.Frame()
 	if a.playlists[neteaseRef(99)] != pl || !slices.EqualFunc(original, pl.Tracks, func(x, y music.Track) bool { return x.ID == y.ID }) || a.mine[0].TrackCount != 80 {
 		t.Fatal("failed unlike did not restore just that song in its old position")
+	}
+	if !slices.Equal(pl.TrackIDs, entries) {
+		t.Fatal("failed unlike lost the song's original playlist entry")
+	}
+	if !slices.Equal(pl.TrackAddedAt, addedAt) {
+		t.Fatal("failed unlike lost the song's original playlist date")
 	}
 }
 

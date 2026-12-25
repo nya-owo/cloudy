@@ -15,7 +15,7 @@ const listFloatAway = 12
 // it, and under it, to the song playing, when it is in the list and out of
 // view. Long playlists and the daily songs had no way back but scrolling
 // (viewers, 1.3.1).
-func (a *app) listFloats(c *ui.Context, bottom float32, grid bool) {
+func (a *app) listFloats(c *ui.Context, bottom, right float32, grid bool) {
 	first, last := a.trackList.Visible()
 	if last < first {
 		return
@@ -58,7 +58,7 @@ func (a *app) listFloats(c *ui.Context, bottom float32, grid bool) {
 		return
 	}
 	p := a.pal
-	ui.Column(c.Key("list-floats")).Absolute().Right(pagePad).Bottom(bottom + 16).Gap(10).Children(func() {
+	ui.Column(c.Key("list-floats")).Absolute().Right(right).Bottom(bottom + 16).Gap(10).Children(func() {
 		float := func(key string, label string, icon *ui.SVG, turn float32) ui.Element {
 			b := ui.ButtonBase(c.Key(key)).Size(40, 40).Center().Radius(999).TextColor(p.text.Alpha(0.8)).
 				FocusRing(false).Label(label).Tooltip(label)
