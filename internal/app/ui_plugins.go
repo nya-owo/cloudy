@@ -39,9 +39,9 @@ type pluginView struct {
 	// out after it was answered.
 	shown *plugin.Pending
 	said  error // the last error told, so it is told once
-	// offer is the dialog that offers 1.x's listener the NetEase plugin;
-	// oneClick, that the plugin fetched is to install without asking
-	// again, as one click asked for it.
+	// offer is the dialog that offers 1.x's listener the NetEase plugin,
+	// which did not install by itself; oneClick, that the plugin fetched is
+	// to install without asking again, as one click asked for it.
 	offer, oneClick bool
 	accounts        map[string]*pluginAccount // by plugin, who is signed in
 	login           pluginLogin

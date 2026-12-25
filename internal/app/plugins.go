@@ -181,6 +181,9 @@ func (a *app) reloadPlugin(id, path string, prior error) (func(), error) {
 		delete(m.updates, id)
 		if err == nil {
 			m.installed[id] = next
+			if id == music.NetEase {
+				a.netEaseSeen()
+			}
 		} else {
 			delete(m.installed, id)
 		}

@@ -55,7 +55,7 @@ func TestBoard(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	for _, text := range []string{"已更新到 1.5.5", "网易云音乐改为插件", "一起来做多音源", qqGroup} {
+	for _, text := range []string{"已更新到 1.5.5", "网易云插件没有装上", "一起来做多音源", qqGroup} {
 		if !tt.HasText(text) {
 			t.Errorf("the board does not say %q", text)
 		}

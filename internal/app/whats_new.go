@@ -266,16 +266,16 @@ func (a *app) boardCards(ink paneInk) {
 					ui.Icon(iconPuzzle).Style(square(20), style.TextColor(pal.accent))
 				})
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-					ui.Text("网易云音乐改为插件").Style(style.FontSize(15), style.FontWeight(700))
+					ui.Text("网易云插件没有装上").Style(style.FontSize(15), style.FontWeight(700))
 					ui.Text("官方 · GitHub "+netEaseRepo).Style(style.FontSize(12), style.TextColor(ink.muted), style.SingleLine(true))
 				})
 			})
-			ui.Text("装上后登录、歌单、下载和听歌记录都和以前一样，不用重新登录。").Style(style.FontSize(13), style.LineHeight(1.6), style.TextColor(ink.text))
+			ui.Text("Cloudy 自带这个插件，这次没能自动装上，可以再试一次，不用联网。装上后登录、歌单、下载和听歌记录都和以前一样，不用重新登录。").Style(style.FontSize(13), style.LineHeight(1.6), style.TextColor(ink.text))
 			type at struct{ installing, installed bool }
 			by(func() at { return at{a.installingNetEase(), !a.noSource() && a.plugins.installed != nil} }, func(is at) {
 				switch {
 				case is.installing:
-					ui.Text("正在下载并验证签名…").Style(style.FontSize(13), style.TextColor(pal.accent))
+					ui.Text("正在安装…").Style(style.FontSize(13), style.TextColor(pal.accent))
 				case is.installed:
 					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 						ui.Icon(iconCheck).Style(square(15), style.TextColor(pal.accent))
@@ -283,7 +283,7 @@ func (a *app) boardCards(ink paneInk) {
 					})
 				default:
 					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-						primaryButton("一键安装", nil).Disabled(now(func() bool { return a.plugins.busy })).OnClick(a.installNetEase)
+						primaryButton("安装", nil).Disabled(now(func() bool { return a.plugins.busy })).OnClick(a.installNetEase)
 						settingButton(ink, "以后再说", nil, false, false).OnClick(func() { w.plugin = false })
 					})
 				}

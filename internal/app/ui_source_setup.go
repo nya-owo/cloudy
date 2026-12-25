@@ -1,6 +1,7 @@
 package app
 
 import (
+	_ "embed"
 	"os"
 	"path/filepath"
 
@@ -12,21 +13,50 @@ import (
 )
 
 // Since 1.5.5 Cloudy has no music of its own: NetEase comes from its official
-// plugin. A listener of 1.x is offered it once, in a dialog, at the first
-// launch without it; until it is installed the home page offers it, to
-// them and to a new listener alike.
+// plugin, a release of which Cloudy carries and installs as it starts, for a
+// new listener to sign in at once and one of 1.x to stay signed in. The
+// listener may remove it: the home page offers it then. Should it not
+// install, a listener of 1.x is told so once, in a dialog or on the board.
 
 // netEaseRepo is where the official NetEase plugin is released.
 const netEaseRepo = "nya-owo/cloudy-netease"
 
-// fetchNetEase downloads the official NetEase plugin's latest release into
-// dir. An isolated profile takes it from the zip CLOUDY_NETEASE_PLUGIN
-// names, when set, to try the install before the plugin is released.
-var fetchNetEase = func(dir string) (*plugin.Pending, error) {
-	if zip := os.Getenv("CLOUDY_NETEASE_PLUGIN"); isolatedProfile && filepath.IsAbs(zip) {
-		return plugin.Open(zip, dir)
+// The release Cloudy carries (RELEASING.md, "The NetEase plugin").
+var (
+	//go:embed bundled/netease.zip
+	netEaseZip []byte
+	//go:embed bundled/netease.sig
+	netEaseSig []byte
+)
+
+var bundledNetEase = plugin.Bundled{Repo: netEaseRepo, Zip: netEaseZip, Sig: netEaseSig}
+
+// fetchNetEase unpacks the official NetEase plugin into dir, to install.
+var fetchNetEase = func(dir string) (*plugin.Pending, error) { return bundledNetEase.Open(dir) }
+
+// settleNetEase installs the NetEase plugin Cloudy carries in dir, or puts it
+// in place of an earlier version, before the plugins load. It reports whether
+// the plugin has been there, as seen says it has: missing since, it was
+// removed by the listener and stays away.
+func settleNetEase(dir string, secrets plugin.Secrets, seen, offered bool) (bool, error) {
+	if !seen && offered {
+		// The previews before 1.5.5 offered the plugin and did not note it
+		// once installed, but it left this as it first loaded. On its own
+		// that says nothing: test builds share the keychain.
+		_, err := secrets.Get(claimedMarker)
+		seen = err == nil
 	}
-	return plugin.Fetch(netEaseRepo, dir)
+	err := bundledNetEase.Settle(dir, !seen)
+	_, missing := os.Stat(filepath.Join(dir, music.NetEase))
+	return seen || missing == nil, err
+}
+
+// netEaseSeen notes that the NetEase plugin has been installed.
+func (a *app) netEaseSeen() {
+	if !a.settings.NetEaseSeen {
+		a.settings.NetEaseSeen = true
+		a.changed()
+	}
 }
 
 // noSource reports whether the plugins have loaded and none is NetEase's.
@@ -39,10 +69,10 @@ func (a *app) noSource() bool {
 }
 
 // offerNetEase opens the dialog that offers the plugin, once the plugins
-// have loaded, to a listener of 1.x (whose settings were there before this
-// launch) who has not been offered it yet.
+// have loaded and it could not be installed, to a listener of 1.x (whose
+// settings were there before this launch) who has not been offered it yet.
 func (a *app) offerNetEase() {
-	if !a.noSource() || !a.settings.loaded || a.settings.NetEaseOffered {
+	if !a.noSource() || !a.settings.loaded || a.settings.NetEaseSeen || a.settings.NetEaseOffered {
 		return
 	}
 	a.settings.NetEaseOffered = true
@@ -55,9 +85,9 @@ func (a *app) offerNetEase() {
 	a.changed()
 }
 
-// installNetEase downloads the official NetEase plugin and installs it
-// without asking again: what it is, its signature checked, is what the
-// listener asked for in one click.
+// installNetEase installs the official NetEase plugin without asking again:
+// what it is, its signature checked, is what the listener asked for in one
+// click.
 func (a *app) installNetEase() {
 	v := &a.pluginUI
 	if err := a.preparePlugin("", fetchNetEase); err != nil {
@@ -67,14 +97,14 @@ func (a *app) installNetEase() {
 	v.oneClick, v.offer = true, false
 }
 
-// installingNetEase reports whether the one click's download or install is
-// still under way.
+// installingNetEase reports whether the one click's install is still under
+// way.
 func (a *app) installingNetEase() bool {
 	return a.pluginUI.oneClick || a.plugins.busy && a.plugins.installed != nil && a.noSource()
 }
 
-// netEaseOfferDialog tells a listener of 1.x where NetEase went, and
-// installs it in one click.
+// netEaseOfferDialog tells a listener of 1.x that the NetEase plugin did not
+// install, and tries again in one click.
 func (a *app) netEaseOfferDialog() {
 	v := &a.pluginUI
 	a.dialog("netease-offer", 0.35, &v.offer, func(panel ui.Element) {
@@ -83,21 +113,22 @@ func (a *app) netEaseOfferDialog() {
 		panel.Style(s.Width(440), s.TextColor(ink.text))
 		shut := func() { v.offer = false }
 		panel.Children(func() {
-			dialogHeader(ink, "网易云音乐改为插件", "网易云音乐现在由官方插件提供", shut)
+			dialogHeader(ink, "网易云插件没有装上", "网易云音乐现在由官方插件提供，Cloudy 自带", shut)
 			ui.Column().Style(s.Padding(0, 28), s.Gap(8)).Children(func() {
-				ui.Text("装上官方网易云音乐插件后，登录、歌单、下载和听歌记录都和以前一样，不用重新登录。").Style(s.FontSize(13), s.LineHeight(1.5))
-				ui.Text("以后想装，也可以在首页或「设置 › 插件」里装。").Style(s.FontSize(12.5), s.TextColor(ink.muted), s.LineHeight(1.4))
+				ui.Text("这次没能自动装上，可以再试一次，不用联网。装上后登录、歌单、下载和听歌记录都和以前一样，不用重新登录。").Style(s.FontSize(13), s.LineHeight(1.5))
+				ui.Text("以后想装，也可以在首页装。").Style(s.FontSize(12.5), s.TextColor(ink.muted), s.LineHeight(1.4))
 			})
 			dialogFooter(func() {
 				settingButton(ink, "以后再说", nil, false, false).OnClick(shut)
-				primaryButton("一键安装", nil).Disabled(now(func() bool { return a.plugins.busy })).OnClick(a.installNetEase)
+				primaryButton("安装", nil).Disabled(now(func() bool { return a.plugins.busy })).OnClick(a.installNetEase)
 			})
 		})
 	})
 }
 
-// addSourcePage is the home page while there is no source: what Cloudy
-// needs, and the official NetEase plugin to install in one click.
+// addSourcePage is the home page while there is no source, as after the
+// listener removed NetEase's: what Cloudy needs, and the official NetEase
+// plugin to install in one click.
 func (a *app) addSourcePage() {
 	a.pageScroller(pagePad, 48, func() {
 		a.heading(just("添加音源"), just("开始之前"))
@@ -124,7 +155,7 @@ func (a *app) addSourcePage() {
 					if turnedOff() {
 						return "插件已安装，在「设置 › 插件」里" + sourceStateWords(sourceStateOf(music.NetEase))
 					}
-					return "搜索、播放、歌单、每日推荐、私信和一起听。用网易云账号登录"
+					return "Cloudy 自带，不用联网下载。装上后用网易云账号登录"
 				})).Style(s.FontSize(12.5), s.TextColor(pal.muted), s.LineHeight(1.4))
 			})
 			label := func() string {
