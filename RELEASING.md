@@ -100,6 +100,8 @@ gh release download v0.1.2 --repo nya-owo/cloudy-netease --clobber -p cloudy.sig
 go test ./internal/app -run TestBundledNetEase
 ```
 
+A release (a version without `-preview.`) says nothing of plugins or other sources, only that more are to come, unless another plugin is installed (`showsPlugins`): leave them out of its notes too. Previews show them.
+
 Its `minVersion` must not be above the version being released, or the app cannot load it.
 
 ## The speech recognition libraries

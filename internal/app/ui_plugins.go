@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -452,8 +453,15 @@ func (a *app) settlePluginDialogs() {
 	v, m := &a.pluginUI, &a.plugins
 	if m.err != nil && m.err != v.said && !m.busy {
 		v.said = m.err
-		if !v.adding {
+		switch {
+		case v.adding:
+		case a.showsPlugins():
 			a.say("plugin", pluginError(m.err))
+		default:
+			log.Printf("plugin: %v", m.err)
+			if v.oneClick {
+				a.say("plugin", netEaseFailed)
+			}
 		}
 	}
 	if v.oneClick && !m.busy && (m.pending != nil || m.err != nil) {

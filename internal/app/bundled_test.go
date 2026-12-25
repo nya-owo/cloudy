@@ -114,6 +114,29 @@ func TestBundledNetEaseRemoved(t *testing.T) {
 	}
 }
 
+// A release says nothing of plugins, so it brings back the plugin removed in
+// a preview; beside another plugin, whose page can remove it, it does not.
+func TestBundledNetEaseBackInRelease(t *testing.T) {
+	runsVersion(t, "1.5.5")
+	for _, other := range []bool{false, true} {
+		dir := t.TempDir()
+		if other {
+			if err := os.MkdirAll(filepath.Join(dir, "qq"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "qq", "plugin.json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := settleNetEase(dir, testPluginSecrets{}, true, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, music.NetEase)); (err == nil) == other {
+			t.Errorf("another plugin %v: installed %v", other, err == nil)
+		}
+	}
+}
+
 // installedNetEase installs the plugin Cloudy carries in dir, and says its
 // version.
 func installedNetEase(t *testing.T, dir string) string {
