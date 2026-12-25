@@ -5,9 +5,8 @@
 # Release has created it.
 name: Release (macOS)
 
+# Not by the tag on this branch: 1.5.3 is for Linux alone.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:

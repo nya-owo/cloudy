@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.5.3
+
+- 只有 Linux 版，功能和 1.5.2 一样，为升级到下一版做准备
+- 下一版在 Linux 上需要 GTK 4.14 或更新（Ubuntu 24.04、Debian 13、Fedora 40 起）。装上这一版后，符合条件的系统会自动收到下一版，更旧的系统留在这一版
+- 用 .deb 安装的不能自动更新，新版本出来后请到 GitHub 下载安装，或改用一行命令安装：curl -fsSL https://github.com/nya-owo/cloudy/releases/latest/download/install.sh | sh
+
 ## 1.5.2
 
 问题修复
