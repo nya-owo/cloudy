@@ -49,6 +49,9 @@ type Item struct {
 	// which indexes before 1.5.0 did not: such a file is read once more
 	// (#347).
 	Grouped bool `json:"grouped,omitempty"`
+	// Decoded says the tags were read with the GBK fallback. An older
+	// index can have replacement characters where the raw bytes were.
+	Decoded bool `json:"decoded,omitempty"`
 	// ModTime is when the file was last changed as it was last read: changed
 	// since, as by another app writing its tags, it is read again.
 	ModTime time.Time `json:"modTime,omitempty"`
@@ -97,7 +100,7 @@ func (s Store) Load() ([]Item, error) {
 			return nil, err
 		}
 		for _, v := range records {
-			items = append(items, Item{v.Track.Track, v.Path, v.Level, v.Size, v.At, v.Tagged, v.Matched, v.Numbered, v.Keyed, v.Grouped, v.ModTime})
+			items = append(items, Item{v.Track.Track, v.Path, v.Level, v.Size, v.At, v.Tagged, v.Matched, v.Numbered, v.Keyed, v.Grouped, v.Decoded, v.ModTime})
 		}
 	} else if err := json.Unmarshal(b, &items); err != nil {
 		return nil, err
@@ -124,7 +127,7 @@ func (s Store) Save(items []Item) error {
 				old = append(old, it)
 			}
 			v := store.IndexItem{Track: store.StoredTrack{Track: it.Track}, Path: it.Path, Level: it.Level, Size: it.Size, At: it.At,
-				Tagged: it.Tagged, Matched: it.Matched, Numbered: it.Numbered, Keyed: it.Keyed, Grouped: it.Grouped, ModTime: it.ModTime}
+				Tagged: it.Tagged, Matched: it.Matched, Numbered: it.Numbered, Keyed: it.Keyed, Grouped: it.Grouped, Decoded: it.Decoded, ModTime: it.ModTime}
 			if local {
 				file := store.LocalItem{IndexItem: v, File: legacy.FileRef(it.Path)}
 				ref := it.Track.Ref()

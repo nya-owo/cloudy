@@ -136,6 +136,61 @@ func TestDownloadsScanFindsFile(t *testing.T) {
 	}
 }
 
+// Both indexes used to keep a broken title even on a rescan. Reading the
+// file again must keep a download's online match.
+func TestReReadBrokenTitle(t *testing.T) {
+	a := testDownloadApp(t)
+	dir := a.downloadFolder()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "track.mp3")
+	tag := make([]byte, 128)
+	copy(tag, "TAG\xd0\xa1\xd2\xb9\xd7\xd3") // 小夜子, GBK in ID3v1
+	copy(tag[33:], "\xb3\xf5\xd2\xf4")       // 初音
+	if err := os.WriteFile(path, tag, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := fixtureTrack(42, music.Track{
+		Name: "Сҹ��", Artists: []music.Artist{{Name: "����", ID: "7"}},
+		Album: music.Album{Name: "专辑"}, Duration: 5000,
+	})
+	old := []download.Item{{
+		Track: tr, Path: path, Size: info.Size(), At: info.ModTime(), ModTime: info.ModTime(),
+		Matched: true, Numbered: true, Keyed: true, Grouped: true,
+	}}
+	check := func(items []download.Item, err error) {
+		t.Helper()
+		if err != nil || len(items) != 1 {
+			t.Fatalf("read %d songs, %v", len(items), err)
+		}
+		it := items[0]
+		if it.Track.Name != "小夜子" || it.Track.Ref() != tr.Ref() || !it.Matched || !it.Decoded {
+			t.Errorf("after reading the tags: %+v", it)
+		}
+		if len(it.Track.Artists) != 1 || it.Track.Artists[0].Name != "初音" || it.Track.Artists[0].ID != "7" || it.Track.Album.Name != "专辑" {
+			t.Errorf("artist or album: %+v", it.Track)
+		}
+	}
+	check(scanLibrary([]string{dir}, old, t.TempDir(), nil))
+	if tr.Artists[0].Name != "����" {
+		t.Fatal("scanning changed the artist in the previous index")
+	}
+	if err := a.downloadStore().Save(old); err != nil {
+		t.Fatal(err)
+	}
+	useRecords(t, filepath.Dir(a.dl.index))
+	a.dl.loaded = false
+	a.dl.artDir = t.TempDir()
+	a.loadDownloads(false)
+	check(a.dl.items, nil)
+	check(a.downloadStore().Load())
+}
+
 // Switching folders shows the songs of the new folder, not those indexed
 // under the old one.
 func TestDownloadFolderSwitchReadsOnlyNewFolder(t *testing.T) {

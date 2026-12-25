@@ -15,6 +15,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/nya-owo/cloudy/internal/music"
 )
@@ -185,13 +188,43 @@ func Read(path string) (*Song, error) {
 	return s, nil
 }
 
+// Some taggers write GBK in single-byte ID3 fields or even in UTF-8
+// comments. Decode before JSON or the renderer replaces the original bytes.
+func tagText(v, base string) string {
+	if utf8.ValidString(v) {
+		return strings.TrimSpace(v)
+	}
+	latin := strings.TrimSpace(textOf([]byte(v), 0))
+	if strings.Contains(base, latin) {
+		return latin
+	}
+	gbk, err := simplifiedchinese.GBK.NewDecoder().String(v)
+	if err != nil || strings.ContainsRune(gbk, utf8.RuneError) {
+		return latin
+	}
+	gbk = strings.TrimSpace(gbk)
+	if strings.Contains(base, gbk) {
+		return gbk
+	}
+	// One accented Latin-1 letter and its neighbour can also make a
+	// GBK character. Without a filename match, look for two in a row.
+	prev := false
+	for _, r := range gbk {
+		if prev && r >= utf8.RuneSelf {
+			return gbk
+		}
+		prev = r >= utf8.RuneSelf
+	}
+	return latin
+}
+
 // infer fills what the tags left empty from the file's name.
 func infer(s *Song) {
-	s.Title = strings.TrimSpace(s.Title)
-	s.AlbumArtist = strings.TrimSpace(s.AlbumArtist)
-	s.Artist = first(strings.TrimSpace(s.Artist), s.AlbumArtist)
-	s.Album = strings.TrimSpace(s.Album)
 	base := strings.TrimSpace(strings.TrimSuffix(filepath.Base(s.Path), filepath.Ext(s.Path)))
+	s.Title = tagText(s.Title, base)
+	s.AlbumArtist = tagText(s.AlbumArtist, base)
+	s.Artist = first(tagText(s.Artist, base), s.AlbumArtist)
+	s.Album = tagText(s.Album, base)
 	if s.Title == "" {
 		name := trimTrackNumber(base)
 		if s.Artist == "" {

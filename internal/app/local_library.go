@@ -157,8 +157,15 @@ func scanLibrary(dirs []string, indexed []download.Item, artDir string, progress
 		if err != nil {
 			continue
 		}
-		if it, ok := byPath[downloadPathKey(path)]; ok && it.Numbered && it.Keyed && it.Grouped && it.Size == info.Size() && it.At.Equal(info.ModTime()) {
+		it, ok := byPath[downloadPathKey(path)]
+		if ok && it.Numbered && it.Keyed && it.Grouped && it.Size == info.Size() && it.At.Equal(info.ModTime()) {
 			it.Path = path
+			if needsTagDecode(it) {
+				if s, err := local.Read(path); err == nil {
+					restoreTagText(&it.Track, s)
+					it.Decoded = true
+				}
+			}
 			out = append(out, it)
 			continue
 		}
@@ -166,7 +173,10 @@ func scanLibrary(dirs []string, indexed []download.Item, artDir string, progress
 		if err != nil {
 			continue
 		}
-		out = append(out, download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Size: info.Size(), At: info.ModTime(), Numbered: true, Keyed: true, Grouped: true})
+		out = append(out, download.Item{
+			Track: downloadFileTrack(*s, artDir), Path: path, Size: info.Size(), At: info.ModTime(),
+			Numbered: true, Keyed: true, Grouped: true, Decoded: true,
+		})
 	}
 	if progress != nil {
 		progress(len(paths), len(paths))

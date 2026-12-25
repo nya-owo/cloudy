@@ -80,7 +80,7 @@ func indexV2(i legacy.IndexItem) IndexItem {
 	return IndexItem{
 		Track: track(i.Track), Path: i.Path, Level: i.Level, Size: i.Size, At: i.At,
 		Tagged: i.Tagged, Matched: i.Matched, Numbered: i.Numbered, Keyed: i.Keyed,
-		Grouped: i.Grouped, ModTime: i.ModTime,
+		Grouped: i.Grouped, Decoded: i.Decoded, ModTime: i.ModTime,
 	}
 }
 

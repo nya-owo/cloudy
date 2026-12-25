@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 
@@ -181,7 +182,7 @@ func (a *app) loadDownloads(scan bool) {
 	if broken {
 		items = nil
 	}
-	if scan || broken || missing {
+	if scan || broken || missing || slices.ContainsFunc(items, needsTagDecode) {
 		a.scanDownloadsLater(dir, items)
 		return
 	}
@@ -283,7 +284,8 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 		info, statErr := os.Stat(path)
 		// Another app wrote its tags since it was read: read again (#347).
 		changed := ok && statErr == nil && !it.ModTime.IsZero() && !it.ModTime.Equal(info.ModTime())
-		if ok && !changed && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) && it.Grouped {
+		redecode := ok && needsTagDecode(it)
+		if ok && !changed && !redecode && downloadComplete(it.Track) && (it.Numbered || it.Tagged) && (it.Tagged || it.Matched || it.Keyed) && it.Grouped {
 			// The index says all there is: the file need not be read.
 			seen[key] = true
 			it.Path = path
@@ -305,6 +307,9 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 				it.Tagged = it.Track.Source != music.Local
 			default:
 				it.Path = path
+				if redecode {
+					restoreTagText(&it.Track, s)
+				}
 				it.Track = downloadDetails(it.Track, *s)
 				if it.Track.Source == music.Local {
 					// NetEase's own app says which song it is.
@@ -312,6 +317,7 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 				}
 				it.Numbered, it.Keyed, it.Grouped = true, true, true
 			}
+			it.Decoded = true
 			if statErr == nil {
 				it.ModTime = info.ModTime()
 			}
@@ -341,6 +347,36 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, prog
 		}
 	}
 	return out, nil
+}
+
+// Only re-read files whose old index lost bytes. A real replacement
+// character in a tag must not cause a scan on every launch.
+func needsTagDecode(it download.Item) bool {
+	if it.Decoded || it.Level != "" {
+		return false
+	}
+	tr := it.Track
+	return brokenTag(tr.Name) || brokenTag(tr.Album.Name) || brokenTag(tr.Album.TagArtist) ||
+		len(tr.Artists) == 1 && brokenTag(tr.Artists[0].Name)
+}
+
+func brokenTag(v string) bool { return strings.ContainsRune(v, utf8.RuneError) }
+
+// Keep the online match and any details it supplied.
+func restoreTagText(tr *music.Track, s *local.Song) {
+	if brokenTag(tr.Name) {
+		tr.Name = s.Title
+	}
+	if brokenTag(tr.Album.Name) && s.Album != "" {
+		tr.Album.Name = s.Album
+	}
+	if brokenTag(tr.Album.TagArtist) && s.AlbumArtist != "" {
+		tr.Album.TagArtist = s.AlbumArtist
+	}
+	if len(tr.Artists) == 1 && brokenTag(tr.Artists[0].Name) && s.Artist != "" {
+		tr.Artists = slices.Clone(tr.Artists)
+		tr.Artists[0].Name = s.Artist
+	}
 }
 
 // downloadComplete reports whether an index entry has all downloadDetails

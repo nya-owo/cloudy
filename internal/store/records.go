@@ -79,6 +79,7 @@ type IndexItem struct {
 	Numbered bool        `json:"numbered,omitempty"`
 	Keyed    bool        `json:"keyed,omitempty"`
 	Grouped  bool        `json:"grouped,omitempty"`
+	Decoded  bool        `json:"decoded,omitempty"`
 	ModTime  time.Time   `json:"modTime,omitzero"`
 }
 

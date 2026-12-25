@@ -83,6 +83,44 @@ func TestReadWithoutTags(t *testing.T) {
 	}
 }
 
+// A GBK title used to reach both lists as invalid UTF-8, even when the
+// filename was right. The tag still wins when the filename says less.
+func TestReadLegacyTitles(t *testing.T) {
+	const title = "小夜子（Cover 初音ミク-みきとP）"
+	const gbk = "\xd0\xa1\xd2\xb9\xd7\xd3\xa3\xa8Cover \xb3\xf5\xd2\xf4\xa5\xdf\xa5\xaf-\xa4\xdf\xa4\xad\xa4\xc8P\xa3\xa9"
+	var comment bytes.Buffer
+	writeLE(&comment, 0) // vendor
+	writeLE(&comment, 1)
+	writeLE(&comment, uint32(len("TITLE=")+len(gbk)))
+	comment.WriteString("TITLE=" + gbk)
+	flac := append([]byte("fLaC"), flacBlock(4, true, comment.Bytes())...)
+	dir := t.TempDir()
+	for _, c := range []struct {
+		file string
+		data []byte
+		want string
+	}{
+		{title + ".mp3", mp3With(id3Frame("TIT2", []byte("\x00"+gbk))), title},
+		{"track.mp3", mp3With(id3Frame("TIT2", []byte("\x03"+gbk))), title},
+		{"track.flac", flac, title},
+		{"latin.mp3", mp3With(id3Frame("TIT2", []byte("\x00Sigur R\xf3s"))), "Sigur Rós"},
+		{"track-number.mp3", mp3With(id3Frame("TIT2", []byte("\x00I\xf1\xe1rritu"))), "Iñárritu"},
+		{"Jäämeri.mp3", mp3With(id3Frame("TIT2", []byte("\x00J\xe4\xe4meri"))), "Jäämeri"},
+		{"爱.mp3", mp3With(id3Frame("TIT2", []byte("\x00\xb0\xae"))), "爱"},
+		{"utf8.mp3", mp3With(id3Frame("TIT2", []byte("\x03"+title))), title},
+	} {
+		path := filepath.Join(dir, c.file)
+		writeFile(t, path, c.data)
+		s, err := Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Title != c.want {
+			t.Errorf("%s: title %q, want %q", c.file, s.Title, c.want)
+		}
+	}
+}
+
 func writeFile(t *testing.T, path string, b []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
