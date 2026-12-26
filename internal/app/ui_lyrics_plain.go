@@ -17,7 +17,7 @@ func (a *app) plainLyrics(lines []lyrics.Line, size func() float32, center bool)
 	}
 	scroll := ui.ScrollView().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Padding(24, 12, 48, 0))
 	a.lyricFace(scroll).Children(func() {
-		ui.Column().Style(s.Gap(func() float32 { return size() * 0.55 }), s.Align(align), s.Shrink(0)).Children(func() {
+		ui.Column().Style(s.Gap(func() float32 { return size() * 0.55 * a.lyricLineSpacing() }), s.Align(align), s.Shrink(0)).Children(func() {
 			ui.Text("歌词无时间轴，不随播放滚动").Style(s.FontSize(13), s.TextColor(white.Alpha(0.4)), s.Font(now(a.fontFamily)))
 			for _, l := range lines {
 				if l.Text == "" {

@@ -1097,7 +1097,9 @@ func (a *app) lyricStyle(pane ui.Rect, h float32, tall bool) linesStyle {
 	// scales were drawn about points as far below them as the pane is
 	// from the window's top, and those before the one sung crowded onto it.
 	drum := set.LyricPerspective && tall
-	st := linesStyle{size: 30 * a.lyricScale() * npLyricGrow(a.more.npPaneW), weight: 800, lineHeight: 1.25,
+	spacing := a.lyricLineSpacing()
+	st := linesStyle{size: 30 * a.lyricScale() * npLyricGrow(a.more.npPaneW), weight: 800, lineHeight: max(1, npLineHeight*spacing),
+		gap: lineGap * spacing, pad: npLinePad * spacing,
 		edges: !set.LyricPerspective || drum, veil: set.LyricPerspective && !drum,
 		// Tall, the flat lyrics have the width of the view under the cover:
 		// set from the left, they left its right half empty. The perspective
@@ -1149,6 +1151,8 @@ type linesStyle struct {
 	size             float32
 	weight           int
 	lineHeight       float32
+	gap              float32 // the room between the lines
+	pad              float32 // the room over and under the words of a line
 	top, right, foot float32 // the room over, right of and under the lines
 	focusY           float32 // active line's anchor in the pane, or 0 in the regular view
 	blur             bool    // the lines other than the one sung are blurred
@@ -1168,6 +1172,24 @@ type linesStyle struct {
 	// view is how high the pane is, less that: where the lines show, which
 	// they fade and are brought to by.
 	view float32
+}
+
+// spacingBetween is the room between the lines, or the designed one where
+// a style did not set it.
+func (st linesStyle) spacingBetween() float32 {
+	if st.gap > 0 {
+		return st.gap
+	}
+	return lineGap
+}
+
+// linePad is the room over and under a line's words, or the designed one
+// where a style did not set it.
+func (st linesStyle) linePad() float32 {
+	if st.pad > 0 {
+		return st.pad
+	}
+	return npLinePad
 }
 
 // lyricGlowRoom is how much further than a line's padding the glow round
@@ -1277,6 +1299,33 @@ type linesLaid struct {
 // lineGap is the gap between the lines.
 const lineGap = interludeGap
 
+// npLineHeight is how tall a line of Now Playing's lyrics is, of its type:
+// 1.25, as it was before the line spacing could be set, which scales it.
+const npLineHeight = 1.25
+
+// npLinePad is the room a lyric line keeps over and under its words, which
+// the line spacing scales too.
+const npLinePad = 10
+
+// npLineSpacingMin and npLineSpacingMax bound how far apart Now Playing's
+// lyrics may be set, of their spacing as designed: below the first, lines
+// that wrap would touch; past the second, a line and its translation take
+// too much of the pane.
+const (
+	npLineSpacingMin = 0.6
+	npLineSpacingMax = 1.4
+)
+
+// lyricLineSpacing is how far apart Now Playing's lyrics are set, of their
+// spacing as designed: 0 for 1.
+func (a *app) lyricLineSpacing() float32 {
+	spacing := float32(a.settings.LyricLineSpacing)
+	if spacing <= 0 {
+		spacing = 1
+	}
+	return clampF(spacing, npLineSpacingMin, npLineSpacingMax)
+}
+
 // timedLines shows lines that follow what plays: the line sung lit, and
 // brought to a third of the way down, or to the style's focus, as it
 // changes; a click on one seeks to it.
@@ -1324,6 +1373,9 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	resized := ui.NewSignal(0)
 	laid := ui.NewMemo(func() *linesLaid {
 		resized.Get()
+		// The gap is read too: a spacing set while the lyrics show lays
+		// them out again, where the rows' own sizes may not change.
+		gap := st().spacingBetween()
 		l := &linesLaid{all: content.Size().Get().Height}
 		if column.Size().Get().Height == 0 {
 			return l
@@ -1332,7 +1384,7 @@ func (a *app) timedLines(t timedLines) ui.Element {
 		for i := range ui.Untrack(t.lines) {
 			b := rows[i].LayoutBounds()
 			l.mid, l.h, l.rest = append(l.mid, b.Y-top+b.H/2), append(l.h, b.H), append(l.rest, rest)
-			rest += b.H + lineGap
+			rest += b.H + gap
 		}
 		return l
 	})
@@ -1369,6 +1421,11 @@ func (a *app) timedLines(t timedLines) ui.Element {
 			target = l.rest[i] - st.view*0.3
 			if st.focusY > 0 {
 				target = l.rest[i] + h/2
+			} else if h > st.view*0.7 && h < st.view {
+				// A long line set wide, with its translation, takes more than
+				// the room above its usual place a third down: center it, so
+				// that none of it or its translation is left out of sight.
+				target = l.rest[i] - (st.view-h)/2
 			}
 		}
 		most := st.top + l.all + st.foot - (st.view + st.room)
@@ -1408,7 +1465,7 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	scroll.Children(func() {
 		content = ui.Column().Style(s.Shrink(0), ui.LivePose(func() s.Transform { return s.Transform{Y: -g.lag.Get()} }))
 		content.Children(func() {
-			column = ui.Column().Style(s.Gap(lineGap), s.Shrink(0))
+			column = ui.Column().Style(s.Gap(func() float32 { return st().spacingBetween() }), s.Shrink(0))
 			column.Children(func() {
 				whole := now(func() bool { return a.settings.NpWholeLines })
 				made := ui.NewMemo(now(func() listID { return sliceID(t.lines()) }))
@@ -1425,19 +1482,19 @@ func (a *app) timedLines(t timedLines) ui.Element {
 					if t.dots {
 						if next, from, to := interludeAfterLine(t.lines(), r.i-1); next == r.i {
 							a.interludeDots(func() bool { return at.Get().dots == r.i }, from, to, t.pos, st, func() (s.Transform, float32) {
-								st, l := st(), laid.Get()
+								style, l := st(), laid.Get()
 								if r.i >= len(l.mid) {
 									return s.Transform{}, 0
 								}
 								top := l.mid[r.i] - l.h[r.i]/2
 								if r.i > 0 {
-									top = l.mid[r.i-1] + l.h[r.i-1]/2 + lineGap
+									top = l.mid[r.i-1] + l.h[r.i-1]/2 + style.spacingBetween()
 								}
 								// Through an intro they stand at the pane's top, which the lines fade
 								// by: they are what the lyrics are on, and show whole, closing up too
 								// (fading them by it then would dim them at a stroke).
-								st.edges = false
-								return st.place(st.top - st.room + top + interludeHeight(st)/2 - g.at())
+								style.edges = false
+								return style.place(style.top - style.room + top + interludeHeight(style)/2 - g.at())
 							})
 						}
 					}
@@ -1494,7 +1551,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 		}
 		return npLineRest
 	}, a.npLineMotion())
-	line.Style(s.Direction(s.Vertical), s.Align(aligned), s.Shrink(0), s.Padding(10, 12), s.Radius(14), s.Gap(6), s.Hover(s.Background(white.Alpha(0.06))),
+	line.Style(s.Direction(s.Vertical), s.Align(aligned), s.Shrink(0), s.Padding(func() s.Edges { return s.Pad(style().linePad(), 12) }), s.Radius(14), s.Gap(6), s.Hover(s.Background(white.Alpha(0.06))),
 		ui.LiveOpacity(func() float32 { _, light := place(); return light }),
 		ui.LivePose(func() s.Transform {
 			at, _ := place()
@@ -1581,7 +1638,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 		when(func() bool { return on() && a.settings.NpLight && !style().quiet }, func() {
 			in := ui.NewAnimated(0, npLineFade)
 			ui.Watch(func() bool { return true }, func(_, _ bool) { in.Set(1) })
-			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(10), s.Left(func() float32 {
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(func() float32 { return style().linePad() }), s.Left(func() float32 {
 				if style().center {
 					return (line.Size().Get().Width - sung.Size().Get().Width) / 2
 				}
