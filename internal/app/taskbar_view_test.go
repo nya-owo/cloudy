@@ -66,41 +66,65 @@ func TestTaskbarLyricsDrag(t *testing.T) {
 	opened, pointer, real := 0, int32(20), tbPointer
 	tbOpen, tbPointer = func(*app) { opened++ }, func() int32 { return pointer }
 	t.Cleanup(func() { tbOpen, tbPointer = (*app).showMain, real })
-	tt := ui.NewTester(a.tbView, tbMaxW, 48)
+	tt := ui.NewTester(a.tbView, 1920, 48) // the window is over all of the taskbar
 	defer tt.Close()
 	tt.Advance(time.Second)
-	cover, ok := tt.AccessByRole(ui.RoleButton, "打开 Cloudy")
-	if !ok {
-		t.Fatal("no cover")
+	cover := func() ui.Point {
+		n, ok := tt.AccessByRole(ui.RoleButton, "打开 Cloudy")
+		if !ok {
+			t.Fatal("no cover")
+		}
+		return n.Bounds.Center()
 	}
-	at := cover.Bounds.Center()
-	drag := func(by int32) {
-		pointer = 20
+	press := func() ui.Point {
+		at := cover()
+		pointer = int32(at.X)
 		tt.Press(at, 0)
+		return at
+	}
+	move := func(at ui.Point, by int32) ui.Point {
 		pointer += by
-		tt.MoveTo(ui.Point{X: at.X + 1, Y: at.Y}) // the window goes with the pointer
-		tt.Release(at)
+		at.X += float32(by)
+		tt.MoveTo(at)
+		return at
+	}
+	drag := func(by int32) {
+		tt.Release(move(press(), by))
 		tt.Advance(time.Second)
 	}
 	drag(3)
 	if opened != 1 || a.settings.TaskbarLyricsSide != "" {
 		t.Errorf("a press moving 3 opened %d times, side %q", opened, a.settings.TaskbarLyricsSide)
 	}
+	was := cover().X
 	drag(200)
 	if opened != 1 {
 		t.Error("letting go of a drag clicked the cover")
 	}
-	if room, left := a.tbRoom(); a.settings.TaskbarLyricsSide != "custom" || !left || room.L != 208 {
-		t.Errorf("dragged 200 right of 8: side %q, room %v (left %v)", a.settings.TaskbarLyricsSide, room, left)
+	if room, left := a.tbRoom(); a.settings.TaskbarLyricsSide != "custom" || !left || room.L != 208 || cover().X != was+200 {
+		t.Errorf("dragged 200 right of 8: side %q, room %v (left %v), the cover from %v to %v", a.settings.TaskbarLyricsSide, room, left, was, cover().X)
 	}
+	// Along the gap and against its end, the cover goes one way and in small
+	// steps, also as it sticks to the end and comes off it.
+	at := press()
+	for i := 0; i < 100; i++ {
+		was := cover().X
+		at = move(at, 6)
+		tt.Advance(16 * time.Millisecond)
+		if by := cover().X - was; by < 0 || by > 18 {
+			t.Fatalf("with the pointer at %d, 6 further, the cover went %v", pointer, by)
+		}
+		if at.X > 700 {
+			break
+		}
+	}
+	tt.Release(at)
+	drag(-300)
 	// Another button pressed meanwhile lets nothing go, and a taskbar with
 	// no room left puts them back where they were.
-	was := a.settings.TaskbarLyricsSpot
-	pointer = 220
-	tt.Press(at, 0)
-	pointer += 90
-	tt.MoveTo(ui.Point{X: at.X + 1, Y: at.Y})
-	a.tbDragged(ui.PointerEvent{Kind: ui.PointerPress, Button: 2}, nil, nil)
+	spot := a.settings.TaskbarLyricsSpot
+	at = move(press(), 90)
+	a.tbDragged(ui.PointerEvent{Kind: ui.PointerPress, Button: 2}, tbDragView{})
 	if !a.tb.drag.on {
 		t.Error("a right press ended the drag")
 	}
@@ -108,10 +132,8 @@ func TestTaskbarLyricsDrag(t *testing.T) {
 	a.tb.layout.gaps, a.tb.layout.left, a.tb.layout.right = nil, tbRect{}, tbRect{}
 	a.placeTaskbarLyrics()
 	a.settings.TaskbarLyrics = false
-	pointer += 100
-	tt.MoveTo(ui.Point{X: at.X + 2, Y: at.Y})
-	tt.Release(at)
-	if got := a.settings.TaskbarLyricsSpot; a.tb.drag.on || got != was {
-		t.Errorf("their room gone while dragged: drag %v, spot from %+v to %+v", a.tb.drag.on, was, got)
+	tt.Release(move(at, 100))
+	if got := a.settings.TaskbarLyricsSpot; a.tb.drag.on || got != spot {
+		t.Errorf("their room gone while dragged: drag %v, spot from %+v to %+v", a.tb.drag.on, spot, got)
 	}
 }

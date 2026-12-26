@@ -32,6 +32,8 @@ var (
 	procGetWindowLongPtrTb = user32.NewProc("GetWindowLongPtrW")
 	procSetWindowLongPtrTb = user32.NewProc("SetWindowLongPtrW")
 	procSetWindowPosTb     = user32.NewProc("SetWindowPos")
+	procSetWindowRgnTb     = user32.NewProc("SetWindowRgn")
+	procCreateRectRgnTb    = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateRectRgn")
 	procFindWindowTb       = user32.NewProc("FindWindowW")
 	procFindWindowExTb     = user32.NewProc("FindWindowExW")
 	procGetDpiForWindowTb  = user32.NewProc("GetDpiForWindow")
@@ -82,6 +84,13 @@ func tbParent(hwnd uintptr) uintptr {
 func tbMove(hwnd uintptr, x, y, w, h int32) {
 	const swpNoActivate = 0x0010
 	procSetWindowPosTb.Call(hwnd, 0 /* HWND_TOP */, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoActivate)
+}
+
+// tbClip has the child hwnd, h high, show and take the mouse in v alone.
+func tbClip(hwnd uintptr, v tbSpan, h int32) {
+	if rgn, _, _ := procCreateRectRgnTb.Call(uintptr(v.L), 0, uintptr(v.R), uintptr(h)); rgn != 0 {
+		procSetWindowRgnTb.Call(hwnd, rgn, 0) // the window's from here on
+	}
 }
 
 // tbPointer is where the pointer is along the screen, in pixels; tests move it.
