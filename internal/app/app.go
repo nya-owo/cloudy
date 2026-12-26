@@ -220,6 +220,7 @@ type app struct {
 	sysAccent  string     // the desktop's accent as #RRGGBB, "" where it has none
 	sysOpaque  bool       // the desktop asks for opaque surfaces: Windows's transparency effects off
 	mem        memRelease // memory given back when the app is quiet (releaseSoon)
+	startedAt  time.Time  // when Run started, for the startup grace (mem_release.go)
 	npPane     int        // paneLyrics, paneQueue, paneStage, paneAnalysis, paneProgram, paneCaptions, paneWall or paneWiki
 	// npComments is whether the comments are out, in their drawer at
 	// the right of Now Playing (ui_comment_drawer.go).
@@ -473,11 +474,12 @@ func Run() error {
 	if err := prepareIsolatedProfile(); err != nil {
 		return err
 	}
-	// Less than half as much garbage as Go lets pile up by itself: the views
-	// stay as they were built, a heap about twice what it was as they were
-	// built anew, and twice as much garbage with it.
-	debug.SetGCPercent(40)
+	// During the startup grace Go's GC stays loose so the first frames,
+	// covers and fonts load without stuttering; watchQuiet tightens it
+	// afterwards.
+	debug.SetGCPercent(startupGCPercent)
 	a := &app{
+		startedAt:  time.Now(),
 		pageScroll: ui.NewScrollState(), navScroll: ui.NewScrollState(),
 		playlists:  map[music.Ref]*music.Playlist{},
 		loadingPl:  map[music.Ref]bool{},
@@ -665,6 +667,7 @@ func Run() error {
 		})
 		a.win.OnMove(a.materialMoved)
 		a.win.OnRestore(func() {
+			a.art.setHidden(false)
 			a.privateWindowRestored(time.Now())
 		})
 		a.listenForDrops()

@@ -133,9 +133,41 @@ func TestArtCacheReaddAndTrim(t *testing.T) {
 	}
 }
 
+func TestStartupGraceSkipsReleases(t *testing.T) {
+	oldLow := releaseLow
+	releaseLow = 0 // the test process's own working set is below the real floor
+	defer func() { releaseLow = oldLow }()
+	a := newTestApp()
+	a.startedAt = time.Now()
+	a.releaseAfter(0, 1<<62)
+	a.releaseDue()
+	if a.mem.count != 0 || a.mem.pending {
+		t.Fatalf("release ran during startup grace: count %d pending %v", a.mem.count, a.mem.pending)
+	}
+	a.releaseSoon()
+	a.releaseDue()
+	if a.mem.count != 0 {
+		t.Fatalf("releaseSoon ran during startup grace: count %d", a.mem.count)
+	}
+	a.freeOSMemory()
+	if a.mem.count != 0 {
+		t.Fatalf("freeOSMemory ran during startup grace: count %d", a.mem.count)
+	}
+	// Once the grace is over, releases work again.
+	a.startedAt = time.Now().Add(-startupGrace - time.Second)
+	a.releaseAfter(0, 0)
+	a.releaseDue()
+	if a.mem.count != 1 {
+		t.Fatalf("release did not run after startup grace: count %d", a.mem.count)
+	}
+}
+
 // A release asked for when nothing much would go, or soon after the last,
 // is let be; one for a view gone always runs.
 func TestReleaseWorth(t *testing.T) {
+	oldLow := releaseLow
+	releaseLow = 0 // the test process's own working set is below the real floor
+	defer func() { releaseLow = oldLow }()
 	a := newTestApp()
 	a.releaseAfter(pageDelay, 1<<62)
 	a.releaseDue()
@@ -194,16 +226,21 @@ func TestReleaseHiddenTrimsArt(t *testing.T) {
 		a.art.add(string(rune('A'+i)), &artwork{size: 1 << 20, used: now.Add(time.Duration(i) * time.Second)})
 	}
 	before := a.art.size
+	if before > artLimit {
+		t.Fatalf("covers %d MB, want at most %d", before>>20, artLimit>>20)
+	}
+	// Minimized as well as hidden to the tray, only the last covers stay:
+	// each also holds its texture, which is what memory sees.
 	a.releaseHidden(false)
-	if a.art.size != before {
-		t.Fatalf("minimized: covers %d MB, want %d as before", a.art.size>>20, before>>20)
+	if a.art.size > hiddenArtLimit {
+		t.Fatalf("minimized: covers %d MB, want at most %d", a.art.size>>20, hiddenArtLimit>>20)
+	}
+	if a.art.art[string(rune('A'+39))] == nil {
+		t.Fatal("the cover asked for last went")
 	}
 	a.releaseHidden(true)
 	if a.art.size > hiddenArtLimit {
 		t.Fatalf("hidden: covers %d MB, want at most %d", a.art.size>>20, hiddenArtLimit>>20)
-	}
-	if a.art.art[string(rune('A'+39))] == nil {
-		t.Fatal("the cover asked for last went")
 	}
 	if !a.mem.pending || a.mem.worth != 0 {
 		t.Fatal("hiding asked for no release")

@@ -167,6 +167,12 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 			div = 2
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
+		if fog && !gpu {
+			// The CPU paints the shader one pixel at a time: cap the canvas
+			// to a couple of thousand pixels instead of an eighth of the
+			// window, or opening Now Playing stalls for seconds.
+			cw, ch = cpuBackdropSize(r.W, r.H)
+		}
 		if fog && gpu && (scene.silk || scene.latent) {
 			// The silk's highlights are fine lines, which a smaller canvas,
 			// scaled up, shows in steps as they move: it is painted at the
@@ -192,7 +198,7 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 			// Another song: the last one's stays as it was, fading out.
 			bd.canvas, bd.before, bd.fadeAt = bd.before, bd.canvas, now
 		}
-		moving := fog && gpu && !still
+		moving := fog && gpu && !still && !a.settingsView.open
 		var lv [player.Bands]float32
 		var live bool
 		if moving {
@@ -384,7 +390,27 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]floa
 	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
 }
 
-// drawBackdrop paints the still backdrop in r.
+// cpuBackdropPixels is the most pixels a backdrop scene may paint when the
+// renderer runs on the CPU.
+const cpuBackdropPixels = 2048
+
+// cpuBackdropSize returns the canvas a scene painted on the CPU gets, with
+// the window's shape and no more than cpuBackdropPixels in all.
+func cpuBackdropSize(w, h float32) (int, int) {
+	if w < 1 || h < 1 {
+		return 1, 1
+	}
+	div := float32(math.Sqrt(float64(w*h) / cpuBackdropPixels))
+	if div < 1 {
+		div = 1
+	}
+	return max(1, int(w/div)), max(1, int(h/div))
+}
+
+// drawBackdrop paints the backdrop of cover tint in r, still: the cover's
+// colors flowing into one another, the artwork washed over it, darker under
+// the controls. art may be nil, and art.backdrop nil: then the gradient and
+// the shade alone.
 func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color) {
 	top, foot := backdropColors(tint)
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{

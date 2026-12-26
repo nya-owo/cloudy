@@ -30,33 +30,55 @@ const (
 	// pageDelay is how long after the last change of page, browsing having
 	// stopped there.
 	pageDelay = 5 * time.Second
-	// startDelay is how long after the app started: past the first page's
-	// covers and the plugins' loading.
-	startDelay = 6 * time.Second
+	// startupGrace is how long after starting the app leaves Go's GC looser
+	// and skips memory releases and working-set trimming: loading the
+	// window, covers and fonts is smoother with memory headroom, and the
+	// app settles afterwards.
+	startupGrace = 10 * time.Second
+	// startupGCPercent and steadyGCPercent are Go's GC target before and
+	// after startupGrace. 100 lets the heap grow instead of collecting
+	// during the first frames; 40 keeps the steady heap small.
+	startupGCPercent = 100
+	steadyGCPercent  = 40
 	// quietEvery is how often the app looks whether memory it no longer
-	// uses has piled up without any of the above: what starting took, some
-	// 80 MB, what opening Now Playing did, and what it leaves behind when
-	// it plays for hours. A look takes microseconds.
+	// uses has piled up without any of the above: what starting took, what
+	// opening Now Playing did, and what it leaves behind when it plays for
+	// hours. A look takes microseconds.
 	quietEvery = 2 * time.Second
 	// quietGap and eventGap are how long after memory last went back that
 	// such a look, or a blur or page change, may send it back again.
-	quietGap = 15 * time.Second
-	eventGap = 15 * time.Second
+	quietGap = 10 * time.Second
+	eventGap = 10 * time.Second
 	// quietWorth and eventWorth are the least memory that sending back
-	// takes, for a look or for a blur or page change to do it. A look's is
-	// more than the garbage Go lets pile up between two collections of the
-	// heap in use, some 16 MB with SetGCPercent(40).
-	quietWorth = 24 << 20
-	eventWorth = 16 << 20
+	// takes, for a look or for a blur or page change to do it.
+	quietWorth = 16 << 20
+	eventWorth = 10 << 20
+	// gentleWSHigh and gentleWSTarget bound the working set without emptying
+	// it: once it passes gentleWSHigh (usually native renderer textures Go
+	// cannot free), the system trims it back to about gentleWSTarget, so it
+	// stays roughly 70–110 MB instead of growing to 300 MB or collapsing
+	// from 100 MB to a few MB.
+	gentleWSHigh   = 105 << 20
+	gentleWSTarget = 76 << 20
+	// softCap is the working set past which an idle app trims it even when
+	// the Go heap has nothing to give back, leaving room for the frames of
+	// a page change.
+	softCap = 230 << 20
 )
+
+// releaseLow keeps Go's releases from pushing the working set below the
+// range the app wants to stay in. It is a variable so tests on a small
+// test process can turn the floor off and exercise the release paths.
+var releaseLow uint64 = 60 << 20
 
 // memRelease is when memory last went back, and the release on its way.
 type memRelease struct {
-	t       *time.Timer
-	pending bool
-	worth   uint64 // the least memory the release on its way needs to get back; 0, any
-	last    time.Time
-	count   int // how many times memory went back, for the mem scene
+	t        *time.Timer
+	pending  bool
+	worth    uint64 // the least memory the release on its way needs to get back; 0, any
+	last     time.Time
+	lastTrim time.Time
+	count    int // how many times memory went back, for the mem scene
 }
 
 // releaseSoon gives back the memory of a view just gone, once
@@ -86,10 +108,21 @@ func (a *app) releaseAfter(d time.Duration, worth uint64) {
 	}
 }
 
+// inStartupGrace reports whether the app is still in the first moments
+// after starting, when memory releases and tight GC would cause stutter.
+// Apps made in tests have no startedAt, so they are never in the grace.
+func (a *app) inStartupGrace() bool {
+	return !a.startedAt.IsZero() && time.Since(a.startedAt) < startupGrace
+}
+
 // releaseDue runs the release on its way, when its time comes.
 func (a *app) releaseDue() {
 	m := &a.mem
 	if !m.pending {
+		return
+	}
+	if a.inStartupGrace() {
+		m.pending = false
 		return
 	}
 	if a.npMoving() {
@@ -107,25 +140,70 @@ func (a *app) releaseDue() {
 	a.freeOSMemory()
 }
 
-// quietCheck gives back the memory piled up, unused, when quietEvery
-// finds quietWorth of it quietGap after it last went back.
+// quietCheck gives back the memory piled up, unused, when it finds
+// quietWorth of it, or the working set is past softCap, quietGap after it
+// last went back. Below releaseLow it leaves memory alone so the working
+// set stays steady instead of dipping to a few megabytes.
 func (a *app) quietCheck() {
 	m := &a.mem
-	if m.pending || a.npMoving() || time.Since(m.last) < quietGap || reclaimable() < quietWorth {
+	ws := workingSet()
+	if a.inStartupGrace() || m.pending || a.npMoving() || time.Since(m.last) < quietGap || (ws > 0 && ws < releaseLow) {
+		return
+	}
+	if ws < gentleWSHigh && reclaimable() < quietWorth {
 		return
 	}
 	a.freeOSMemory()
 }
 
+// trimHigh keeps the resident memory from drifting up to 300 MB: past
+// gentleWSHigh, Windows trims only the excess down to about gentleWSTarget
+// instead of emptying it to a few megabytes. macOS and Linux have no
+// working-set cap API, so they return freed Go pages and drop idle textures
+// instead. Runs on the main thread from watchQuiet, throttled by trimGap.
+func (a *app) trimHigh() {
+	m := &a.mem
+	if a.inStartupGrace() || a.npMoving() || time.Since(m.lastTrim) < trimGap {
+		return
+	}
+	ws := workingSet()
+	if ws == 0 || ws < gentleWSHigh {
+		return
+	}
+	target := uint64(gentleWSTarget)
+	if ws > 200<<20 {
+		// Startup can hold a lot before the grace ends; bring it down in
+		// two steps (≈150 MB, then ≈76 MB) so pages are not pulled out all
+		// at once while the window is still being used.
+		target = 150 << 20
+	}
+	if trimWorkingSetTo(target) {
+		m.lastTrim = time.Now()
+		return
+	}
+	a.freeOSMemory()
+	m.lastTrim = time.Now()
+}
+
 // watchQuiet has quietCheck look every quietEvery for as long as the app
-// runs.
+// runs. The first 10 seconds after starting are left alone (startupGrace):
+// the window, covers and fonts are still loading, and collecting or
+// trimming then makes startup stutter; afterwards GC tightens to
+// steadyGCPercent and the working set is gradually brought under softCap.
 func (a *app) watchQuiet() {
 	go func() {
-		time.Sleep(startDelay)
-		mygo.RunOnMain(func() { a.releaseAfter(0, 0) })
+		if a.inStartupGrace() {
+			time.Sleep(time.Until(a.startedAt.Add(startupGrace)))
+		}
+		mygo.RunOnMain(func() { debug.SetGCPercent(steadyGCPercent) })
 		for range time.Tick(quietEvery) {
+			if a.inStartupGrace() {
+				continue
+			}
 			raiseLimit()
-			if reclaimable() >= quietWorth {
+			if workingSet() >= gentleWSHigh {
+				mygo.RunOnMain(a.trimHigh)
+			} else if reclaimable() >= quietWorth || workingSet() >= softCap {
 				mygo.RunOnMain(a.quietCheck)
 			}
 		}
@@ -133,13 +211,14 @@ func (a *app) watchQuiet() {
 }
 
 // releaseHidden lets go of what a hidden window has no use for, then gives
-// the memory back: hidden to the tray, the covers asked for least recently
-// beyond hiddenArtLimit too, and what the window drew (releaseViews), as it
-// may stay hidden for hours. Minimized, it keeps them: it is often back
-// soon.
+// the memory back: hidden to the tray, what the window drew (releaseViews)
+// too, as it may stay hidden for hours. Minimized, it keeps what it drew as
+// it is often back soon, but lets the covers beyond hiddenArtLimit go:
+// each kept cover also keeps its texture, and minimized is when the app
+// sits in the background the longest.
 func (a *app) releaseHidden(tray bool) {
+	a.art.setHidden(true)
 	if tray {
-		a.art.setHidden(true)
 		a.releaseViews()
 	}
 	a.trimPageCaches()
@@ -164,8 +243,8 @@ func (a *app) releaseViews() {
 }
 
 // hiddenArtLimit is how many bytes of covers the cache keeps while the
-// window is hidden to the tray.
-const hiddenArtLimit = 8 << 20
+// window is hidden to the tray or minimized.
+const hiddenArtLimit = 2 << 20
 
 // setHidden keeps the tray budget in effect even for covers that finish
 // loading after the window has gone away.
@@ -183,12 +262,23 @@ func (c *artCache) setHidden(hidden bool) {
 func (a *app) npMoving() bool { return a.npAt() > 0.001 && a.npAt() < 0.999 }
 
 func (a *app) freeOSMemory() {
+	if a.inStartupGrace() {
+		return
+	}
+	if ws := workingSet(); ws > 0 && ws < releaseLow {
+		// Already at the bottom of the range we want to stay in: collecting
+		// now would only drop the working set lower and make the next frames
+		// fault it all back in.
+		return
+	}
 	a.mem.last = time.Now()
 	a.mem.count++
 	// Off the main thread: collecting takes a few milliseconds that the
 	// window's frames need not wait for.
 	go func() {
 		debug.FreeOSMemory()
+		// The working set is bounded separately by trimHigh, which drops
+		// only pages above a target instead of emptying the process.
 		if objects, _, free, ok := heapNow(); ok {
 			heapKept.Store(objects + free)
 			limitGarbage()
@@ -200,7 +290,7 @@ func (a *app) freeOSMemory() {
 // release before Go collects more often than SetGCPercent has it: pages
 // opened one after the other leave a few dozen covers' pixels each, and
 // would double it.
-const garbageRoom = 48 << 20
+const garbageRoom = 24 << 20
 
 // limitGarbage sets Go's memory limit garbageRoom above what it holds now.
 func limitGarbage() { debug.SetMemoryLimit(int64(goMemory()) + garbageRoom) }
@@ -242,11 +332,9 @@ func goMemory() uint64 {
 var heapKept atomic.Uint64
 
 // reclaimable is about how many bytes of the heap a collection would free
-// and give back: the garbage made since the last one, and the pages freed
-// that Go still holds. What was in use at the last collection and no
-// longer is, as when it came amid starting, does not show in those: the
-// heap's growth since memory last went back tells, should it be more. One
-// that grew for good is found out by the next release, once.
+// and give back: the garbage made since the last one, the pages freed
+// that Go still holds, and what the heap grew past what memory last went
+// back with, as when a page is built up front.
 func reclaimable() uint64 {
 	objects, live, free, ok := heapNow()
 	if !ok {

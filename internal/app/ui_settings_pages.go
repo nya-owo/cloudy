@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -112,19 +113,6 @@ func switchKnob(r ui.Rect, in, pos, stretch float32) ui.Rect {
 // thumbHeight is how tall the cards' pictures are.
 const thumbHeight = 58
 
-// sceneThumb is the picture of a backdrop on its card: painted once for
-// a cover's color, by the scene's own shaders, into a small canvas.
-type sceneThumb struct {
-	canvas *ui.Canvas
-	tint   style.Color
-	done   bool
-	waited bool      // its scene was not ready as the card first showed
-	at     time.Time // when it was first painted
-}
-
-// thumbFade is how long a picture that was waited for takes to fade in.
-const thumbFade = 240 * time.Millisecond
-
 // thumbTint is the color the cards' pictures are painted in: that of
 // the cover Now Playing last showed, or the accent before any.
 func (a *app) thumbTint() style.Color {
@@ -135,81 +123,25 @@ func (a *app) thumbTint() style.Color {
 }
 
 // sceneThumbnail is the picture of the backdrop of id on its card, the
-// still one for still.
+// still one for still. It is an embedded still rendered once from the real
+// scene shader: drawing ten real shaders on the UI thread made opening this
+// page load the cards slowly and stutter, while crude vector stand-ins did
+// not show what the backdrop looks like.
 func (a *app) sceneThumbnail(id string, still bool) {
 	key := "scene-" + id
 	if still {
 		key = "still"
 	}
-	sv := &a.settingsView
-	if sv.thumbs == nil {
-		sv.thumbs = map[string]*sceneThumb{}
+	tintOf := func() mygostyle.Color { return a.settings.tintOf(id, a.thumbTint()) }
+	ownOf := func() bool {
+		_, own := sceneTints[id]
+		return own && !a.settings.SceneCover[id]
 	}
-	th := sv.thumbs[key]
-	if th == nil {
-		th = &sceneThumb{}
-		sv.thumbs[key] = th
-	}
-	tintOf := func() style.Color { return a.settings.tintOf(id, a.thumbTint()) }
 	box := ui.Box().Key(key).Style(style.Height(thumbHeight), style.Radius(8), style.Background(white.Alpha(0.06)))
-	redrawn(box, func() { tintOf() })
+	redrawn(box, func() { tintOf(); ownOf() })
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !still && p.Accelerated() && !a.sceneReady(id) {
-			th.waited = true // an empty card until then
-			return
-		}
-		tint := tintOf()
-		w, h := 176, 96
-		if backdropSceneOf(id).latent && !still {
-			// Its grain keeps its size in pixels, coarse on so small a
-			// picture: painted larger, it shows as fine as on Now Playing.
-			w, h = 3*w, 3*h
-		}
-		if th.canvas == nil {
-			th.canvas = ui.NewCanvas(w, h)
-		}
-		now := p.Now()
-		defer func() {
-			if !th.done {
-				return
-			}
-			in := float32(1)
-			if th.waited && a.motion != motionOff {
-				// The card showed without it: it fades in.
-				in = clamp01(float32(now.Sub(th.at)) / float32(thumbFade))
-				if in < 1 {
-					p.AnimationFrame()
-				}
-			}
-			k := max(r.W/float32(w), r.H/float32(h))
-			part := ui.Rect{W: r.W / k, H: r.H / k}
-			part.X, part.Y = (float32(w)-part.W)/2, (float32(h)-part.H)/2
-			p.Clip(r, 8, func() { p.ImageRegion(th.canvas.Bitmap(), part, r, ui.ImageOptions{Tint: white.Alpha(in)}) })
-		}()
-		if th.done && th.tint == tint {
-			return
-		}
-		// One a frame, for the page to open, or take another song's color,
-		// without waiting for them all.
-		if sv.thumbAt.Equal(now) {
-			p.AnimationFrame()
-			return
-		}
-		sv.thumbAt = now
-		if !th.done {
-			th.at = now
-		}
-		th.canvas.Draw(p, func(cp *ui.Painter) {
-			b := ui.Rect{W: float32(w), H: float32(h)}
-			if still {
-				drawBackdrop(cp, b, nil, tint)
-				return
-			}
-			// A moment of it with the music loud enough to show.
-			drawScene(cp, b, id, tint, 6.4, 0.4)
-			drawSceneOver(cp, b, id, tint, 6.4, 0.4, 1, nil, nil)
-		})
-		th.done, th.tint = true, tint
+		tint, own := tintOf(), ownOf()
+		p.Clip(r, 8, func() { drawSceneCard(p, r, id, tint, still, own) })
 	})
 }
 
@@ -732,6 +664,29 @@ func (a *app) nowPlayingPreview(pinned bool) {
 			if w < 2 || h < 2 {
 				return
 			}
+			if !p.Accelerated() {
+				// Software rendering: a live scene shader here would run for
+				// seconds on every frame and make the page lag; draw the
+				// embedded still instead and keep it still. Use settings.Fog
+				// rather than living(): living() waits for the shader warm-up,
+				// and while it is false switching scenes showed the static
+				// backdrop instead of the newly chosen scene.
+				id := s.FogStyle
+				showScene := s.Fog
+				showTint := cover
+				if showScene {
+					showTint = s.tintOf(backdropSceneOf(id).id, cover)
+				}
+				_, own := sceneTints[id]
+				own = own && !s.SceneCover[id]
+				paint := func() { drawSceneStill(p, r, id, showTint, !showScene, own, 0) }
+				if pinned {
+					p.Clip(r, radius, paint)
+				} else {
+					clipTop(p, r, mainRadius, paint)
+				}
+				return
+			}
 			if pv.canvas == nil || pv.w != w || pv.h != h {
 				pv.canvas, pv.w, pv.h = ui.NewCanvas(w, h), w, h
 				pv.at = time.Time{}
@@ -749,6 +704,17 @@ func (a *app) nowPlayingPreview(pinned bool) {
 				pv.canvas.Draw(p, func(cp *ui.Painter) {
 					b := ui.Rect{W: float32(w), H: float32(h)}
 					if !fog {
+						if s.Fog {
+							// The chosen scene's shader is still warming: show
+							// its embedded still rather than the static
+							// backdrop, so switching scenes never looks like
+							// switching to 静态.
+							st := s.tintOf(scene.id, cover)
+							_, own := sceneTints[id]
+							own = own && !s.SceneCover[id]
+							drawSceneStill(cp, b, id, st, false, own, 0)
+							return
+						}
 						drawBackdrop(cp, b, nil, tint)
 						return
 					}
