@@ -54,8 +54,8 @@ func TestDeskLineSwaps(t *testing.T) {
 	a.motion = motionFull
 	now := time.Now()
 	swaps := func(a *app) bool {
-		m, next := a.deskLines()
-		_, _, going := a.deskSwapping(now, m, next, false)
+		m, trans, next := a.deskLines()
+		_, _, going := a.deskSwapping(now, m, trans, next, false)
 		return going
 	}
 	if swaps(a) {
@@ -190,7 +190,7 @@ func TestDeskMoreColorAndFont(t *testing.T) {
 	a := deskTestApp("夜空中最亮的星")
 	a.settings.DeskLyrics = true
 	a.desk.more.h, a.desk.more.sat, a.desk.more.val = 0.92, 0.45, 1
-	tt := ui.NewTester(a.deskMoreView, deskMoreW+2*deskMoreEdge, 1900)
+	tt := ui.NewTester(a.deskMoreView, deskMoreW+2*deskMoreEdge, 2200)
 	defer tt.Close()
 	tt.Advance(time.Second)
 	click := func(label string) {
@@ -343,6 +343,22 @@ func TestDeskOptionsFrames(t *testing.T) {
 			}
 			save(name+".png", onDesk(tt.Image()))
 		}
+	}
+
+	// 左右分离 and the next line under its translation (#783).
+	for _, c := range []struct {
+		name             string
+		split, nextTrans bool
+		next             string
+	}{{"split", true, false, "能否听清"}, {"split-next", true, true, "能否听清"}, {"next-under-translation", false, true, "能否听清"}} {
+		a := deskSplitApp("夜空中最亮的星", "The brightest star in the night sky", c.next)
+		a.settings.DeskSplit, a.settings.DeskNextTrans = c.split, c.nextTrans
+		tt := ui.NewTester(a.deskView, deskW, float32(a.deskLieH()))
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		save("lyrics-"+c.name+".png", onDesk(tt.Image()))
+		tt.Close()
 	}
 
 	// The line swapping, every 40 ms.

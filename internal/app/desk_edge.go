@@ -73,9 +73,16 @@ func (a *app) deskShiftNow() int { return deskShift(a.desk.vertical) }
 func (a *app) deskBodyTop() float32 { return deskBodyTop(a.desk.vertical) }
 
 // deskLieH is how tall the lying lyrics' window is: room for the lyrics at
-// their largest, the reading over them (deskExtraH), and their tools over or
-// under them.
-func (a *app) deskLieH() int { return deskH + a.deskExtraH() + deskToolsRoom }
+// their largest, the reading over them (deskExtraH), the next line under the
+// translation when it shows too (#783), and their tools over or under them.
+func (a *app) deskLieH() int {
+	h := deskH
+	if a.settings.DeskNextTrans || a.settings.DeskSplit {
+		// A line under the translation at the largest size, and its gap.
+		h += int(math.Ceil((19*1.4 + deskLineGap) * deskScaleMax))
+	}
+	return h + a.deskExtraH() + deskToolsRoom
+}
 
 // setDeskPlace puts the tools where p says, and draws the window again for it.
 func (a *app) setDeskPlace(p deskPlace) {

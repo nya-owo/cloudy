@@ -45,7 +45,7 @@ func TestDeskScrollEdgesFade(t *testing.T) {
 		defer func() { deskEffectAlways = false }()
 		a := deskScrollApp(text)
 		a.settings.DeskStyle, a.settings.DeskStill = style, true
-		if m, _ := a.deskLines(); !m.scroll {
+		if m, _, _ := a.deskLines(); !m.scroll {
 			t.Fatalf("the line does not slide: %+v", m)
 		}
 		tt := ui.NewTester(a.deskView, deskW, float32(a.deskLieH()))
@@ -237,7 +237,7 @@ func TestDeskStandingLatinShows(t *testing.T) {
 		tt.Advance(2 * time.Second)
 		tt.Frame()
 		tt.Frame()
-		if main, _ := a.deskLines(); !main.scroll {
+		if main, _, _ := a.deskLines(); !main.scroll {
 			t.Fatalf("at %v the line does not slide", scale)
 		}
 		room := a.deskSlider.room

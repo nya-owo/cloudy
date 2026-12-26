@@ -51,13 +51,15 @@ func (a *app) sinkDesk() {
 // deskSwap is the line of the lying lyrics changing: the new one rising in
 // as the one before goes up and out (#173), from at; zero, none is.
 type deskSwap struct {
-	key      string // the line showing: when it is sung, and its words
-	at       time.Time
-	old      deskMain // the line before, going, and what showed under it
-	oldNext  string
-	oldOff   float32  // how far it had slid, too long for the room
-	lastMain deskMain // the line showing, and under it, for the next swap
-	lastNext string
+	key       string // the line showing: when it is sung, and its words
+	at        time.Time
+	old       deskMain // the line before, going, and what showed beside it
+	oldTrans  string
+	oldNext   string
+	oldOff    float32  // how far it had slid, too long for the room
+	lastMain  deskMain // the line showing, and beside it, for the next swap
+	lastTrans string
+	lastNext  string
 }
 
 // How the line changes: the new one in over deskSwapIn, rising deskSwapRise
@@ -70,16 +72,17 @@ const (
 	deskSwapRise   = 8
 )
 
-// deskSwapping notes the line m, with next under it, showing at now, and
-// returns how far in the new line is and how far out the old one, 1 for
-// none changing, and whether they still go. The line changes at once with motion off, the switch off,
-// or while it flies out of its button or back.
-func (a *app) deskSwapping(now time.Time, m deskMain, next string, flying bool) (in, out float32, going bool) {
+// deskSwapping notes the line m, with trans and next under it, showing at
+// now, and returns how far in the new line is and how far out the old one, 1
+// for none changing, and whether they still go. The line changes at once
+// with motion off, the switch off, or while it flies out of its button or
+// back.
+func (a *app) deskSwapping(now time.Time, m deskMain, trans, next string, flying bool) (in, out float32, going bool) {
 	s := &a.desk.swap
 	key := fmt.Sprintf("%d\x00%s", m.at, m.text)
 	if key != s.key {
 		if s.key != "" && !a.settings.DeskStill && a.motion != motionOff && !flying && s.lastMain.text != "" {
-			s.old, s.oldNext, s.at = s.lastMain, s.lastNext, now
+			s.old, s.oldTrans, s.oldNext, s.at = s.lastMain, s.lastTrans, s.lastNext, now
 			s.oldOff = 0
 			if sl := &a.deskSlider; sl.line == s.old.text {
 				s.oldOff = sl.off
@@ -89,7 +92,7 @@ func (a *app) deskSwapping(now time.Time, m deskMain, next string, flying bool) 
 		}
 		s.key = key
 	}
-	s.lastMain, s.lastNext = m, next
+	s.lastMain, s.lastTrans, s.lastNext = m, trans, next
 	if s.at.IsZero() {
 		return 1, 1, false
 	}

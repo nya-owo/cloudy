@@ -40,7 +40,7 @@ func (a *app) deskNowSprites() []deskSprite {
 		return nil
 	}
 	b := a.deskWin.Bounds()
-	main, _ := a.deskLines()
+	main, _, _ := a.deskLines()
 	// Sliding, those of its characters showing fly, faded as they show at
 	// the ends of its room: it turned at once, with none (1.3.10 test.5).
 	slid := &a.deskSlider
@@ -101,7 +101,7 @@ func (a *app) deskLyingSprites(m deskMain, line ui.Rect, win mygo.Rectangle, off
 		if x1 <= x0 {
 			x1 = x0 + m.size*0.6
 		}
-		if strings.TrimSpace(text) != "" && (off > 0 || x0 < deskRoom) {
+		if strings.TrimSpace(text) != "" && (off > 0 || x0 < line.W) {
 			out = append(out, deskSprite{text: text, at: at, size: m.size, color: colors[at],
 				x: float32(win.X) + line.X - off + (x0+x1)/2, y: float32(win.Y) + line.Y + y0 + h/2})
 		}

@@ -55,7 +55,7 @@ func TestDeskGlyphsLandOnTheLine(t *testing.T) {
 					return tt.Image()
 				}
 				own := draw(func(p winPainter) {
-					line := a.deskLie(m, "", pos, look, 1, 0, nil)
+					line := a.deskLie(m, "", "", pos, look, 1, 0, nil)
 					line.move(40.4, 30.6)
 					a.paintDeskMain(p, &line)
 				})

@@ -29,17 +29,17 @@ func TestDeskLongLineFits(t *testing.T) {
 	longer := strings.Repeat("我曾经跨过山和大海也穿过人山人海", 4)
 	for _, text := range []string{long, longer} {
 		a := deskTestApp(text)
-		main, _ := a.deskLines()
+		main, _, _ := a.deskLines()
 		if main.size != 32 || !main.scroll {
 			t.Errorf("%d runes: at %v, sliding %v", len([]rune(text)), main.size, main.scroll)
 		}
 		// Standing too.
 		a.settings.DeskVertical = true
-		if main, _ := a.deskLines(); main.size != 32 || !main.scroll {
+		if main, _, _ := a.deskLines(); main.size != 32 || !main.scroll {
 			t.Errorf("%d runes standing: at %v, sliding %v", len([]rune(text)), main.size, main.scroll)
 		}
 	}
-	if main, _ := deskTestApp("夜空中最亮的星").deskLines(); main.size != 32 || main.scroll {
+	if main, _, _ := deskTestApp("夜空中最亮的星").deskLines(); main.size != 32 || main.scroll {
 		t.Errorf("a short line changed: %+v", main)
 	}
 }
