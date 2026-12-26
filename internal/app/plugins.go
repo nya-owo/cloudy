@@ -41,6 +41,7 @@ func (a *app) pluginJob(work func() (func(), error)) error {
 		return errPluginBusy
 	}
 	m.busy, m.err = true, nil
+	a.pluginUI.said = nil // A retry can return the same error before the next frame.
 	go func() {
 		finish, err := work()
 		a.post(func() {

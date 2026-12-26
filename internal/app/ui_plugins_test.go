@@ -2,11 +2,39 @@ package app
 
 import (
 	"testing"
+	"testing/synctest"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/plugin"
 )
+
+// Retrying a plugin install can return the very same error. Show it once per attempt.
+func TestPluginRetryFeedback(t *testing.T) {
+	a := newTestApp()
+	a.plugins.installed = map[string]*plugin.Plugin{}
+	tt := ui.NewTester(a.pluginDialogs, 1000, 700)
+	synctest.Test(t, func(t *testing.T) {
+		for attempt := 1; attempt <= 2; attempt++ {
+			err := a.preparePlugin("", func(string) (*plugin.Pending, error) { return nil, plugin.ErrNoRepo })
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			// Without a window the posted callback is dropped. Supply its result.
+			a.plugins.busy, a.plugins.err = false, plugin.ErrNoRepo
+			tt.Frame()
+			if a.toast == "" {
+				t.Fatalf("no error shown for attempt %d", attempt)
+			}
+			a.toast = ""
+			tt.Frame()
+			if a.toast != "" {
+				t.Fatal("another frame repeated the error")
+			}
+		}
+	})
+}
 
 // A plugin fetched from a link or the add dialog is installed only from the
 // dialog that names it: cancelling it lets the proposal go and installs
