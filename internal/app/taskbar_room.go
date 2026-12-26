@@ -111,17 +111,17 @@ func (l tbLayout) roomAt(at tbSpot) (tbRect, bool) {
 
 // dragged is the spot of the lyrics, w wide, held by the pointer grab right of
 // their left end, all in pixels. They follow it along the gap nearest to the
-// pointer, narrower as its end comes near, and stick to either end: to the
-// right one also as they are pushed on with no room left to be narrower.
+// pointer and stick to either end. Pushed on past the right one they get
+// narrower, and stay there once they can get no more so.
 func (l tbLayout) dragged(pointer, grab, w int32) tbSpot {
 	g, x, snap := l.nearest(func(g tbRect) int32 { return g.apart(pointer) }), pointer-grab, tbPx(tbSnap, l.dpi)
 	switch off := x + w - g.R; {
 	case x <= g.L+snap:
 		return l.spotAt(g.L, "left")
-	case off >= -snap && off <= snap, x > g.R-tbPx(tbMinW, l.dpi):
+	case off >= -snap && off <= snap:
 		return l.spotAt(g.R, "right")
 	}
-	return l.spotAt(x, "")
+	return l.spotAt(min(x, g.R-tbPx(tbMinW, l.dpi)), "")
 }
 
 // find finds the free room of a taskbar lying along the screen's edge, from

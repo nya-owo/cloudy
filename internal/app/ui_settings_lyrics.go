@@ -412,7 +412,7 @@ func (a *app) deskStyleRow(k *settingsKit) {
 // taskbarLyricRows set the taskbar's.
 func (a *app) taskbarLyricRows(k *settingsKit) {
 	s := &a.settings
-	k.row("位置", "按住任务栏上的歌词左右拖，可以停在任何一段空位里，靠近两头会贴住。自动：任务栏居中时放在开始按钮左边，靠左时放在托盘旁边", func() {
+	k.row("位置", "按住任务栏上的封面或歌词左右拖，可以停在任何一段空位里，靠近两头会贴住。自动：先放在应用图标左边，那里放不下就放到托盘旁边", func() {
 		sides, names := []string{"", "left", "right", "custom"}, []string{"自动", "左侧", "右侧", "自定义"}
 		k.choose("taskbar-lyrics-side", "任务栏歌词位置", func() string { return names[max(0, slices.Index(sides, s.TaskbarLyricsSide))] }, names,
 			func(i int) { a.setTaskbarSide(sides[i]) })

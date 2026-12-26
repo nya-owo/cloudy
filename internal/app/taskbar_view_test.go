@@ -93,19 +93,25 @@ func TestTaskbarLyricsDrag(t *testing.T) {
 	if room, left := a.tbRoom(); a.settings.TaskbarLyricsSide != "custom" || !left || room.L != 208 {
 		t.Errorf("dragged 200 right of 8: side %q, room %v (left %v)", a.settings.TaskbarLyricsSide, room, left)
 	}
-	// All of the taskbar taken while they are held: where they were stays.
+	// Another button pressed meanwhile lets nothing go, and a taskbar with
+	// no room left puts them back where they were.
 	was := a.settings.TaskbarLyricsSpot
-	gaps := a.tb.layout.gaps
 	pointer = 220
 	tt.Press(at, 0)
-	pointer += 9
+	pointer += 90
 	tt.MoveTo(ui.Point{X: at.X + 1, Y: at.Y})
-	a.tb.layout.gaps = nil
-	pointer += 300
+	a.tbDragged(ui.PointerEvent{Kind: ui.PointerPress, Button: 2}, nil, nil)
+	if !a.tb.drag.on {
+		t.Error("a right press ended the drag")
+	}
+	a.settings.TaskbarLyrics = true
+	a.tb.layout.gaps, a.tb.layout.left, a.tb.layout.right = nil, tbRect{}, tbRect{}
+	a.placeTaskbarLyrics()
+	a.settings.TaskbarLyrics = false
+	pointer += 100
 	tt.MoveTo(ui.Point{X: at.X + 2, Y: at.Y})
 	tt.Release(at)
-	a.tb.layout.gaps = gaps
-	if got := a.settings.TaskbarLyricsSpot; got.Stick != "" || got.At < was.At || got.At > was.At+0.01 {
-		t.Errorf("dragged with no room left, their spot went from %+v to %+v", was, got)
+	if got := a.settings.TaskbarLyricsSpot; a.tb.drag.on || got != was {
+		t.Errorf("their room gone while dragged: drag %v, spot from %+v to %+v", a.tb.drag.on, was, got)
 	}
 }

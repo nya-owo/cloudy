@@ -150,10 +150,10 @@ func TestTaskbarDragged(t *testing.T) {
 		{"past the taskbar's start", -50, 300, "left", 249, 739, true},
 		{"its end near the gap's", 465, 300, "right", 249, 739, false},
 		{"longer than what is left", 450, 480, "", 430, 739, true},
-		{"pushed on with no room left", 560, 480, "right", 249, 739, false},
-		{"over the apps, nearer to Start", 1200, 300, "right", 249, 739, false},
+		{"pushed on with no room left", 560, 480, "", 469, 739, true},
+		{"over the apps, nearer to Start", 1200, 300, "", 469, 739, true},
 		{"over the apps, nearer to the tray", 1500, 300, "left", 1821, 2115, true},
-		{"over the tray", 2400, 290, "right", 1821, 2115, false},
+		{"over the tray", 2400, 290, "", 1845, 2115, true},
 	} {
 		at := l.dragged(c.pointer, 20, c.w)
 		room, left := l.roomAt(at)

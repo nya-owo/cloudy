@@ -47,7 +47,8 @@ type tbDrag struct {
 	from    int32 // where the press was, in pixels along the screen
 	grab    int32 // how far right of the lyrics' left end
 	spot    tbSpot
-	ended   time.Time // when a press that dragged ended, which clicks nothing
+	held    func(bool) // tells the view of being dragged
+	ended   time.Time  // when a press that dragged ended, which clicks nothing
 }
 
 // tbDragFrom is how far a press goes before it drags, in DIPs.
@@ -91,11 +92,10 @@ func (a *app) tbDragged(e ui.PointerEvent, shownW func() float32, held func(bool
 	d, l := &t.drag, t.layout
 	switch e.Kind {
 	case ui.PointerPress:
-		*d = tbDrag{pressed: e.Button == 0 && l.ok && len(l.gaps) > 0, from: tbPointer()}
-	case ui.PointerMove:
-		if len(l.gaps) == 0 {
-			return // no room left meanwhile: the spot stays
+		if e.Button == 0 {
+			*d = tbDrag{pressed: l.ok && len(l.gaps) > 0, from: tbPointer(), held: held}
 		}
+	case ui.PointerMove:
 		at := tbPointer()
 		if d.pressed && max(at-d.from, d.from-at) >= tbPx(tbDragFrom, l.dpi) {
 			room, left := a.tbRoom()
@@ -110,26 +110,46 @@ func (a *app) tbDragged(e ui.PointerEvent, shownW func() float32, held func(bool
 			return
 		}
 		room, left := a.tbRoom()
-		d.spot = l.dragged(at, d.grab, tbPx(t.want, l.dpi))
+		a.tbFollow()
 		if now, nowLeft := a.tbRoom(); now.w() != room.w() || nowLeft != left {
 			t.live.changed()
 		}
 		a.placeTaskbarLyrics()
 	case ui.PointerRelease, ui.PointerCancel:
-		d.pressed = false
-		if !d.on {
+		if e.Kind == ui.PointerRelease && e.Button != 0 {
 			return
 		}
-		d.on, d.ended = false, time.Now()
-		held(false)
-		if e.Kind == ui.PointerRelease {
+		if d.on && e.Kind == ui.PointerRelease {
 			a.settings.TaskbarLyricsSpot = d.spot
 			a.settings.TaskbarLyricsSide = "custom"
 			a.changed()
 		}
-		t.live.changed()
-		a.placeTaskbarLyrics()
+		if a.tbLetGo() {
+			a.placeTaskbarLyrics()
+		}
 	}
+}
+
+// tbFollow takes the lyrics being dragged to the pointer, in the layout now.
+func (a *app) tbFollow() {
+	t := &a.tb
+	if t.drag.on && len(t.layout.gaps) > 0 {
+		t.drag.spot = t.layout.dragged(tbPointer(), t.drag.grab, tbPx(t.want, t.layout.dpi))
+	}
+}
+
+// tbLetGo ends a drag, or a press that may become one, and reports whether
+// the lyrics were being dragged: they are where the settings say again.
+func (a *app) tbLetGo() bool {
+	d := &a.tb.drag
+	was := d.on
+	d.pressed, d.on = false, false
+	if was {
+		d.ended = time.Now()
+		d.held(false)
+		a.tb.live.changed()
+	}
+	return was
 }
 
 // dropped reports whether the press just ended dragged the lyrics.
@@ -163,6 +183,7 @@ func (a *app) applyTaskbarLyrics() {
 		t.scan.stop()
 		t.scan, t.layout = nil, tbLayout{}
 		t.placed = tbRect{}
+		a.tbLetGo()
 		a.dropFloat(&t.win)
 		return
 	}
@@ -170,6 +191,7 @@ func (a *app) applyTaskbarLyrics() {
 		t.scan = startTaskbarScan(func(l tbLayout) {
 			a.post(func() {
 				a.tb.layout = l
+				a.tbFollow()
 				a.tb.live.changed()
 				a.placeTaskbarLyrics()
 			})
@@ -204,6 +226,7 @@ func (a *app) placeTaskbarLyrics() {
 		idle = time.Since(t.pausedAt) >= tbPauseHide && !t.over && !t.drag.on
 	}
 	if !l.ok || a.pl.Current() == nil || idle || room.w() < tbPx(tbMinW, l.dpi) {
+		a.tbLetGo() // gone from under the pointer: back where they were
 		if t.win != nil && t.win.IsVisible() {
 			t.win.Hide()
 		}
@@ -271,6 +294,7 @@ func (a *app) openTaskbarLyrics() {
 	// it: a new window goes in the new taskbar, as the scanner finds it.
 	win.OnClosed(func() {
 		if a.tb.win == win {
+			a.tbLetGo()
 			a.tb.win, a.tb.placed = nil, tbRect{}
 		}
 	})
