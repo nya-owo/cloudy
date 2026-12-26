@@ -84,7 +84,9 @@ func (l *tbLayout) find(own, tray tbRect, parts []tbPart, others []tbRect) {
 	var start, apps int32 = -1, -1 // where Start is, and the first app's button
 	for _, p := range parts {
 		button := strings.Contains(p.class, "Button") || p.id == "SystemTrayIcon"
-		if !button || strings.HasPrefix(p.class, "MyGo") || !inBar(p.r) || inOwn(p.r) {
+		// The lyrics' own parts have no class: one told by where it is would
+		// hide an app's button that comes in under them.
+		if !button || strings.HasPrefix(p.class, "MyGo") || !inBar(p.r) {
 			continue
 		}
 		taken = append(taken, p.r)
@@ -101,18 +103,13 @@ func (l *tbLayout) find(own, tray tbRect, parts []tbPart, others []tbRect) {
 		if tray.w() <= 0 {
 			return
 		}
-		l.ok = true
-		right := tbRect{L: bar.L, T: bar.T, R: tray.L, B: bar.B}
+		before := bar.L
 		for _, p := range parts {
 			if r := p.r; r.w() > 0 && r.w() < bar.w()/4 && r.h() > 0 && r.R <= tray.L && !inOwn(r) && !strings.HasPrefix(p.class, "MyGo") {
-				right.L = max(right.L, r.R)
+				before = max(before, r.R)
 			}
 		}
-		right.L, right.R = right.L+pad, right.R-pad
-		if right.w() >= least {
-			l.right, l.gaps = right, []tbRect{right}
-		}
-		return
+		taken, apps = append(taken, tbRect{L: bar.L, T: bar.T, R: before, B: bar.B}), before
 	}
 	l.ok = true
 	if apps < 0 {

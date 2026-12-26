@@ -95,12 +95,17 @@ func TestTaskbarRoomsLeaveOtherAppsAlone(t *testing.T) {
 }
 
 // The lyrics' own window, and its buttons, are in the taskbar's tree too:
-// they take no room, or the lyrics would push themselves away.
+// they take no room, or the lyrics would push themselves away. An app's
+// button that comes in under them does.
 func TestTaskbarRoomsLeaveOwnOut(t *testing.T) {
 	own := tbRect{249, 1368, 739, 1440}
-	parts := append(append([]tbPart{}, tbCentered...), tbPart{class: "Button", r: tbRect{690, 1376, 732, 1418}})
+	parts := append(append([]tbPart{}, tbCentered...), tbPart{class: "MyGoWindow", r: own}, tbPart{r: tbRect{690, 1376, 732, 1418}})
 	if l, want := tbFound(own, parts), (tbRect{249, 1368, 739, 1440}); l.left != want {
 		t.Errorf("left room = %v with the lyrics' buttons in it, want %v", l.left, want)
+	}
+	parts = append(parts, tbPart{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{673, 1368, 739, 1440}})
+	if l, want := tbFound(own, parts), (tbRect{249, 1368, 661, 1440}); l.left != want {
+		t.Errorf("left room = %v with an app's button come under the lyrics, want %v", l.left, want)
 	}
 }
 
@@ -120,5 +125,10 @@ func TestTaskbarRoomsByTray(t *testing.T) {
 	}
 	if want := (tbRect{176, 1040, 1692, 1080}); l.right != want {
 		t.Errorf("right room = %v, want %v", l.right, want)
+	}
+	other := tbLayout{bar: l.bar, dpi: 96}
+	other.find(tbRect{}, tbRect{1700, 1040, 1920, 1080}, parts, []tbRect{{1500, 1040, 1700, 1080}})
+	if want := (tbRect{176, 1040, 1492, 1080}); other.right != want {
+		t.Errorf("right room = %v by another app's window, want %v", other.right, want)
 	}
 }
