@@ -61,6 +61,69 @@ func (l tbLayout) roomFor(side string) (tbRect, bool) {
 	return l.right, false
 }
 
+// tbSpot is where the lyrics were dragged to.
+type tbSpot struct {
+	// At is where their left end is, or the end that Stick names, along the
+	// taskbar: from 0 to 1, for a screen of another size or scale.
+	At float64 `json:"at"`
+	// Stick is "left" or "right" as they were left against that end of a
+	// gap: they keep to it, as the apps' buttons come and go and move it.
+	Stick string `json:"stick,omitempty"`
+}
+
+// How near an end of a gap the lyrics dragged there stick to it, in DIPs.
+const tbSnap = 12
+
+// spotAt is the spot of the place x along the taskbar, in pixels.
+func (l tbLayout) spotAt(x int32, stick string) tbSpot {
+	return tbSpot{At: float64(x-l.bar.L) / float64(max(l.bar.w(), 1)), Stick: stick}
+}
+
+// nearest returns the gap that far tells is the nearest, none as there is none.
+func (l tbLayout) nearest(far func(tbRect) int32) (near tbRect) {
+	for i, g := range l.gaps {
+		if i == 0 || far(g) < far(near) {
+			near = g
+		}
+	}
+	return near
+}
+
+// apart is how far x is from the gap g, 0 in it.
+func (g tbRect) apart(x int32) int32 { return max(g.L-x, x-g.R, 0) }
+
+// roomAt is roomFor for a spot: the room there is from it on, in the gap
+// nearest to it. What takes the place moves them only while it does: the spot
+// stays as it was chosen.
+func (l tbLayout) roomAt(at tbSpot) (tbRect, bool) {
+	x := l.bar.L + int32(at.At*float64(l.bar.w())+0.5)
+	dist := func(a int32) int32 { return max(a-x, x-a) }
+	switch at.Stick {
+	case "left":
+		return l.nearest(func(g tbRect) int32 { return dist(g.L) }), true
+	case "right":
+		return l.nearest(func(g tbRect) int32 { return dist(g.R) }), false
+	}
+	room := l.nearest(func(g tbRect) int32 { return g.apart(x) })
+	room.L = max(room.L, min(x, room.R-tbPx(tbMinW, l.dpi)))
+	return room, true
+}
+
+// dragged is the spot of the lyrics, w wide, held by the pointer grab right of
+// their left end, all in pixels. They follow it along the gap nearest to the
+// pointer, narrower as its end comes near, and stick to either end: to the
+// right one also as they are pushed on with no room left to be narrower.
+func (l tbLayout) dragged(pointer, grab, w int32) tbSpot {
+	g, x, snap := l.nearest(func(g tbRect) int32 { return g.apart(pointer) }), pointer-grab, tbPx(tbSnap, l.dpi)
+	switch off := x + w - g.R; {
+	case x <= g.L+snap:
+		return l.spotAt(g.L, "left")
+	case off >= -snap && off <= snap, x > g.R-tbPx(tbMinW, l.dpi):
+		return l.spotAt(g.R, "right")
+	}
+	return l.spotAt(x, "")
+}
+
 // find finds the free room of a taskbar lying along the screen's edge, from
 // its parts: what is between those that take some, less a little kept clear
 // by each. Its buttons take room (a part whose class says it is a button, the

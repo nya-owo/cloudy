@@ -162,7 +162,7 @@ func (a *app) deskSample(look deskLook) {
 func (a *app) lyricPicture(k *settingsKit) {
 	ink, s, sv := k.ink, &a.settings, &a.settingsView
 	by(func() string {
-		return fmt.Sprint(s.DeskStyle, s.DeskScale, s.DeskWords, s.DeskVertical, s.TaskbarLyricsSide, a.pal.dark, a.pal.accent)
+		return fmt.Sprint(s.DeskStyle, s.DeskScale, s.DeskWords, s.DeskVertical, s.TaskbarLyricsSide, s.TaskbarLyricsSpot, a.pal.dark, a.pal.accent)
 	}, func(string) {
 		windows := runtime.GOOS == "windows"
 		place := func(at lyricPlace, label string, radius float32) ui.Element {
@@ -227,7 +227,7 @@ func (a *app) lyricPicture(k *settingsKit) {
 			ui.Text(time.Now().Format("15:04")).Style(style.FontSize(12)).Style(style.FontFeatures("tnum")).Style(style.TextColor(style.Hex("#d9d8e2"))).Style(style.Position(style.Absolute)).Style(style.Right(14)).Style(style.Bottom(11))
 			if tbSupported {
 				tb := shown(place(lyricsTaskbar, "任务栏", 8), &s.TaskbarLyrics).Style(style.Bottom(4)).Style(style.Width(190)).Style(style.Height(32)).Style(style.Background(style.Hex("#302e42")))
-				if s.TaskbarLyricsSide == "right" {
+				if s.TaskbarLyricsSide == "right" || s.TaskbarLyricsSide == "custom" && s.TaskbarLyricsSpot.At > 0.5 {
 					tb.Style(style.Right(58))
 				} else {
 					tb.Style(style.Left(12))
@@ -412,14 +412,10 @@ func (a *app) deskStyleRow(k *settingsKit) {
 // taskbarLyricRows set the taskbar's.
 func (a *app) taskbarLyricRows(k *settingsKit) {
 	s := &a.settings
-	k.row("位置", "自动：任务栏居中时放在开始按钮左边，靠左时放在托盘旁边", func() {
-		sides := []string{"", "left", "right"}
-		k.pickIndex("taskbar-lyrics-side", "任务栏歌词位置", func() int { return max(0, slices.Index(sides, s.TaskbarLyricsSide)) }, func(i int) {
-			s.TaskbarLyricsSide = sides[i]
-			a.tb.placed = tbRect{}
-			a.placeTaskbarLyrics()
-			a.changed()
-		}, "自动", "左侧", "右侧")
+	k.row("位置", "按住任务栏上的歌词左右拖，可以停在任何一段空位里，靠近两头会贴住。自动：任务栏居中时放在开始按钮左边，靠左时放在托盘旁边", func() {
+		sides, names := []string{"", "left", "right", "custom"}, []string{"自动", "左侧", "右侧", "自定义"}
+		k.choose("taskbar-lyrics-side", "任务栏歌词位置", func() string { return names[max(0, slices.Index(sides, s.TaskbarLyricsSide))] }, names,
+			func(i int) { a.setTaskbarSide(sides[i]) })
 	})
 }
 

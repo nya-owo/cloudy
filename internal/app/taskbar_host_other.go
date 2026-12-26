@@ -6,6 +6,8 @@ package app
 
 const tbSupported = false
 
+var tbPointer = func() int32 { return 0 }
+
 type tbScanner struct{}
 
 func startTaskbarScan(func(tbLayout)) *tbScanner { return nil }

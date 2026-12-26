@@ -132,3 +132,57 @@ func TestTaskbarRoomsByTray(t *testing.T) {
 		t.Errorf("right room = %v by another app's window, want %v", other.right, want)
 	}
 }
+
+// Dragged, the lyrics follow the pointer in a gap, stick to its ends, get
+// narrower against its end, and go over the apps' buttons to the next one.
+func TestTaskbarDragged(t *testing.T) {
+	apps := tbPart{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{1017, 1368, 1743, 1440}}
+	l := tbFound(tbRect{}, append([]tbPart{apps}, tbCentered...)) // gaps 249..739 and 1821..2115
+	for _, c := range []struct {
+		name          string
+		pointer, w    int32 // held 20 from their left end
+		stick         string
+		roomL, roomR  int32
+		keepsLeftHand bool
+	}{
+		{"in the gap", 370, 300, "", 350, 739, true},
+		{"near its start", 275, 300, "left", 249, 739, true},
+		{"past the taskbar's start", -50, 300, "left", 249, 739, true},
+		{"its end near the gap's", 465, 300, "right", 249, 739, false},
+		{"longer than what is left", 450, 480, "", 430, 739, true},
+		{"pushed on with no room left", 560, 480, "right", 249, 739, false},
+		{"over the apps, nearer to Start", 1200, 300, "right", 249, 739, false},
+		{"over the apps, nearer to the tray", 1500, 300, "left", 1821, 2115, true},
+		{"over the tray", 2400, 290, "right", 1821, 2115, false},
+	} {
+		at := l.dragged(c.pointer, 20, c.w)
+		room, left := l.roomAt(at)
+		if at.Stick != c.stick || room.L != c.roomL || room.R != c.roomR || left != c.keepsLeftHand {
+			t.Errorf("%s: %+v, room %d..%d (left %v), want %q, %d..%d (left %v)", c.name, at, room.L, room.R, left, c.stick, c.roomL, c.roomR, c.keepsLeftHand)
+		}
+	}
+}
+
+// Lyrics pushed aside by the apps' buttons are back where they were put once
+// there is room, and those stuck to Start keep to it as it moves.
+func TestTaskbarSpotKeeps(t *testing.T) {
+	bar := tbLayout{ok: true, dpi: 144, bar: tbBar1440}
+	wide, narrow := bar, bar
+	wide.gaps = []tbRect{{249, 1368, 1000, 1440}, {1500, 1368, 2115, 1440}}
+	narrow.gaps = []tbRect{{249, 1368, 700, 1440}, {1800, 1368, 2115, 1440}}
+	free, stuck := wide.spotAt(600, ""), wide.spotAt(1000, "right")
+	for _, c := range []struct {
+		l     tbLayout
+		at    tbSpot
+		x     int32
+		right bool
+	}{{wide, free, 600, false}, {narrow, free, 430, false}, {wide, stuck, 1000, true}, {narrow, stuck, 700, true}} {
+		room, left := c.l.roomAt(c.at)
+		if x := map[bool]int32{false: room.L, true: room.R}[c.right]; x != c.x || left == c.right {
+			t.Errorf("%+v in %v: room %v (left %v), want its end at %d", c.at, c.l.gaps, room, left, c.x)
+		}
+	}
+	if room, _ := bar.roomAt(free); room.w() != 0 {
+		t.Errorf("a taskbar with no gap has room %v", room)
+	}
+}

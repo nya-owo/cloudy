@@ -84,6 +84,9 @@ func tbMove(hwnd uintptr, x, y, w, h int32) {
 	procSetWindowPosTb.Call(hwnd, 0 /* HWND_TOP */, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoActivate)
 }
 
+// tbPointer is where the pointer is along the screen, in pixels; tests move it.
+var tbPointer = func() int32 { return cursorPos().x }
+
 // tbScanner looks at the taskbar on a thread of its own and hands what it
 // finds to got, as it changes.
 type tbScanner struct {
