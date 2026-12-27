@@ -319,6 +319,12 @@ func TestSettingsSearch(t *testing.T) {
 	if !tt.HasText("歌词翻译") || tt.HasText("音量均衡") {
 		t.Fatal("searching 翻译 did not find just the translation")
 	}
+	// Found by what is said of it, a row still looks as on its page: the
+	// words stay in its tooltip.
+	search("黑胶一样")
+	if !tt.HasText("封面旋转") || tt.HasText("播放时播放栏里的封面像黑胶一样转动") {
+		t.Fatal("a row found does not look as it does on its page")
+	}
 	search("缓存")
 	if !tt.HasText("歌曲缓存上限") || !tt.HasText("歌曲") || !tt.HasText("下载与缓存") {
 		t.Fatal("searching 缓存 did not find the cache under its category")

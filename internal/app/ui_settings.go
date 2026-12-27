@@ -534,8 +534,7 @@ const subIndent = 18
 
 // plainRow is a row as the settings have them: its name, and its
 // control at the end of the line; under its name what it has to say
-// only if that is a caution or how things stand, or while searching,
-// where it may be what was found.
+// only if that is a caution. A search shows it the same.
 func (k *settingsKit) plainRow(r settingRow, first bool, control func()) {
 	ink := k.ink
 	line := ink.line.Alpha(0.75)
@@ -544,10 +543,9 @@ func (k *settingsKit) plainRow(r settingRow, first bool, control func()) {
 	if r.sub {
 		left += subIndent
 	}
-	// Under its name only a caution, or anything while searching, where it
-	// may be what was found. How things stand is its value, at its end
-	// (keep); what it is, said as the pointer rests on its name.
-	said := r.desc != "" && (r.warn || k.searching)
+	// Under its name only a caution. How things stand is its value, at its
+	// end (keep); what it is, said as the pointer rests on its name.
+	said := r.desc != "" && r.warn
 	state := r.keep && r.desc != "" && !said
 	row := k.rowOpening(r.opens)
 	if r.opens != nil {
