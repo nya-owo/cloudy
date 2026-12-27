@@ -275,6 +275,104 @@ func TestMinePageSearches(t *testing.T) {
 	}
 }
 
+// manyAlbums are n saved albums, some with names of two lines, so that their
+// lines on the page are not all as tall.
+func manyAlbums(n int) []music.Album {
+	albums := make([]music.Album, n)
+	for i := range albums {
+		name := fmt.Sprintf("专辑 %d", i)
+		if i%37 < 3 {
+			name += " 一张名字很长很长要占两行才放得下的专辑"
+		}
+		albums[i] = music.Album{ID: strconv.Itoa(5000 + i), Name: name, ImageURL: fmt.Sprintf("http://p1.test/%d.jpg", i), Artists: []music.Artist{{ID: "3", Name: "Gamma"}}}
+	}
+	return albums
+}
+
+// Of hundreds of albums, the page makes those near what shows alone, and asks
+// for their covers alone. It made them all, and the window hung as the covers
+// came (#816).
+func TestMinePageMakesWhatIsNear(t *testing.T) {
+	a := mineApp(t, 14)
+	a.myAlbums = manyAlbums(900)
+	a.route = route{page: pageUser, ref: neteaseRef(1)}
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+	if err := tt.Click("专辑"); err != nil {
+		t.Fatal(err)
+	}
+	settle := func() {
+		for range 4 {
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	settle()
+	made := func() (n int) {
+		for i := range a.myAlbums {
+			if tt.HasText(a.myAlbums[i].Name) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := made(); n < 20 || n > 80 || len(a.art.busy)+len(a.art.art) > 120 {
+		t.Fatalf("the page made %d of 900 albums and asked for %d covers", n, len(a.art.busy)+len(a.art.art))
+	}
+	a.pageScroll.ScrollTo(0, a.pageScroll.MaxY())
+	settle()
+	a.pageScroll.ScrollTo(0, a.pageScroll.MaxY())
+	settle()
+	last := a.myAlbums[899].Name
+	if r, ok := tt.Find(last); !ok || r.Y > 820 || tt.HasText(a.myAlbums[100].Name) {
+		t.Fatalf("at its end, the page shows the last album at %v (%v), of %d made", r, ok, made())
+	}
+}
+
+// Gone back to from an album, the albums are where they were, though their
+// lines are not all as tall and most are not made.
+func TestMinePageComesBackWhereItWas(t *testing.T) {
+	a := mineApp(t, 14)
+	a.myAlbums = manyAlbums(900)
+	a.mineView.only = onlyAlbums
+	a.route = route{page: pageUser, ref: neteaseRef(1)}
+	tt := ui.NewTester(a.view, 1280, 820)
+	tt.Frame()
+	for a.pageScroll.Y() < 9000 {
+		a.pageScroll.ScrollTo(0, a.pageScroll.Y()+300)
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	name := ""
+	var was ui.Rect
+	for _, al := range a.myAlbums {
+		if r, ok := tt.Find(al.Name); ok && r.Y > 300 && r.Y < 500 {
+			name, was = al.Name, r
+			break
+		}
+	}
+	if name == "" {
+		t.Fatal("no album shows")
+	}
+	a.open(route{page: pageHome})
+	tt.Advance(time.Second)
+	tt.Frame()
+	a.back()
+	tt.Frame()
+	if r, ok := tt.Find(name); !ok || r != was {
+		t.Errorf("back in the first frame, %s is at %v (%v), was at %v", name, r, ok, was)
+	}
+	for range 3 {
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+	}
+	if r, ok := tt.Find(name); !ok || r != was {
+		t.Errorf("back, %s is at %v (%v), was at %v", name, r, ok, was)
+	}
+}
+
 // With NM_FRAMES set, saves the listener's page, closed, opened and
 // searched, in the light and the dark, for looking at it.
 func TestMinePageFrames(t *testing.T) {
