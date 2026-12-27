@@ -32,6 +32,10 @@ picture to a page, of what it sets, and calm rows after it.
   tints the window and the sidebar a little), or the cover's
   (`AccentCover`). Nothing else may set a fixed accent color. The settings'
   switches take the cover color a little greyer.
+- The logo at the top of the sidebar (`side_logo.go`) takes two hues of the
+  cover, at lightnesses of our own that read on the sidebar, not the accent: gray
+  for a cover of no color, the icon's own colors with nothing playing. The name
+  beside it is the `text` ink with a little of them.
 - `onDark` means a surface that is dark whatever the theme: Now Playing, the
   desktop lyrics, the mini window. Every pane, menu and control drawn there
   takes `onDark` and white ink.
