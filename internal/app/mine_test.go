@@ -338,24 +338,25 @@ func TestMinePageComesBackWhereItWas(t *testing.T) {
 	a.route = route{page: pageUser, ref: neteaseRef(1)}
 	tt := ui.NewTester(a.view, 1280, 820)
 	tt.Frame()
+	// An album in the middle of the window, more of it than a line is tall.
+	shown := func() (string, ui.Rect) {
+		for _, al := range a.myAlbums {
+			if r, ok := tt.Find(al.Name); ok && r.Y > 100 && r.Y < 600 {
+				return al.Name, r
+			}
+		}
+		t.Fatalf("no album shows, scrolled to %v", a.pageScroll.Y())
+		return "", ui.Rect{}
+	}
 	for a.pageScroll.Y() < 9000 {
-		a.pageScroll.ScrollTo(0, a.pageScroll.Y()+300)
+		a.pageScroll.ScrollTo(0, a.pageScroll.Y()+310)
 		tt.Advance(100 * time.Millisecond)
 		tt.Frame()
+		shown()
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	name := ""
-	var was ui.Rect
-	for _, al := range a.myAlbums {
-		if r, ok := tt.Find(al.Name); ok && r.Y > 300 && r.Y < 500 {
-			name, was = al.Name, r
-			break
-		}
-	}
-	if name == "" {
-		t.Fatal("no album shows")
-	}
+	name, was := shown()
 	a.open(route{page: pageHome})
 	tt.Advance(time.Second)
 	tt.Frame()
