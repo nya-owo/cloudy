@@ -563,7 +563,8 @@ func lensLift(pos *ui.Animated, to func() float32, held func() bool) func() floa
 // grown by growW and growH of its width and height, centered on it, the
 // app's liquid glass, the player bar's, clear in its middle, what is under
 // it read through it, and bending it only at its rim, its shadow under it.
-// It takes no presses.
+// It takes no presses. It is of Cloudy's first glass whichever look
+// is chosen (settings.GlassLook): what it lies over is read through it.
 func (a *app) liquidLens(at func() ui.Rect, lift func() float32, growW, growH float32) {
 	ui.Show(func() bool { return lift() > 0.01 }, func() {
 		r := func() ui.Rect {

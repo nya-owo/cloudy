@@ -270,7 +270,7 @@ func (a *app) pageImageRows(k *settingsKit) {
 		v := new(float64)
 		*v = float64(set.pageImageShowOf())
 		// Searched for, it shows with none chosen too, dimmed.
-		a.settingSlider("图片显示程度", v, !k.searching || on(), k.ink)
+		a.settingSlider("图片显示程度", v, pageImageShowDefault, !k.searching || on(), k.ink)
 		follow(func() float64 { return *v }, func(x, _ float64) {
 			x = max(pageImageShowMin, min(x, pageImageShowMax))
 			if float32(x) != set.pageImageShowOf() {

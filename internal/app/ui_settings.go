@@ -1186,58 +1186,43 @@ func cacheAmount(n int64) string {
 	return fmt.Sprintf("%d MB", max(n, 0)>>20)
 }
 
-// settingSlider is a slider of a setting, from 0 to 1, with how far it is
-// said beside it. It keeps the settings as the pointer lets go, rather than
-// at each step of a drag.
-func (a *app) settingSlider(label string, v *float64, on bool, ink paneInk) {
+// settingSlider is a slider of a setting, from 0 to 1 and def by default,
+// with how far it is said beside it, brighter where it is not def. It keeps
+// the settings as the pointer lets go, rather than at each step of a drag.
+func (a *app) settingSlider(label string, v *float64, def float64, on bool, ink paneInk) {
 	opacity := float32(1)
 	if !on {
 		opacity = 0.4
 	}
 	ui.Row().Style(style.Gap(10)).Style(style.Align(style.Center)).Style(style.Opacity(opacity)).Children(func() {
-		value := ui.NewSignal(*v)
-		follow(func() float64 { return *v }, func(x, _ float64) { value.Set(x) })
-		slider := ui.SliderBase(value, 0, 1).Step(.01).FocusRing(false).Label(label).Disabled(!on).Style(style.Width(200), style.Height(22))
-		held, hot := pressing(slider), hovering(slider)
-		dirty := false
+		dirty, held := false, false
 		save := func() {
 			if dirty {
 				dirty = false
 				a.settings.save()
 			}
 		}
-		slider.OnChange(func() {
-			*v = value.Peek()
+		ui.OnCleanup(save)
+		a.tickSlider(tickSlider{label: label, v: v, def: def, size: 1, off: !on, changed: func() {
 			dirty = true
-			if !held.Peek() {
+			if !held {
 				save()
 			}
 			a.redraw()
-		})
-		ui.Watch(held.Get, func(down, _ bool) {
+		}, held: func(down bool) {
+			held = down
 			if !down {
 				save()
 			}
-		})
-		ui.OnCleanup(save)
-		width := eased(func() float32 {
-			if held.Get() || hot.Get() {
-				return 5
-			}
-			return 4
-		}, ui.Snappy)
-		redrawn(slider, func() { width.Get(); value.Get() })
-		slider.Draw(func(p *ui.Painter, r ui.Rect) {
-			thick, at, accent := width.Get(), float32(value.Get()), a.pal.accent
-			y := r.Y + (r.H-thick)/2
-			p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: thick}, ink.press, thick/2)
-			p.Fill(ui.Rect{X: r.X, Y: y, W: max(thick, r.W*at), H: thick}, accent, thick/2)
-			const knob = 18
-			k := ui.Rect{X: r.X + (r.W-knob)*at, Y: r.Y + (r.H-knob)/2, W: knob, H: knob}
-			p.Shadow(k, knob/2, 0, 1, 4, 0, style.RGBA(0, 0, 0, 0.3))
-			p.Fill(k, white, knob/2)
-		})
-		ui.Text(func() string { return fmt.Sprintf("%d%%", int(value.Get()*100+.5)) }).Style(style.FontSize(12)).Style(style.FontFeatures("tnum")).Style(style.TextColor(ink.muted)).Style(style.Width(36)).Style(style.TextAlign(style.End))
+		}}).Style(style.Width(206))
+		percent := func(v float64) int { return int(math.Round(v * 100)) }
+		ui.Text(now(func() string { return fmt.Sprintf("%d%%", percent(*v)) })).Style(style.FontSize(12), style.FontFeatures("tnum"), style.Width(36), style.Shrink(0), style.TextAlign(style.End),
+			style.TextColor(now(func() style.Color {
+				if percent(*v) != percent(def) {
+					return ink.text
+				}
+				return ink.muted
+			})))
 	})
 }
 

@@ -87,6 +87,11 @@ type settings struct {
 	NpLight bool `json:"npLight"`
 	// GlowLevel is how strong that glow is, from 0 to 1.
 	GlowLevel float64 `json:"glowLevel"`
+	// GlassLook is which liquid glass is drawn, wherever it is: an id of
+	// glassLooks.
+	GlassLook string `json:"glassLook"`
+	// GlassTunes is how the listener has set the looks out, by id.
+	GlassTunes map[string]*glassTune `json:"glassTunes,omitempty"`
 	// GlassClear is how clear the glass of the player bar is, from 0 to 1,
 	// and GlassBend how far it bends what shows through.
 	GlassClear float64 `json:"glassClear"`
@@ -507,7 +512,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{UpdateChecks: true, BarSpin: true, GlobalKeys: true, NotchActivity: true, Quality: "exhigh", Appearance: "system", LiquidGlass: true, SidebarGlass: true, MainGlass: true, NpLight: true, GlowLevel: 0.5, GlassClear: 0.6, GlassBend: 0.3, GlassPanels: true, Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, OtherCacheMB: 200, Captions: true, LyricTrans: true, LyricBlur: true, NpCalm: true, LyricBlurLevel: 0.5, MoreWords: true, LyricTilt: 0.5, LyricBounce: 0.5, DeskWords: true, DeskTrans: true, DeskNext: true}
+	return settings{UpdateChecks: true, BarSpin: true, GlobalKeys: true, NotchActivity: true, Quality: "exhigh", Appearance: "system", LiquidGlass: true, SidebarGlass: true, MainGlass: true, NpLight: true, GlowLevel: 0.5, GlassLook: "clear", GlassClear: 0.6, GlassBend: 0.3, GlassPanels: true, Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, OtherCacheMB: 200, Captions: true, LyricTrans: true, LyricBlur: true, NpCalm: true, LyricBlurLevel: 0.5, MoreWords: true, LyricTilt: 0.5, LyricBounce: 0.5, DeskWords: true, DeskTrans: true, DeskNext: true}
 }
 
 func (s settings) playerGlass() bool {

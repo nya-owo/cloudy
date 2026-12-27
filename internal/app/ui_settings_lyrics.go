@@ -333,10 +333,10 @@ func (a *app) nowPlayingLyricRows(k *settingsKit) {
 		}, "滚动", "透视")
 	})
 	k.sub("倾斜度", "0% 为直上直下", s.LyricPerspective, func() {
-		a.settingSlider("倾斜度", &s.LyricTilt, s.LyricPerspective, k.ink)
+		a.settingSlider("倾斜度", &s.LyricTilt, 0.5, s.LyricPerspective, k.ink)
 	})
 	k.sub("回弹强度", "0% 为平滑滚动", s.LyricPerspective, func() {
-		a.settingSlider("回弹强度", &s.LyricBounce, s.LyricPerspective, k.ink)
+		a.settingSlider("回弹强度", &s.LyricBounce, 0.5, s.LyricPerspective, k.ink)
 	})
 	k.row("歌词字号", "鼠标移到播放页也能调", func() {
 		labels, values := scaleChoices(70, 160)
@@ -351,7 +351,7 @@ func (a *app) nowPlayingLyricRows(k *settingsKit) {
 	// Only while some lyrics blur: the perspective ones always do.
 	blurs := s.LyricBlur || s.LyricPerspective
 	k.sub("模糊强度", "", blurs, func() {
-		a.settingSlider("模糊强度", &s.LyricBlurLevel, blurs, k.ink)
+		a.settingSlider("模糊强度", &s.LyricBlurLevel, 0.5, blurs, k.ink)
 	})
 }
 
