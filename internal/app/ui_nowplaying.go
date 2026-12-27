@@ -1051,7 +1051,7 @@ func (a *app) lyricsPane(v *npView) {
 			})
 		} else if lyrics.IsPlain(lines) {
 			// Tall, the lyrics have the width of the view: centered in it.
-			a.plainLyrics(lines, now(func() float32 { return 24 * a.lyricScale() }), at.tall)
+			npFadeBar(a.plainLyrics(lines, now(func() float32 { return 24 * a.lyricScale() }), at.tall), v.calm)
 			return
 		} else {
 			pos := func() time.Duration { return a.pl.Position() + a.lyricShift(tr.Ref()) }
@@ -1070,6 +1070,7 @@ func (a *app) lyricsPane(v *npView) {
 				hidden: func() bool { return q.dim() > 0.98 },
 			})
 			a.lyricFace(scroll)
+			npFadeBar(scroll, v.calm)
 		}
 		a.quietCard(q, func() float32 { return v.h() * 0.18 })
 	})

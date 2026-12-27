@@ -193,3 +193,18 @@ func (a *app) npFold(calm func() float32, body func()) ui.Element {
 // npCursor is where the pointer is on the screen; tests, with no app
 // running to ask, replace it.
 var npCursor = func() mygo.Point { return mygo.Screen.CursorScreenPoint() }
+
+// npFadeBar fades the scroll bar of scroll as Now Playing calms, calm how
+// far it has, and keeps it away while calm: the lyrics roll on by
+// themselves, and each roll showed it for a moment, as a wheel's does.
+func npFadeBar(scroll ui.Element, calm func() float32) {
+	c := ui.Current()
+	ui.Watch(func() float32 { return npCalmFade(calm()) }, func(gone, _ float32) {
+		var st ui.ScrollbarStyle
+		if gone > 0 {
+			full := st.Resolve(c.Theme())
+			st.Thumb, st.Hover, st.Active = full.Thumb.Alpha(1-gone), full.Hover.Alpha(1-gone), full.Active.Alpha(1-gone)
+		}
+		scroll.ScrollbarStyle(st).Scrollbars(gone < 1)
+	})
+}
