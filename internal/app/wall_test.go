@@ -155,6 +155,42 @@ func TestWallShowsTheSongPlaying(t *testing.T) {
 	}
 }
 
+// The window resized, the wall goes to where it rests at that size, without
+// waiting for the wheel: a short queue's to the middle, a long one's still
+// up to the window's edge.
+func TestWallRestsWithinTheWindowResized(t *testing.T) {
+	resize := func(tt *ui.Tester, w, h float32) {
+		tt.Resize(w, h)
+		tt.Frame()
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+	}
+	_, tt := wallApp(t, 7, 0)
+	for _, w := range []float32{1900, 1100} {
+		resize(tt, w, 900)
+		// The fourth of seven.
+		if r := find(t, tt, "歌003"); r.X+r.W/2 < w/2-1 || r.X+r.W/2 > w/2+1 {
+			t.Errorf("%v wide, the middle cover is at %v, want %v", w, r.X+r.W/2, w/2)
+		}
+	}
+
+	// Scrolled to its right end, the wall ends as far from the window's
+	// right as before.
+	_, tt = wallApp(t, 300, 299)
+	last := fmt.Sprintf("歌%03d", 10*layWall(300, 1200, 800, 0, 0).cols-1)
+	gap := func(w float32) float32 {
+		r := find(t, tt, last)
+		return w - r.X - r.W
+	}
+	tt.Scroll(ui.Point{X: 600, Y: 600}, 5000, 0)
+	tt.Frame()
+	want := gap(1200)
+	resize(tt, 1900, 1000)
+	if got := gap(1900); got < want-1 || got > want+1 {
+		t.Errorf("wider, the last column is %v from the window's right, want %v", got, want)
+	}
+}
+
 // Under the glass all over, the backdrop beside the covers lies as thin over
 // the desktop in the frost and under the controls as elsewhere: painted again
 // there, it showed as two dark bands across the window.
