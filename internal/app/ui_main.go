@@ -562,6 +562,9 @@ func (a *app) load(r route) {
 	case pageUser:
 		if a.ownPage(r.ref) {
 			a.refreshLibrary(time.Now())
+			if a.myAlbumsErr != "" {
+				a.loadMyAlbums()
+			}
 		}
 		a.loadUser(r.ref)
 	case pagePodcast:

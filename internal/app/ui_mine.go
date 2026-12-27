@@ -539,6 +539,26 @@ func (a *app) minePage(d *userData) {
 		}
 	})
 
+	// Without their albums, the page says why, for them not to look lost
+	// (#823): that there are none, only where it is asked for them alone.
+	when(func() bool {
+		return len(a.myAlbums) == 0 && shows(mineAlbums, 0) && (a.myAlbumsBusy || a.myAlbumsErr != "" || v.only == onlyAlbums)
+	}, func() {
+		a.section("收藏的专辑")
+		by(func() int { return int(b2f(a.myAlbumsBusy)) + 2*int(b2f(a.myAlbumsErr != "")) }, func(state int) {
+			switch state {
+			case 0:
+				a.empty("还没有收藏专辑")
+			case 1:
+				a.playlistCardsSkeleton(a.pageShimmer(), 1, 168, false)
+			default:
+				ui.Column().Style(s.Padding(40, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Text(now(func() string { return a.myAlbumsErr })).Style(s.FontSize(13), s.TextColor(pal.muted))
+					ui.Button("重试").OnClick(a.loadMyAlbums)
+				})
+			}
+		})
+	})
 	when(func() bool { return len(a.myAlbums) > 0 && shows(mineAlbums, len(albums.Get())) }, func() {
 		open := a.foldHead(mineAlbums, "收藏的专辑", func() int { return len(albums.Get()) }, cardCols, a.albumOrder)
 		foldGrid(a, open, albums.Get, cardCols, 28, cardGrid, func(al music.Album) string { return al.ID }, func(al music.Album) string { return al.Name }, func(al music.Album) {
