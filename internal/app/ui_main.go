@@ -212,6 +212,7 @@ func (a *app) dialogs() {
 // windows and the taskbar show.
 func (a *app) settle() {
 	a.syncThumbs()
+	a.watchPerf()
 	if a.toast != "" && a.wc != nil {
 		if a.toastAs != "" {
 			// What it says replaces what the last of its kind said, in

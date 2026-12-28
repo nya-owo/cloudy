@@ -221,6 +221,7 @@ type app struct {
 	sysAccent  string     // the desktop's accent as #RRGGBB, "" where it has none
 	sysOpaque  bool       // the desktop asks for opaque surfaces: Windows's transparency effects off
 	mem        memRelease // memory given back when the app is quiet (releaseSoon)
+	perf       *perfLog   // what perf.log says of it; nil in tests
 	npPane     int        // paneLyrics, paneQueue, paneStage, paneAnalysis, paneProgram, paneCaptions, paneWall or paneWiki
 	// npComments is whether the comments are out, in their drawer at
 	// the right of Now Playing (ui_comment_drawer.go).
@@ -402,6 +403,7 @@ func (a *app) post(fn func()) {
 	a.win.Update(func() {
 		fn()
 		a.syncThumbs()
+		a.watchPerf()
 		a.redraw()
 	})
 }
@@ -525,6 +527,7 @@ func Run() error {
 	a.useUpdater()
 	ready := make(chan struct{})
 	diag.Start(mygo.App.Version())
+	a.perf = &perfLog{}
 	go func() {
 		migrateRecords()
 		close(ready)
@@ -595,6 +598,7 @@ func Run() error {
 			a.autoFollow()
 			a.syncCaptions()
 			a.syncThumbs()
+			a.watchPerf()
 			a.syncPresence()
 			a.togetherNoteLocal()
 			a.scrobbleStarted()
@@ -643,8 +647,10 @@ func Run() error {
 		a.win.OnShow(func() {
 			a.art.setHidden(false)
 			a.syncDock()
+			a.perf.event("window shown")
 		})
 		a.win.OnHide(func() {
+			a.perf.event("window hidden")
 			a.syncDock()
 			a.privateWindowPaused()
 			a.releaseHidden(true)
@@ -662,11 +668,13 @@ func Run() error {
 			a.releaseAfter(blurDelay, eventWorth)
 		})
 		a.win.OnMinimize(func() {
+			a.perf.event("window minimized")
 			a.privateWindowPaused()
 			a.releaseHidden(false)
 		})
 		a.win.OnMove(a.materialMoved)
 		a.win.OnRestore(func() {
+			a.perf.event("window restored")
 			a.privateWindowRestored(time.Now())
 		})
 		a.listenForDrops()
