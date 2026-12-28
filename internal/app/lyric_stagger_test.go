@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -187,14 +188,19 @@ func TestLyricStaggerLetsGoToTheWheel(t *testing.T) {
 }
 
 // Switched off, with less motion, and brought far, the lines move as a block;
-// laid out anew they do too.
+// laid out anew, or pushed down by the dots of a break, they do too.
 func TestLyricLinesMoveAsABlock(t *testing.T) {
 	for name, c := range map[string]struct {
 		set func(a *app)
 		do  func(st *staggered)
 	}{
-		"off":   {func(a *app) { a.settings.LyricStagger = false }, func(st *staggered) { st.seek(10) }},
-		"lite":  {func(a *app) { a.motion = motionLite }, func(st *staggered) { st.seek(10) }},
+		"off":  {func(a *app) { a.settings.LyricStagger = false }, func(st *staggered) { st.seek(10) }},
+		"lite": {func(a *app) { a.motion = motionLite }, func(st *staggered) { st.seek(10) }},
+		"dots": {nil, func(st *staggered) {
+			st.a.pl.Seek(st.lines[9].At + 2*time.Second)
+			st.a.redraw()
+			st.tt.Frame()
+		}},
 		"far":   {nil, func(st *staggered) { st.seek(30) }},
 		"sized": {nil, func(st *staggered) { st.a.settings.LyricScale = 1.2; st.a.redraw(); st.tt.Frame() }},
 	} {

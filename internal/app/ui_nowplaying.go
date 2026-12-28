@@ -1496,7 +1496,10 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	// lines wrap again, and the offset kept would show lines not sung yet
 	// until the next one came (#56).
 	ui.Watch(func() place { return place{at.Get(), st(), laid.Get()} }, func(to, from place) {
-		aim(to.at != from.at && to.st == from.st && to.laid == from.laid)
+		// The dots coming push the lines under them down: those that set off
+		// up later went further down first, and then back up.
+		dots := to.at.dots >= 0 || from.at.dots >= 0
+		aim(to.at != from.at && !dots && to.st == from.st && to.laid == from.laid)
 	})
 	return scroll
 }
@@ -1649,9 +1652,11 @@ type lyricGlide struct {
 	spring lyricSpring
 	start  time.Time
 	// The moves the lines follow one after another, as they are at stepsAt,
-	// and apart changing with them; closing is when the listener took hold of
-	// the lines on the way (lyric_stagger.go).
+	// apart changing with them, and what the line sung has to go of them all;
+	// closing is when the listener took hold of the lines on the way
+	// (lyric_stagger.go).
 	steps            []lyricStep
+	sung             float64
 	stepsAt, closing time.Time
 	apart            *ui.Signal[int]
 	// When the listener last scrolled the lines: they stay where they

@@ -30,6 +30,7 @@ func timedApp() (*app, *ui.Tester, []lyrics.Line) {
 			lines: func() []lyrics.Line { return lines },
 			pos:   a.pl.Position,
 			cur:   lyrics.Index,
+			dots:  true,
 			seek:  func(time.Duration) {},
 			style: func(pane ui.Rect) linesStyle { return a.lyricStyle(pane, 600, false) },
 		})

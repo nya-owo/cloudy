@@ -14,8 +14,9 @@ import (
 // after its own delay, and a line is held back by the sum of what the steps
 // still have to go. A spring is linear, so a line caught by the next step
 // halfway goes on from where it is at the speed it has. And as in each step
-// the lines ahead lead, two lines only ever draw apart on the way, never over
-// each other, however fast the lines follow, or turn back.
+// the lines ahead lead, two lines draw apart on the way, never over each
+// other, however fast the lines follow, or turn back (a scroll that bounces
+// brings them a few DIPs nearer as it swings back).
 const (
 	// lyricStaggerEach is how much later than the line before it a line
 	// sets off, in seconds; lyricStaggerMost, how late one does at most, for
@@ -83,12 +84,12 @@ func (g *lyricGlide) stagger(now time.Time) float64 {
 	g.steps = slices.DeleteFunc(g.steps, func(st lyricStep) bool {
 		return now.Sub(st.start).Seconds() > st.last && lyricSettled(st.left(now, st.last))
 	})
-	var all float64
+	g.sung = 0
 	for i := range g.steps {
 		left, _ := g.steps[i].left(now, lyricStaggerEach)
-		all += left
+		g.sung += left
 	}
-	return all
+	return g.sung
 }
 
 // noSteps drops the steps: every line is where the lines as a whole are.
@@ -117,12 +118,13 @@ func (g *lyricGlide) behind(i int) float32 {
 		open = max(0, 1-g.stepsAt.Sub(at).Seconds()/lyricStaggerClose)
 		open *= open
 	}
-	var all float64
+	if len(g.steps) == 0 {
+		return 0
+	}
+	all := -g.sung
 	for k := range g.steps {
-		st := &g.steps[k]
-		left, _ := st.left(at, st.delay(i))
-		sung, _ := st.left(at, lyricStaggerEach)
-		all += left - sung
+		left, _ := g.steps[k].left(at, g.steps[k].delay(i))
+		all += left
 	}
 	return float32(all * open)
 }
