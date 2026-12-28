@@ -76,8 +76,8 @@ func (a *app) interludeDots(on func() bool, from, to time.Duration, pos func() t
 	ui.Show(func() bool { return on() || open.Get() > 0.01 }, func() {
 		// Their room grows from nothing, the gap after them with it: none
 		// left as they go, the line after them does not jump.
-		space := func() float32 { return open.Get() * (interludeHeight(st()) + interludeGap) }
-		row := ui.Row().PassThrough(true).Style(s.Shrink(0), s.Height(func() float32 { return max(0, space()-interludeGap) }), s.MarginTop(func() float32 { return min(0, space()-interludeGap) }),
+		space := func() float32 { return open.Get() * (interludeHeight(st()) + st().spacingBetween()) }
+		row := ui.Row().PassThrough(true).Style(s.Shrink(0), s.Height(func() float32 { return max(0, space()-st().spacingBetween()) }), s.MarginTop(func() float32 { return min(0, space()-st().spacingBetween()) }),
 			ui.LivePose(func() s.Transform {
 				at, _ := place()
 				at.Scale *= 0.6 + 0.4*open.Get()
