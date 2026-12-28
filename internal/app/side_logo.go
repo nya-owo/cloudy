@@ -11,23 +11,26 @@ import (
 	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
-// The logo at the top of the sidebar (2026-12-27): the icon's C over the
-// pages' icons, and the app's name, in a script hand, over their names. The
-// C takes two colors of the cover playing, from one to the other as the
-// icon's own gradient goes; the name is the text's ink with a little of
-// them. A cover of no color makes it gray; with none playing it has the
-// icon's colors.
+// The row at the top of the sidebar (2026-12-27): the icon's C over the
+// pages' icons, and the search field after it, from their names to the
+// sidebar's end. The C takes two colors of the cover playing, from one to
+// the other as the icon's own gradient goes. A cover of no color makes it
+// gray; with none playing it has the icon's colors.
 
-// The logo's measures, beside pages' icons of logoIcon: the radius of the
-// C, the size of the name, its baseline from the C's top, and the row's
-// height, which the y's tail reaches down to.
-const (
-	logoIcon     = 17
-	logoRadius   = 10.1
-	logoWord     = 26.5
-	logoBaseline = 19.6
-	logoHeight   = 26
-)
+// searchHeight is the height of the search field, and of its row.
+const searchHeight = 34
+
+// logoRadius is the radius of the C, of the pages' icons' size.
+const logoRadius = 0.69
+
+// sideTop is the logo and the search field.
+func (a *app) sideTop() {
+	// The pad and the gap of a page's row (navItem).
+	ui.Row().Style(s.Width(s.Fill), s.Shrink(0), s.Align(s.Start), s.Gap(10), s.Padding(0, 0, 0, 10)).Children(func() {
+		a.sideLogo()
+		a.searchField()
+	})
+}
 
 // sideLogo draws the logo. It takes no press: the window moves by it, as by
 // the rest of the sidebar's top.
@@ -40,14 +43,14 @@ func (a *app) sideLogo() {
 	}
 	light := [2]*ui.AnimatedColor{dye(false, 0), dye(false, 1)}
 	dark := [2]*ui.AnimatedColor{dye(true, 0), dye(true, 1)}
-	logo := ui.Box().PassThrough(true).Label("Cloudy").Style(s.Width(s.Fill), s.Shrink(0), s.Margin(-2, 0, 8, 0),
-		s.Height(func() float32 { return logoHeight * size() / logoIcon }))
+	logo := ui.Box().PassThrough(true).Label("Cloudy").Style(s.Width(size), s.Height(searchHeight), s.Shrink(0))
 	logo.Draw(func(p *ui.Painter, r ui.Rect) {
 		cs := light
 		if a.pal.dark {
 			cs = dark
 		}
-		drawLogo(p, r, a.side().icon, a.pal, [2]s.Color{cs[0].Get(), cs[1].Get()})
+		mark := markPath(cloudmark.Mark(), r.X+r.W/2, r.Y+r.H/2, logoRadius*r.W)
+		p.FillPathGradient(mark, ui.LinearGradient{Angle: 151, From: cs[0].Get(), To: cs[1].Get()})
 	})
 	redrawn(logo, func() {
 		size()
@@ -56,29 +59,6 @@ func (a *app) sideLogo() {
 			dark[i].Get()
 		}
 	})
-}
-
-// drawLogo draws the logo in r, over pages' icons of icon, the C from one of
-// dye's colors to the other.
-func drawLogo(p *ui.Painter, r ui.Rect, icon float32, pal palette, dye [2]s.Color) {
-	k := icon / logoIcon
-	const pad, gap = 10, 10 // a page's row's (navItem)
-	mark := markPath(cloudmark.Mark(), r.X+pad+icon/2, r.Y+logoRadius*k, logoRadius*k)
-	p.FillPathGradient(mark, ui.LinearGradient{Angle: 151, From: dye[0], To: dye[1]})
-
-	x, y, em := r.X+pad+icon+gap-k, r.Y+logoBaseline*k, logoWord*k/cloudmark.WordSize
-	word := &ui.Path{}
-	for _, o := range cloudmark.Word() {
-		addOutline(word, o, func(q cloudmark.Pt) (float32, float32) {
-			return x + float32(q.X)*em, y + float32(q.Y)*em
-		})
-	}
-	// On white, the text takes less of a color before it looks brown.
-	share := float32(0.2)
-	if pal.dark {
-		share = 0.32
-	}
-	p.FillPathGradient(word, ui.LinearGradient{Angle: 100, From: pal.text.MixOklab(dye[0], share), To: pal.text.MixOklab(dye[1], share)})
 }
 
 // coverUnderSide reports whether the cover playing is what the sidebar lies
@@ -109,7 +89,7 @@ func logoDye(art *artwork, dark, over bool) [2]s.Color {
 		if dark {
 			return [2]s.Color{s.Oklch(float32(0.7+0.18*away), 0.004, 280), s.Oklch(float32(0.88+0.07*away), 0.004, 280)}
 		}
-		return [2]s.Color{s.Oklch(float32(0.38-0.05*away), 0.004, 280), s.Oklch(float32(0.65-0.12*away), 0.004, 280)}
+		return towardInk(s.Oklch(float32(0.38-0.08*away), 0.004, 280), s.Oklch(float32(0.65-0.12*away), 0.004, 280))
 	}
 	// The warmer of the two at the light end, below, as on the icon.
 	a, b := art.hues[0], art.hues[1]
@@ -121,7 +101,7 @@ func logoDye(art *artwork, dark, over bool) [2]s.Color {
 		return s.Oklch(float32(l), float32(min(max(h.c, least), most)), float32(h.h))
 	}
 	if !dark {
-		return [2]s.Color{at(a, 0.45-0.05*away, 0.09, 0.17), at(b, 0.65-0.12*away, 0.1, 0.17)}
+		return towardInk(at(a, 0.45-0.08*away, 0.09, 0.17), at(b, 0.65-0.12*away, 0.1, 0.17))
 	}
 	// A red as light as the others is salmon.
 	red := max(0, 1-hueApart(a.h, 27)/28)
@@ -130,6 +110,13 @@ func logoDye(art *artwork, dark, over bool) [2]s.Color {
 		at(a, (0.73-0.08*red)*(1-away)+0.89*away, 0.1-0.03*away, (0.16+0.04*red)*(1-away)+0.08*away),
 		at(b, 0.83+0.09*away, 0.07, 0.15-0.07*away),
 	}
+}
+
+// towardInk is a cover's two colors for the light theme, taken toward the text's
+// ink: beside the pages' icons, near black, the plain colors look disabled.
+func towardInk(a, b s.Color) [2]s.Color {
+	ink := paletteFor(&ui.Theme{}).text
+	return [2]s.Color{a.MixOklab(ink, 0.35), b.MixOklab(ink, 0.3)}
 }
 
 // cornerLight is how light img is where a backdrop of it lies under the top

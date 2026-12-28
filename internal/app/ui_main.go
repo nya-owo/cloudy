@@ -649,8 +649,7 @@ func (a *app) sidebar() {
 		}
 		return s.Pad(top, 14, 14, 14)
 	})).DragWindow().Children(func() {
-		a.sideLogo()
-		a.searchField()
+		a.sideTop()
 
 		// The scroll reaches into the sidebar's margin at the right, as far
 		// as its bar is wide, the rows where they were: the bar, wider under

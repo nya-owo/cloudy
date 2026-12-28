@@ -124,11 +124,11 @@ func searchButton(color s.Color, on func() bool) ui.Element {
 	return b.Children(func() { ui.Icon(iconSearch).Style(square(14)) })
 }
 
-// searchField is the search field atop the sidebar, which suggests what
-// its query may be after as it is typed, and, empty, lists the searches
-// before.
+// searchField is the search field atop the sidebar, beside the logo, which
+// leaves it the rest of their row. It suggests what its query may be after as
+// it is typed, and, empty, lists the searches before.
 func (a *app) searchField() {
-	field := ui.Row().Style(s.Height(34), s.Padding(0, 12, 0, 0), s.Gap(7), s.Radius(17), s.Align(s.Center), s.Margin(0, 0, 14, 0),
+	field := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(searchHeight), s.Padding(0, 12, 0, 0), s.Gap(7), s.Radius(17), s.Align(s.Center), s.Margin(0, 0, 14, 0),
 		s.Background(pal.hover), s.BorderWidth(1), s.BorderColor(pal.hairline),
 		s.FocusWithin(s.Background(pal.bg), s.Shadow(s.BoxShadow{Spread: 3, Color: pal.accent.Alpha(0.25)}), s.BorderColor(pal.accent.Alpha(0.6))))
 	field.Children(func() {
@@ -145,7 +145,7 @@ func (a *app) searchField() {
 		}
 		cb.Input.OnSubmit(search)
 		in := cb.Input.Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(0, 0, 0, 33), s.FontSize(13)).
-			Placeholder("搜索歌曲、歌手、播客").Label("搜索")
+			Placeholder("搜索").Label("搜索")
 		a.searchBox = in
 		searchButton(pal.muted, now(func() bool { return typed() != "" })).
 			Style(s.Position(s.Absolute), s.Left(7), s.Top(2)).OnClick(search)

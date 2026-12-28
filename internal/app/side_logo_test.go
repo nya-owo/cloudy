@@ -109,18 +109,28 @@ func TestLogoDyeOverCover(t *testing.T) {
 	}
 }
 
-// The logo stands above the search field, in the pages' columns, at every
-// size of the sidebar's rows.
-func TestSideLogoPlace(t *testing.T) {
+// The logo and the search field share a row, the logo over the pages' icons and
+// the field to the end of their rows, at every size of the sidebar's rows and
+// at the narrowest.
+func TestSideTopPlace(t *testing.T) {
 	for _, size := range sidebarSizes {
-		a := mineApp(t, 3)
-		a.settings.SidebarSize, a.motion = size.id, motionOff
-		tt := ui.NewTester(a.view, 1100, 760)
-		tt.Frame()
-		logo, ok := tt.Find("Cloudy")
-		search, found := tt.Find("搜索")
-		if !ok || !found || logo.Y+logo.H > search.Y || logo.Y < 8 {
-			t.Errorf("%q: logo %v (%v), search field %v (%v)", size.id, logo, ok, search, found)
+		for _, width := range []int{0, sidebarMin} {
+			a := mineApp(t, 3)
+			a.settings.SidebarSize, a.settings.SidebarWidth, a.motion = size.id, width, motionOff
+			tt := ui.NewTester(a.view, 1100, 760)
+			tt.Frame()
+			logo, ok := tt.Find("Cloudy")
+			search, found := tt.Find("搜索")
+			page, there := tt.Find("为你推荐")
+			if !ok || !found || !there {
+				t.Fatalf("%q, %d: logo %v, search field %v, page %v", size.id, width, ok, found, there)
+			}
+			if d := logo.Y + logo.H/2 - search.Y - search.H/2; d < -1 || d > 1 {
+				t.Errorf("%q, %d: logo %v is not level with the search field %v", size.id, width, logo, search)
+			}
+			if logo.X != page.X+10 || search.X < logo.X+logo.W || search.W < 60 || search.X+search.W > page.X+page.W || search.Y+search.H > page.Y {
+				t.Errorf("%q, %d: logo %v, search field %v, page %v", size.id, width, logo, search, page)
+			}
 		}
 	}
 }
