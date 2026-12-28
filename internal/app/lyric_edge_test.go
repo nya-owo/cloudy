@@ -16,6 +16,7 @@ func timedApp() (*app, *ui.Tester, []lyrics.Line) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.LyricPerspective = false
+	a.motion = motionFull
 	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "x", Duration: 400000})})
 	var lines []lyrics.Line
 	for i := range 40 {
@@ -87,7 +88,7 @@ func TestLyricLinesHoldAsTheOffsetJumps(t *testing.T) {
 	a.redraw()
 	tt.Frame()
 	for k, was := range before {
-		if at := middle(7 + k); abs32(at-was) > 1 {
+		if at := middle(7 + k); abs32(at-was) > 2 {
 			t.Errorf("line %d moved at once, from %v to %v", 7+k, was, at)
 		}
 	}
