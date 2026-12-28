@@ -200,7 +200,7 @@ func TestPageGalleryDeleteFrames(t *testing.T) {
 		a.motion = motionFull
 		tmp := t.TempDir()
 		var items []pageImageItem
-		for _, name := range []string{"backdrops.jpg", "cover-colors.jpg", "settings.jpg", "backdrops.jpg"} {
+		for _, name := range []string{"desktop.jpg", "settings.jpg", "desktop.jpg", "settings.jpg"} {
 			src, _ := filepath.Abs(filepath.Join("..", "..", "docs", "media", name))
 			b, _ := os.ReadFile(src)
 			p := filepath.Join(tmp, fmt.Sprintf("%s-%d.jpg", pageImageName, len(items)))
