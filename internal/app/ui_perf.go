@@ -14,9 +14,8 @@ import (
 
 // 性能面板 is a line of readings in the empty part of the title bar, which a
 // press grows into a pane: how the app does in words first, then a minute of
-// frames, the memory, and a report to copy. It stays out, over the pages and
-// Now Playing, until pressed again: it is for watching while the app is
-// used. It is plain, never glass, which would cost what it measures.
+// frames, the memory, and a report to copy. The line is for watching while
+// the app is used; the pane goes as a menu does, on a press outside or Esc.
 const (
 	perfLineH = 28
 	perfPaneW = 320
@@ -119,11 +118,14 @@ func (a *app) perfLayer() {
 	dot := func(size, gap float32) {
 		ui.Box().Style(square(size), s.Radius(999), s.Shrink(0), s.Margin(0, gap, 0, 0), s.Background(warn))
 	}
+	out := now(func() bool { return m.open })
 	line := ui.ButtonBase().Label("性能面板").FocusRing(false).Style(s.Position(s.Absolute), s.Right(right), s.Top(top), s.Height(perfLineH),
 		s.PaddingX(13), s.Gap(14), s.Radius(14), s.Align(s.Center), s.TextColor(text), s.FontSize(12), s.FontWeight(600), s.FontFeatures("tnum"),
 		turnColors,
 		ui.LiveOpacity(func() float32 { return (1 - smoothstep(0, 0.18, grownBy())) * (1 - calm.Get()) })).
-		PassThrough(func() bool { return m.shown.Get().mem == 0 || calm.Get() > 0.5 })
+		// Under the open pane it takes no press: the one that shuts the pane
+		// would open it again.
+		PassThrough(func() bool { return m.shown.Get().mem == 0 || calm.Get() > 0.5 || out() })
 	over := hovering(line)
 	line.Style(s.Background(ink(func(i paneInk) s.Color {
 		veil := i.hover
@@ -133,7 +135,8 @@ func (a *app) perfLayer() {
 		if dark() {
 			return veil
 		}
-		return veil.Over(a.pal.bg) // the page scrolls under it
+		// The page scrolls under it: of the page's color, half through.
+		return veil.Over(a.pageTone().Alpha(0.5))
 	})))
 	line.Style(s.Invisible(func() bool { return !fits.Get().any() || v().mem == 0 }))
 	line.Children(func() {
@@ -164,6 +167,12 @@ func (a *app) perfLayer() {
 		a.growFrom("perf", line, perfLineH/2)
 		m.open = false
 	}
+	// The pane goes with what it opened over, a page or Now Playing.
+	follow(func() bool { return a.nowPlaying }, func(_, _ bool) {
+		if m.open {
+			shut()
+		}
+	})
 
 	a.growing("perf", func() bool { return m.open }, growOpen, func(g *grown) {
 		way.Set(g.k)
@@ -180,22 +189,55 @@ func (a *app) perfLayer() {
 				}
 				return r
 			},
-			guess: 340, radius: perfPaneR, solid: true, back: open, fill: now(func() s.Color {
-				if a.npAt() > 0.5 {
-					return a.paneOverDark()
-				}
-				return a.pal.pane
-			}),
+			guess: 340, radius: perfPaneR, solid: true, fill: now(a.perfPlate), back: open,
 		}, func(body ui.Element) {
 			body.Style(s.Padding(18, perfPadX, perfPadX, perfPadX), s.TextColor(text), s.FontSize(13), s.FontFeatures("tnum"))
 			body.Children(func() { a.perfBody(m, text, muted, warn, dot, shut) })
 		})
+		edge := func() s.Color {
+			if night() {
+				return white.Alpha(0.12)
+			}
+			return s.RGBA(0, 0, 0, 0.06)
+		}
+		pane.Style(s.BorderWidth(0.5), s.BorderColor(edge))
 		pane.Label("性能面板").Children(func() {
 			b := iconButton(iconUp, 14, muted, "收起性能面板")
 			b.Style(s.Position(s.Absolute), s.Right(12), s.Top(17), ui.LiveOpacity(func() float32 { return smoothstep(0.3, 0.8, grownBy()) }))
 			b.OnClick(shut).IgnoreInput(func() bool { return !g.open() })
 		})
+		pane.OnPressOutside(func() {
+			if g.open() {
+				shut()
+			}
+		})
+		escapes(pane, g.open, shut)
 	})
+}
+
+// perfPlate is the pane's color: that of what it lies over, with the cover's
+// or the listener's picture's in it, for its words to read. In the dark it is
+// the calendar's, which it opens over. Glass would do as much, and cost some
+// of what the pane measures.
+func (a *app) perfPlate() s.Color {
+	plate := func(art *artwork, tone s.Color) s.Color {
+		deep, rich, _ := deckColors(art, tone)
+		return deep.Mix(rich, 0.6)
+	}
+	if a.npAt() > 0.5 {
+		if art := a.npArt; art != nil && len(art.palette) > 0 {
+			return plate(art, art.palette[0].Mix(s.RGB(0, 0, 0), 0.6))
+		}
+		return a.paneOverDark()
+	}
+	switch tone := a.pageTone(); {
+	case tone == a.pal.bg:
+		return a.pal.pane
+	case a.pal.dark:
+		return plate(a.pageGlass.shown, tone)
+	default:
+		return tone.Mix(a.pal.pane, 0.5)
+	}
 }
 
 // perfBody is what the pane holds. It is as tall whatever it says.

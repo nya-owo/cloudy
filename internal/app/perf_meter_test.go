@@ -145,6 +145,55 @@ func TestPerfFastDisplay(t *testing.T) {
 	}
 }
 
+// The pane goes on a press outside and on Esc, which leaves Now Playing
+// under it open; and a press where the line is only shuts it.
+func TestPerfPaneShuts(t *testing.T) {
+	for _, np := range []bool{false, true} {
+		a := perfTestApp()
+		a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "宝船", Duration: 200000})})
+		a.pl.SetLyrics(nil)
+		a.nowPlaying = np
+		tt := ui.NewTester(a.view, 880, 780)
+		settle(tt)
+		at := time.Now()
+		a.meter.from = at
+		perfSecondOf(a.meter, &at, 60, 5*perfMs, perfJumped{}, "")
+		settle(tt)
+		line, _ := tt.Find("性能面板")
+		p := ui.Point{X: line.X + line.W/2, Y: line.Y + line.H/2}
+		for name, shut := range map[string]func(){
+			"a press outside": func() { tt.ClickAt(ui.Point{X: 300, Y: 760}) },
+			"Esc":             func() { tt.Key(0, ui.KeyEscape) },
+		} {
+			tt.ClickAt(p)
+			settle(tt)
+			settle(tt)
+			if !a.meter.open {
+				t.Fatalf("now playing %v: did not open", np)
+			}
+			shut()
+			settle(tt)
+			if a.meter.open {
+				t.Errorf("now playing %v: %s left it open", np, name)
+			}
+			if a.nowPlaying != np {
+				t.Errorf("now playing %v: %s went through to what is under it", np, name)
+			}
+			settle(tt)
+		}
+		if np {
+			tt.ClickAt(p)
+			settle(tt)
+			settle(tt)
+			tt.ClickAt(p)
+			settle(tt)
+			if a.meter.open {
+				t.Error("under it, the line opened it again")
+			}
+		}
+	}
+}
+
 func perfTestApp() *app {
 	a := newTestApp()
 	accentHome(a)
@@ -153,8 +202,7 @@ func perfTestApp() *app {
 	return a
 }
 
-// The line opens the pane, which stays over a click beside it, and Esc has
-// nothing to do with it; the chevron shuts it. The report names no song.
+// The line opens the pane and the chevron shuts it. The report names no song.
 func TestPerfPane(t *testing.T) {
 	a := perfTestApp()
 	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "秘密歌名", Duration: 200000})})
