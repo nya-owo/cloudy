@@ -253,6 +253,7 @@ type app struct {
 	// sweepPosFixed is where the music is, for lyricNow, in tests without a player.
 	sweepPosFixed time.Duration
 	queueAt       int           // the row of the queue pane last scrolled to, -1 while it is hidden
+	meter         *perfMeter    // 性能面板 (perf_meter.go); use perfOf
 	more          moreState     // what 1.2.13's additions keep (more_state.go)
 	loginKnown    *bool         // whether the app starts at login, once asked
 	sideDragging  bool          // the sidebar's edge is being dragged
@@ -527,7 +528,12 @@ func Run() error {
 	a.useUpdater()
 	ready := make(chan struct{})
 	diag.Start(mygo.App.Version())
-	a.perf = &perfLog{}
+	a.perf = &perfLog{graphics: func() ui.GraphicsMemory {
+		if a.wc == nil {
+			return ui.GraphicsMemory{}
+		}
+		return a.wc.GraphicsMemory()
+	}}
 	go func() {
 		migrateRecords()
 		close(ready)

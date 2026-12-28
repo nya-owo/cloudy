@@ -125,7 +125,7 @@ func (a *app) watchQuiet() {
 		mygo.RunOnMain(func() { a.releaseAfter(0, 0) })
 		for range time.Tick(quietEvery) {
 			raiseLimit()
-			a.perf.look()
+			mygo.RunOnMain(a.perf.look)
 			if reclaimable() >= quietWorth {
 				mygo.RunOnMain(a.quietCheck)
 			}

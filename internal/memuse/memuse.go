@@ -9,6 +9,9 @@ type Use struct {
 	// Private is what the app alone holds in memory, the number the
 	// system's own monitor shows: Task Manager, Activity Monitor.
 	Private uint64
+	// Shared is that Private counts what the app shares with others too, as
+	// on a Windows that doesn't tell them apart: more than Task Manager's.
+	Shared bool
 	// Commit is what the system promised the app, in memory or not; 0
 	// where the system doesn't say. Taking pages out of memory lowers
 	// Private and leaves this.
@@ -29,7 +32,7 @@ func (u Use) Total() uint64 {
 // Read reads it now.
 func Read() Use {
 	var u Use
-	u.Private, u.Commit = process()
+	u.Private, u.Commit, u.Shared = process()
 	s := []metrics.Sample{
 		{Name: "/memory/classes/total:bytes"},
 		{Name: "/memory/classes/heap/released:bytes"},

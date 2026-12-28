@@ -19,7 +19,7 @@ type counters struct {
 	sharedCommit                    uint64
 }
 
-func process() (private, commit uint64) {
+func process() (private, commit uint64, shared bool) {
 	var c counters
 	read := func(size uintptr) bool {
 		c.size = uint32(size)
@@ -27,12 +27,12 @@ func process() (private, commit uint64) {
 		return ok != 0
 	}
 	if read(unsafe.Sizeof(c)) {
-		return uint64(c.privateWorkingSet), uint64(c.private)
+		return uint64(c.privateWorkingSet), uint64(c.private), false
 	}
 	// Before the updates of September 2023 Windows doesn't know the last
 	// two: the working set, with what it shares, is the nearest.
 	if read(unsafe.Offsetof(c.privateWorkingSet)) {
-		return uint64(c.workingSet), uint64(c.private)
+		return uint64(c.workingSet), uint64(c.private), true
 	}
-	return 0, 0
+	return 0, 0, false
 }

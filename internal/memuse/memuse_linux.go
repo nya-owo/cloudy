@@ -6,12 +6,13 @@ import (
 	"strings"
 )
 
-func process() (private, commit uint64) {
+func process() (private, commit uint64, shared bool) {
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
-		return 0, 0
+		return 0, 0, false
 	}
-	return parseStatus(string(b))
+	private, commit = parseStatus(string(b))
+	return private, commit, false
 }
 
 // parseStatus reads the app's own memory out of /proc/self/status, and that

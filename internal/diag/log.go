@@ -59,6 +59,9 @@ func Path() string {
 	return diag.sync()
 }
 
+// PerfPath is where perf.log is, or "" before Start.
+func PerfPath() string { return perf.sync() }
+
 // Note adds a line to cloudy.log, if it is open.
 func Note(format string, args ...any) { diag.note(format, args...) }
 

@@ -310,6 +310,8 @@ type settings struct {
 	// start on, for the PCs whose drivers or overlays garble the picture
 	// (Windows, #306).
 	CompatDisplay bool `json:"compatDisplay,omitempty"`
+	// PerfPane shows 性能面板 in the title bar.
+	PerfPane bool `json:"perfPane,omitempty"`
 	// MiniX and MiniY are where the mini window was left.
 	MiniX int `json:"miniX,omitempty"`
 	MiniY int `json:"miniY,omitempty"`

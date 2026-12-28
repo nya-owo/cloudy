@@ -162,6 +162,7 @@ func (a *app) view() {
 		})
 		a.coverFlightView()
 		a.nowPlayingLayer()
+		when(func() bool { return a.settings.PerfPane }, a.perfLayer)
 		a.splash()
 		follow(func() bool { return a.pal.dark }, func(dark, _ bool) { a.syncAppIcon(dark) })
 	})

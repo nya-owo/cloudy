@@ -187,6 +187,7 @@ type growSpec struct {
 	// solid has the pane be of the window's color, not glass, for one over
 	// another pane, whose rows would read through a light glass.
 	solid bool
+	fill  func() s.Color // a solid pane's color, if not the window's
 	// easeH eases the pane's height as its content's changes, for a pane
 	// with no height of its own.
 	easeH bool
@@ -263,7 +264,11 @@ func (a *app) growPane(g *grown, sp growSpec, fill func(body ui.Element)) ui.Ele
 		// the button closes it, or mutes, rather than land on glass.
 		PassThrough(func() bool { return g.k.Get() < 0.5 })
 	if sp.solid {
-		covers(shape).Style(paneShade, s.Background(now(func() s.Color { return a.pal.bg })))
+		fill := sp.fill
+		if fill == nil {
+			fill = now(func() s.Color { return a.pal.bg })
+		}
+		covers(shape).Style(paneShade, s.Background(fill))
 	} else {
 		a.paneGrowing(shape, sp.onDark, func() float32 { r := full(); return min(r.W, r.H) })
 	}
