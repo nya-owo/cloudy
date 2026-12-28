@@ -271,3 +271,44 @@ func TestPerfFrames(t *testing.T) {
 		save("pane")
 	}
 }
+
+// Pressed again while it shuts, the line opens the pane again, wherever it
+// has got to: over the line, as on a page, or under it, as in a narrow Now
+// Playing.
+func TestPerfPaneTurnsBack(t *testing.T) {
+	for _, np := range []bool{false, true} {
+		for _, after := range []time.Duration{20, 60, 100, 140, 180, 220, 260, 320, 400} {
+			a := perfTestApp()
+			a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "宝船", Duration: 200000})})
+			a.pl.SetLyrics(nil)
+			a.nowPlaying = np
+			w := float32(1180)
+			if np {
+				w = 880
+			}
+			tt := ui.NewTester(a.view, w, 780)
+			settle(tt)
+			at := time.Now()
+			a.meter.from = at
+			perfSecondOf(a.meter, &at, 60, 5*perfMs, perfJumped{}, "")
+			settle(tt)
+			line, _ := tt.Find("性能面板")
+			p := ui.Point{X: line.X + line.W/2, Y: line.Y + line.H/2}
+			tt.ClickAt(p)
+			settle(tt)
+			settle(tt)
+			if err := tt.Click("收起性能面板"); err != nil {
+				t.Fatal(err)
+			}
+			for d := time.Duration(0); d < after; d += 20 {
+				tt.Frame()
+				tt.Advance(20 * perfMs)
+			}
+			tt.Frame()
+			tt.ClickAt(p)
+			if !a.meter.open {
+				t.Errorf("now playing %v: %v ms into shutting, a press did not open it", np, int(after))
+			}
+		}
+	}
+}

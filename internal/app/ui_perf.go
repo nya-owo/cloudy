@@ -153,11 +153,12 @@ func (a *app) perfLayer() {
 		ui.Show(func() bool { return fits.Get().slow }, func() { item("慢帧", just(true), func() string { return fmt.Sprint(v().slow) }) })
 		ui.Icon(iconDown).Style(square(12), s.TextColor(muted), s.Shrink(0))
 	})
-	line.OnClick(func() {
+	open := func() {
 		a.growFrom("perf", line, perfLineH/2)
 		m.open, m.out = true, true
 		m.show()
-	})
+	}
+	line.OnClick(open)
 	shut := func() {
 		// Back into the line as wide as it is by now.
 		a.growFrom("perf", line, perfLineH/2)
@@ -179,7 +180,7 @@ func (a *app) perfLayer() {
 				}
 				return r
 			},
-			guess: 340, radius: perfPaneR, solid: true, fill: now(func() s.Color {
+			guess: 340, radius: perfPaneR, solid: true, back: open, fill: now(func() s.Color {
 				if a.npAt() > 0.5 {
 					return a.paneOverDark()
 				}
@@ -192,7 +193,7 @@ func (a *app) perfLayer() {
 		pane.Label("性能面板").Children(func() {
 			b := iconButton(iconUp, 14, muted, "收起性能面板")
 			b.Style(s.Position(s.Absolute), s.Right(12), s.Top(17), ui.LiveOpacity(func() float32 { return smoothstep(0.3, 0.8, grownBy()) }))
-			b.OnClick(shut)
+			b.OnClick(shut).IgnoreInput(func() bool { return !g.open() })
 		})
 	})
 }
