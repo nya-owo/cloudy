@@ -24,14 +24,14 @@ var tbCentered = []tbPart{
 var tbBar1440 = tbRect{0, 1368, 2560, 1440}
 
 // tbFound is what find finds of a taskbar at 150%.
-func tbFound(own tbRect, parts []tbPart, others ...tbRect) tbLayout {
+func tbFound(parts []tbPart, others ...tbRect) tbLayout {
 	l := tbLayout{bar: tbBar1440, dpi: 144}
-	l.find(own, tbRect{2128, 1368, 2560, 1440}, parts, others)
+	l.find(tbRect{2128, 1368, 2560, 1440}, parts, others)
 	return l
 }
 
 func TestTaskbarRoomsCentered(t *testing.T) {
-	l := tbFound(tbRect{}, tbCentered)
+	l := tbFound(tbCentered)
 	if !l.ok {
 		t.Fatal("no room found on Windows 11's taskbar")
 	}
@@ -59,7 +59,7 @@ func TestTaskbarRoomsStartInTheCorner(t *testing.T) {
 		{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{1050, 1368, 1710, 1440}},
 		{id: "SystemTrayIcon", class: "SystemTray.NormalButton", r: tbRect{2127, 1368, 2560, 1440}},
 	}
-	l := tbFound(tbRect{}, parts)
+	l := tbFound(parts)
 	want := []tbRect{{155, 1368, 1038, 1440}, {1722, 1368, 2115, 1440}}
 	if !slices.Equal(l.gaps, want) || l.left != want[0] || l.right != want[1] {
 		t.Errorf("found %v, left %v, right %v, want %v", l.gaps, l.left, l.right, want)
@@ -74,7 +74,7 @@ func TestTaskbarRoomsAlignedLeft(t *testing.T) {
 		{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{68, 1368, 1200, 1440}},
 		{id: "SystemTrayIcon", class: "SystemTray.NormalButton", r: tbRect{2127, 1368, 2560, 1440}},
 	}
-	l := tbFound(tbRect{}, parts)
+	l := tbFound(parts)
 	for _, side := range []string{"", "left", "right"} {
 		if room, left := l.roomFor(side); left || room != (tbRect{1212, 1368, 2115, 1440}) {
 			t.Errorf("%q picked %v (left %v), want the room by the tray", side, room, left)
@@ -85,7 +85,7 @@ func TestTaskbarRoomsAlignedLeft(t *testing.T) {
 // What another app has put in the taskbar takes room, though its name says
 // nothing of a button; one over all of the taskbar is its backdrop.
 func TestTaskbarRoomsLeaveOtherAppsAlone(t *testing.T) {
-	l := tbFound(tbRect{}, tbCentered, tbBar1440, tbRect{249, 1368, 400, 1440})
+	l := tbFound(tbCentered, tbBar1440, tbRect{249, 1368, 400, 1440})
 	if want := (tbRect{412, 1368, 739, 1440}); l.left != want {
 		t.Errorf("left room = %v by another app's window, want %v", l.left, want)
 	}
@@ -99,12 +99,12 @@ func TestTaskbarRoomsLeaveOtherAppsAlone(t *testing.T) {
 // button that comes in under them does.
 func TestTaskbarRoomsLeaveOwnOut(t *testing.T) {
 	own := tbRect{249, 1368, 739, 1440}
-	parts := append(append([]tbPart{}, tbCentered...), tbPart{class: "MyGoWindow", r: own}, tbPart{r: tbRect{690, 1376, 732, 1418}})
-	if l, want := tbFound(own, parts), (tbRect{249, 1368, 739, 1440}); l.left != want {
+	parts := append(append([]tbPart{}, tbCentered...), tbPart{class: "MyGoWindow", r: own, own: true}, tbPart{class: "Button", r: tbRect{690, 1376, 732, 1418}, own: true})
+	if l, want := tbFound(parts), (tbRect{249, 1368, 739, 1440}); l.left != want {
 		t.Errorf("left room = %v with the lyrics' buttons in it, want %v", l.left, want)
 	}
 	parts = append(parts, tbPart{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{673, 1368, 739, 1440}})
-	if l, want := tbFound(own, parts), (tbRect{249, 1368, 661, 1440}); l.left != want {
+	if l, want := tbFound(parts), (tbRect{249, 1368, 661, 1440}); l.left != want {
 		t.Errorf("left room = %v with an app's button come under the lyrics, want %v", l.left, want)
 	}
 }
@@ -119,7 +119,7 @@ func TestTaskbarRoomsByTray(t *testing.T) {
 		{r: tbRect{108, 1040, 168, 1080}},
 	}
 	l := tbLayout{bar: tbRect{0, 1040, 1920, 1080}, dpi: 96}
-	l.find(tbRect{}, tbRect{1700, 1040, 1920, 1080}, parts, nil)
+	l.find(tbRect{1700, 1040, 1920, 1080}, parts, nil)
 	if !l.ok || l.left != (tbRect{}) {
 		t.Fatalf("ok %v, left %v: want the tray's side alone", l.ok, l.left)
 	}
@@ -127,9 +127,35 @@ func TestTaskbarRoomsByTray(t *testing.T) {
 		t.Errorf("right room = %v, want %v", l.right, want)
 	}
 	other := tbLayout{bar: l.bar, dpi: 96}
-	other.find(tbRect{}, tbRect{1700, 1040, 1920, 1080}, parts, []tbRect{{1500, 1040, 1700, 1080}})
+	other.find(tbRect{1700, 1040, 1920, 1080}, parts, []tbRect{{1500, 1040, 1700, 1080}})
 	if want := (tbRect{176, 1040, 1492, 1080}); other.right != want {
 		t.Errorf("right room = %v by another app's window, want %v", other.right, want)
+	}
+}
+
+// On Windows 10 too the lyrics take none of their own room, though UI
+// Automation puts them a pixel left of where they are: they hid and came back
+// every 10 s. The sizes are the listener's, at 150% (#865). An app's button
+// that comes in under them does take some.
+func TestTaskbarRoomsByTrayLeaveOwnOut(t *testing.T) {
+	parts := []tbPart{
+		{class: "Start", r: tbRect{0, 1540, 72, 1600}},
+		{r: tbRect{1051, 1540, 1123, 1600}},
+		{class: "MyGoWindow", r: tbRect{1661, 1540, 2121, 1600}, own: true},
+		{r: tbRect{1661, 1540, 2121, 1600}, own: true},
+	}
+	for _, c := range []struct {
+		parts []tbPart
+		want  tbRect
+	}{
+		{parts, tbRect{1135, 1540, 2122, 1600}},
+		{append(parts, tbPart{r: tbRect{1680, 1540, 1752, 1600}}), tbRect{1764, 1540, 2122, 1600}},
+	} {
+		l := tbLayout{bar: tbRect{0, 1540, 2560, 1600}, dpi: 144}
+		l.find(tbRect{2134, 1540, 2560, 1600}, c.parts, nil)
+		if l.right != c.want {
+			t.Errorf("right room = %v, want %v", l.right, c.want)
+		}
 	}
 }
 
@@ -137,7 +163,7 @@ func TestTaskbarRoomsByTray(t *testing.T) {
 // narrower against its end, and go over the apps' buttons to the next one.
 func TestTaskbarDragged(t *testing.T) {
 	apps := tbPart{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{1017, 1368, 1743, 1440}}
-	l := tbFound(tbRect{}, append([]tbPart{apps}, tbCentered...)) // gaps 249..739 and 1821..2115
+	l := tbFound(append([]tbPart{apps}, tbCentered...)) // gaps 249..739 and 1821..2115
 	for _, c := range []struct {
 		name          string
 		pointer, w    int32 // held 20 from their left end

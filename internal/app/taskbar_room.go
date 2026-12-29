@@ -20,6 +20,7 @@ func tbPx(dip float32, dpi int) int32 { return int32(dip*float32(dpi)/96 + 0.5) 
 type tbPart struct {
 	id, class string
 	r         tbRect
+	own       bool // of Cloudy itself: the lyrics' window, or what is in it
 }
 
 // tbLayout is what a look at the taskbar found: the taskbar, its scale,
@@ -128,12 +129,14 @@ func (l tbLayout) dragged(pointer, grab, w int32) tbSpot {
 // its parts: what is between those that take some, less a little kept clear
 // by each. Its buttons take room (a part whose class says it is a button, the
 // tray's icons), and others, the windows of other apps in it; what holds them,
-// as the frame, takes none. own is the lyrics' own window, which is in the
-// taskbar's tree too, and takes none; tray is the tray's window.
-func (l *tbLayout) find(own, tray tbRect, parts []tbPart, others []tbRect) {
+// as the frame, takes none, nor do the lyrics' own parts, which are in the
+// taskbar's tree too. They are told by their process, not by where they are:
+// that is a pixel off at some scales, and the lyrics on Windows 10 then took
+// their own room, hid, and came back every 10 s (#865). tray is
+// the tray's window.
+func (l *tbLayout) find(tray tbRect, parts []tbPart, others []tbRect) {
 	bar, pad, least := l.bar, tbPx(8, l.dpi), tbPx(tbMinW, l.dpi)
 	inBar := func(r tbRect) bool { return r.w() > 0 && r.h() > 0 && r.R > bar.L && r.L < bar.R }
-	inOwn := func(r tbRect) bool { return r.L >= own.L && r.R <= own.R && r.T >= own.T && r.B <= own.B }
 	var taken []tbRect
 	if inBar(tray) {
 		taken = append(taken, tray) // whole: what is between its icons is its own
@@ -147,9 +150,7 @@ func (l *tbLayout) find(own, tray tbRect, parts []tbPart, others []tbRect) {
 	var start, apps int32 = -1, -1 // where Start is, and the first app's button
 	for _, p := range parts {
 		button := strings.Contains(p.class, "Button") || p.id == "SystemTrayIcon"
-		// The lyrics' own parts have no class: one told by where it is would
-		// hide an app's button that comes in under them.
-		if !button || strings.HasPrefix(p.class, "MyGo") || !inBar(p.r) {
+		if !button || p.own || !inBar(p.r) {
 			continue
 		}
 		taken = append(taken, p.r)
@@ -168,7 +169,7 @@ func (l *tbLayout) find(own, tray tbRect, parts []tbPart, others []tbRect) {
 		}
 		before := bar.L
 		for _, p := range parts {
-			if r := p.r; r.w() > 0 && r.w() < bar.w()/4 && r.h() > 0 && r.R <= tray.L && !inOwn(r) && !strings.HasPrefix(p.class, "MyGo") {
+			if r := p.r; !p.own && r.w() > 0 && r.w() < bar.w()/4 && r.h() > 0 && r.R <= tray.L {
 				before = max(before, r.R)
 			}
 		}

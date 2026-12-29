@@ -3,7 +3,6 @@ package app
 import (
 	"os"
 	"runtime"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -34,7 +33,7 @@ var (
 	procSetWindowPosTb     = user32.NewProc("SetWindowPos")
 	procSetWindowRgnTb     = user32.NewProc("SetWindowRgn")
 	procCreateRectRgnTb    = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateRectRgn")
-	procFindWindowTb       = user32.NewProc("FindWindowW")
+	procGetShellWindowTb   = user32.NewProc("GetShellWindow")
 	procFindWindowExTb     = user32.NewProc("FindWindowExW")
 	procGetDpiForWindowTb  = user32.NewProc("GetDpiForWindow")
 	procGetParentTb        = user32.NewProc("GetParent")
@@ -224,9 +223,25 @@ func tbButtonWindow(hwnd uintptr) bool {
 	return ex&0x80 == 0 // WS_EX_TOOLWINDOW
 }
 
-// tbBar returns the taskbar and its rectangle.
+// tbProcess is the process of the window hwnd.
+func tbProcess(hwnd uintptr) (pid uint32) {
+	procWindowProcessTb.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	return pid
+}
+
+// tbBar returns the taskbar and its rectangle: the shell's own. Other apps
+// have hidden windows of its class, to hear what is told to the tray, and
+// theirs may be found first.
 func tbBar() (tbRect, uintptr) {
-	h, _, _ := procFindWindowTb.Call(uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("Shell_TrayWnd"))), 0)
+	desktop, _, _ := procGetShellWindowTb.Call()
+	shell := tbProcess(desktop)
+	var h uintptr
+	for range 16 {
+		h, _, _ = procFindWindowExTb.Call(0, h, uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr("Shell_TrayWnd"))), 0)
+		if h == 0 || tbProcess(h) == shell {
+			break
+		}
+	}
 	var r tbRect
 	if h != 0 {
 		procGetWindowRect.Call(h, uintptr(unsafe.Pointer(&r)))
@@ -252,13 +267,15 @@ const (
 	uiaCreateTrueCond     = 21 // IUIAutomation
 	uiaCacheAddProperty   = 3  // IUIAutomationCacheRequest
 	uiaFindAllBuildCache  = 8  // IUIAutomationElement
-	uiaCachedAutomationID = 61 // IUIAutomationElement
+	uiaCachedProcessID    = 52 // IUIAutomationElement
+	uiaCachedAutomationID = 61
 	uiaCachedClassName    = 62
 	uiaCachedBounds       = 75
 	uiaArrayLength        = 3 // IUIAutomationElementArray
 	uiaArrayElement       = 4
 
 	uiaBoundsProp       = 30001
+	uiaProcessIDProp    = 30002
 	uiaAutomationIDProp = 30011
 	uiaClassNameProp    = 30012
 	treeScopeDescendant = 4
@@ -299,7 +316,7 @@ func newTbAutomation() *tbAutomation {
 	u.auto.call(uiaCreateTrueCond, uintptr(unsafe.Pointer(&u.cond)))
 	u.auto.call(uiaCreateCacheRequest, uintptr(unsafe.Pointer(&u.req)))
 	if u.req != nil {
-		for _, p := range []uintptr{uiaBoundsProp, uiaAutomationIDProp, uiaClassNameProp} {
+		for _, p := range []uintptr{uiaBoundsProp, uiaProcessIDProp, uiaAutomationIDProp, uiaClassNameProp} {
 			u.req.call(uiaCacheAddProperty, p)
 		}
 	}
@@ -338,7 +355,7 @@ func (u *tbAutomation) scan() tbLayout {
 	defer arr.release()
 	var n int32
 	arr.call(uiaArrayLength, uintptr(unsafe.Pointer(&n)))
-	parts := make([]tbPart, 0, n)
+	parts, self := make([]tbPart, 0, n), int32(os.Getpid())
 	for i := int32(0); i < n; i++ {
 		var e *tbCom
 		arr.call(uiaArrayElement, uintptr(i), uintptr(unsafe.Pointer(&e)))
@@ -346,47 +363,24 @@ func (u *tbAutomation) scan() tbLayout {
 			continue
 		}
 		var id, cls *uint16
+		var pid int32
 		var r tbRect
+		e.call(uiaCachedProcessID, uintptr(unsafe.Pointer(&pid)))
 		e.call(uiaCachedAutomationID, uintptr(unsafe.Pointer(&id)))
 		e.call(uiaCachedClassName, uintptr(unsafe.Pointer(&cls)))
 		e.call(uiaCachedBounds, uintptr(unsafe.Pointer(&r)))
-		parts = append(parts, tbPart{id: tbBSTR(id), class: tbBSTR(cls), r: r})
+		parts = append(parts, tbPart{id: tbBSTR(id), class: tbBSTR(cls), r: r, own: pid == self})
 		e.release()
 	}
-	l.find(tbOwn(), tbTray(taskbar), parts, tbOthers(taskbar))
+	l.find(tbTray(taskbar), parts, tbOthers(taskbar))
 	return l
-}
-
-// tbOwnRect is where the lyrics' window is on the screen, for the scanner
-// to leave out of what takes room: set on the main thread, read on the
-// scanner's.
-var (
-	tbOwnMu   sync.Mutex
-	tbOwnRect tbRect
-)
-
-func tbSetOwn(r tbRect) {
-	tbOwnMu.Lock()
-	tbOwnRect = r
-	tbOwnMu.Unlock()
-}
-
-func tbOwn() tbRect {
-	tbOwnMu.Lock()
-	defer tbOwnMu.Unlock()
-	return tbOwnRect
 }
 
 // tbOthers returns where other apps have put windows of their own in the
 // taskbar, as a battery's or a network monitor's: UI Automation tells of them
 // by names of their own, or not at all.
 func tbOthers(taskbar uintptr) []tbRect {
-	process := func(hwnd uintptr) uint32 {
-		var pid uint32
-		procWindowProcessTb.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-		return pid
-	}
-	shell, own := process(taskbar), uint32(os.Getpid())
+	shell, own := tbProcess(taskbar), uint32(os.Getpid())
 	var out []tbRect
 	var after uintptr
 	for range 64 {
@@ -394,7 +388,7 @@ func tbOthers(taskbar uintptr) []tbRect {
 		if after == 0 {
 			break
 		}
-		if pid := process(after); pid == shell || pid == own || pid == 0 {
+		if pid := tbProcess(after); pid == shell || pid == own || pid == 0 {
 			continue
 		}
 		if v, _, _ := procIsWindowVisible.Call(after); v == 0 {

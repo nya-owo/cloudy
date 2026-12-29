@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -52,6 +53,35 @@ func TestTaskbarLyricsView(t *testing.T) {
 		if opened != i+1 {
 			t.Errorf("a right click on %s did not open the menu", on)
 		}
+	}
+}
+
+// They stay in the taskbar while nothing plays: with the song as it is paused,
+// with Cloudy's name as there is none, and their buttons do no harm.
+func TestTaskbarLyricsNothingPlays(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	tt := ui.NewTester(a.tbView, tbMaxW, 48)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if name := mygo.App.Name(); !tt.HasText(name) {
+		t.Errorf("with no song it shows %q, want %q", tt.Texts(), name)
+	}
+	if err := tt.Hover("打开 Cloudy"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	for _, on := range []string{"上一首", "下一首"} {
+		if err := tt.Click(on); err != nil {
+			t.Error(err)
+		}
+	}
+	a.pl.Cue([]music.Track{fixtureTrack(7, music.Track{Name: "宝船", Duration: 200000})})
+	a.tb.live.changed()
+	a.redraw()
+	tt.Advance(time.Second)
+	if a.pl.Playing() || !tt.HasText("宝船") {
+		t.Errorf("paused it shows %q", tt.Texts())
 	}
 }
 
