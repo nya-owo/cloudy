@@ -281,11 +281,6 @@ func (a *app) nowPlayingBody(v *npView) {
 		}
 	})
 	a.npTopButtons(v.controls, groupClose)
-	when(func() bool { return v.pane() != paneWall }, func() {
-		a.npTabsRow(v, v.controls, func() {
-			when(func() bool { return v.pane() == paneStage }, a.stageStyleButton)
-		})
-	})
 	by(func() int {
 		switch v.pane() {
 		case paneStage:
@@ -318,6 +313,9 @@ func (a *app) nowPlayingBody(v *npView) {
 			a.npBesides(v)
 		}
 	})
+	// Keep one strip over every layout, so its selection can travel both
+	// ways across the wall too, even when interrupted by another choice.
+	a.npTabsRow(v)
 }
 
 // npHeights is how tall what is in the cover's column came out, awake: what
@@ -768,19 +766,19 @@ func (a *app) npControls(v *npView) []ui.Element {
 	return []ui.Element{times, controls, volume}
 }
 
-// npTabsRow is the row of Now Playing's tabs, in the same place for every
-// pane, so that they stay put going from one to another: at the top, level
-// with the cover's left. It shows while shown holds, and fades away calm, as
-// the rest does; more follows the tabs in it.
-func (a *app) npTabsRow(v *npView, shown func() bool, more func()) {
-	in := easedOn(shown, npRevealing)
+// npTabsRow stays level with the cover's left. While searching the wall,
+// the field and tabs stay even when the pointer leaves the window.
+func (a *app) npTabsRow(v *npView) {
+	wall := func() bool { return v.pane() == paneWall }
+	in := easedOn(func() bool { return v.controls() || wall() && a.wallState.find.open }, npRevealing)
 	gone := func() float32 { return npCalmFade(v.calm()) }
 	row := ui.Row().Style(s.Position(s.Absolute), s.Top(topBar()), s.Left(func() float32 { return npSideX(v.w()) }),
 		s.Height(npTabsHeight), s.Gap(6), s.Align(s.Center), ui.LiveOpacity(func() float32 { return in.Get() * (1 - gone()) })).
 		IgnoreInput(func() bool { return a.npLetsThrough(v.calm()) })
 	row.Children(func() {
 		a.paneTabs(v, row)
-		more()
+		when(func() bool { return v.pane() == paneStage }, a.stageStyleButton)
+		when(wall, a.wallFindField)
 	})
 }
 
@@ -844,7 +842,10 @@ func (a *app) npTabs() []npTab {
 // paneTabs fills row with the tabs of Now Playing, a pill sliding under them
 // to the one chosen.
 func (a *app) paneTabs(v *npView, row ui.Element) {
-	move := ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.12}}
+	move := growOpen
+	if a.motion == motionLite {
+		move = motionFast
+	}
 	x, w, h := ui.NewAnimated(0, move), ui.NewAnimated(0, move), float32(0)
 	// Drawn on the row, under the tabs: over them, it would bend their words.
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -881,7 +882,7 @@ func (a *app) paneTabs(v *npView, row ui.Element) {
 			return // not laid out yet
 		}
 		b, r := tabs[at.pane].LayoutBounds(), row.LayoutBounds()
-		if h = b.H; w.Peek() == 0 {
+		if h = b.H; w.Peek() == 0 || a.motion == motionOff {
 			x.Jump(b.X - r.X)
 			w.Jump(b.W)
 			return

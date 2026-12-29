@@ -49,6 +49,23 @@ func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
 	return r
 }
 
+// Switching into or out of the wall used to replace the whole tab strip,
+// losing both the moving selection and the tab the keyboard was on.
+func TestWallTabKeepsFocus(t *testing.T) {
+	a, tt := wallApp(t, 4, 0)
+	tt.MoveTo(ui.Point{X: 150, Y: 60})
+	for _, want := range []npTab{{paneQueue, "待播清单"}, {paneWall, "选歌"}, {paneLyrics, "歌词"}} {
+		if err := tt.Focus(want.label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if a.npPane != want.pane || !tt.Focused(want.label) {
+			t.Fatalf("chose %s: pane %d, focused %v", want.label, a.npPane, tt.Focused(want.label))
+		}
+	}
+}
+
 // A click on a cover plays its song; a drag that starts on one moves the
 // wall and plays nothing.
 func TestWallPlaysTheCoverClicked(t *testing.T) {

@@ -109,8 +109,6 @@ func (a *app) wallPane(v *npView) {
 	a.wall(wallY, v.w, func() float32 { return v.h() - wallY() }, frost, foot, frost)
 	a.wallSong(top, songH)
 	a.wallBar(v.accent)
-	// Searching, they show with the pointer out of the window too.
-	a.npTabsRow(v, func() bool { return v.controls() || a.wallState.find.open }, a.wallFindField)
 }
 
 // wallSong is the song playing, over the wall: its cover, which breathes
