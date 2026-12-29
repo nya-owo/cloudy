@@ -322,6 +322,7 @@ type popSpec struct {
 	gap           float32
 	width, radius float32
 	height        func() float32 // nil, as tall as what it holds
+	minDrop       float32        // scrollable select: stay below while at least this much fits
 	guess         float32
 	onDark, easeH bool
 	opening       ui.Animation // growOpen, if left zero
@@ -352,14 +353,27 @@ func (a *app) pop(sp popSpec, fill func(body ui.Element, g *grown)) {
 					r.H = sp.height()
 				}
 				under, over := at.Y+at.H+sp.gap, at.Y-sp.gap-r.H
+				roomBelow, roomAbove := max(win.Height-edge-under, 0), max(at.Y-sp.gap-edge, 0)
 				if !chosen {
 					// The side is chosen once, as it opens.
 					if above {
 						above = over >= edge || under+r.H > win.Height-edge
+					} else if sp.minDrop > 0 {
+						// Scrollable selects decide direction purely from viewport room,
+						// never option count, so adjacent selects stay consistent.
+						above = roomBelow < sp.minDrop && roomAbove > roomBelow
 					} else {
 						above = under+r.H > win.Height-edge && over > win.Height-under-r.H
 					}
 					chosen = r.H > 0
+				}
+				if sp.minDrop > 0 {
+					if above {
+						r.H = min(r.H, roomAbove)
+					} else {
+						r.H = min(r.H, roomBelow)
+					}
+					over = at.Y - sp.gap - r.H
 				}
 				if r.Y = under; above {
 					r.Y = over
