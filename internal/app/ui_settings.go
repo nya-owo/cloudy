@@ -365,9 +365,8 @@ type rowOpens struct {
 	name    func() string // what it is called, as 管理台历内容
 	open    func() bool
 	toggle  func()
-	hovered func() bool       // whether the pointer is over it
-	lit     *ui.AnimatedColor // its light under the pointer
-	row     ui.Element        // the row itself, for what it opens to grow out of
+	hovered func() bool // whether the pointer is over it
+	row     ui.Element  // the row itself, for what it opens to grow out of
 }
 
 func (k *settingsKit) match(texts ...string) bool {
@@ -431,16 +430,21 @@ func (a *app) cardColors() (fill, edge style.Color) {
 	return white.Alpha(0.6), style.RGBA(0, 0, 0, 0.07)
 }
 
+func (k *settingsKit) cardRadius() float32 {
+	if k.plain {
+		return max(14, k.radius)
+	}
+	return mainRadius
+}
+
 func (k *settingsKit) card(rows func()) {
 	n := k.rows
 	k.rows = 0
 	fill := now(func() style.Color { v, _ := k.a.cardColors(); return v })
 	edge := now(func() style.Color { _, v := k.a.cardColors(); return v })
-	card := ui.Column().Style(style.Background(fill))
-	if k.plain {
-		card.Style(style.Radius(max(14, k.radius)))
-	} else {
-		card.Style(style.Radius(20)).Style(style.BorderWidth(0.5), style.BorderColor(edge))
+	card := ui.Column().Style(style.Background(fill), style.Radius(k.cardRadius()))
+	if !k.plain {
+		card.Style(style.BorderWidth(0.5), style.BorderColor(edge))
 	}
 	card.Children(rows)
 	k.rows = n
@@ -490,11 +494,7 @@ func (k *settingsKit) rowOf(r settingRow, control func()) {
 		return
 	}
 	row := k.rowOpening(r.opens)
-	if r.opens != nil {
-		redrawn(row, func() { r.opens.lit.Get() })
-	}
-	row.Style(style.Padding(11, 20, 11, left)).Style(style.Gap(20)).Style(style.Align(style.Center)).Style(style.MinHeight(62)).Draw(func(p *ui.Painter, b ui.Rect) {
-		rowLit(p, b, r.opens)
+	row.Style(style.Padding(11, 20, 11, left)).Style(style.Gap(20)).Style(style.Align(style.Center)).Style(style.MinHeight(62)).DrawOver(func(p *ui.Painter, b ui.Rect) {
 		if !first {
 			p.Fill(ui.Rect{X: b.X + 20, Y: b.Y, W: b.W - 40, H: 1}, line, 0)
 		}
@@ -548,11 +548,7 @@ func (k *settingsKit) plainRow(r settingRow, first bool, control func()) {
 	said := r.desc != "" && r.warn
 	state := r.keep && r.desc != "" && !said
 	row := k.rowOpening(r.opens)
-	if r.opens != nil {
-		redrawn(row, func() { r.opens.lit.Get() })
-	}
-	row.Style(style.Padding(4, 12, 4, left)).Style(style.Gap(16)).Style(style.Align(style.Center)).Style(style.MinHeight(48)).Draw(func(p *ui.Painter, b ui.Rect) {
-		rowLit(p, b, r.opens)
+	row.Style(style.Padding(4, 12, 4, left)).Style(style.Gap(16)).Style(style.Align(style.Center)).Style(style.MinHeight(48)).DrawOver(func(p *ui.Painter, b ui.Rect) {
 		if !first {
 			p.Fill(ui.Rect{X: b.X + left, Y: b.Y, W: b.W - left, H: 1}, line, 0)
 		}
@@ -727,12 +723,8 @@ func (k *settingsKit) addRow(key, label string, run func()) {
 	k.rows++
 	line := ink.line.Alpha(0.75)
 	b := ui.ButtonBase().Style(style.Padding(4, 12, 4, 16)).Style(style.Gap(8)).Style(style.MinHeight(48)).Style(style.Align(style.Center)).Style(style.Justify(style.Start)).FocusRing(false).Label(label)
-	hot := hovering(b)
-	redrawn(b, func() { hot.Get() })
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		if hot.Get() {
-			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 2, W: r.W - 8, H: r.H - 4}, ink.hover, 8)
-		}
+	k.lightRow(b)
+	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if !first {
 			p.Fill(ui.Rect{X: r.X + 16, Y: r.Y, W: r.W - 16, H: 1}, line, 0)
 		}

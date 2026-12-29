@@ -658,19 +658,37 @@ func (k *settingsKit) rowOpening(o *rowOpens) ui.Element {
 	row := ui.Row()
 	if o != nil {
 		row.Role(ui.RoleDisclosure).Label(now(o.name)).Expanded(now(o.open)).FocusRing(false).OnClick(o.toggle)
-		o.row, o.hovered = row, hovering(row).Get
-		down := pressing(row)
-		o.lit = inkTo(func() style.Color {
-			if down.Get() {
-				return k.ink.press
-			}
-			if o.hovered() {
-				return k.ink.hover
-			}
-			return style.Transparent
-		}, motionHover)
+		o.row, o.hovered = row, k.lightRow(row)
 	}
 	return row
+}
+
+// lightRow gives whole-row buttons the same hover and press. Inset the
+// corners as far as the edges, keeping their centres on the card's.
+func (k *settingsKit) lightRow(row ui.Element) func() bool {
+	over, down := hovering(row), pressing(row)
+	fade := motionHover
+	if k.a.motion == motionOff {
+		fade = ui.Animation{Duration: time.Nanosecond}
+	}
+	lit := inkTo(func() style.Color {
+		if down.Get() {
+			return k.ink.press
+		}
+		if over.Get() {
+			return k.ink.hover
+		}
+		return style.Transparent
+	}, fade)
+	const inset = 6
+	radius := k.cardRadius() - inset
+	redrawn(row, func() { lit.Get() })
+	row.Draw(func(p *ui.Painter, b ui.Rect) {
+		if color := lit.Peek(); color.A > 0 {
+			p.Fill(ui.Rect{X: b.X + inset, Y: b.Y + inset, W: b.W - 2*inset, H: b.H - 2*inset}, color, radius)
+		}
+	})
+	return over.Get
 }
 
 // managing names a row that opens the managing of what, by what a click
@@ -681,13 +699,6 @@ func managing(open func() bool, what string) func() string {
 			return "收起" + what
 		}
 		return "管理" + what
-	}
-}
-
-// rowLit paints the light of the row of o, inset from the card's edges.
-func rowLit(p *ui.Painter, b ui.Rect, o *rowOpens) {
-	if o != nil && o.lit.Get().A > 0 {
-		p.Fill(ui.Rect{X: b.X + 6, Y: b.Y + 3, W: b.W - 12, H: b.H - 6}, o.lit.Get(), 14)
 	}
 }
 
