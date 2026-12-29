@@ -187,9 +187,12 @@ func playButton[C s.ColorValue](playing func() bool, size float32, color C) ui.E
 	return roundButton(size, color, "播放/暂停").Children(func() { nPlayPause(now(playing), just(size)) })
 }
 
+// roundButtonPad is the hit-area margin around a roundButton's icon.
+const roundButtonPad = 16
+
 // roundButton is the button of iconButton, without its icon.
 func roundButton[C s.ColorValue, L ui.StringValue](size float32, color C, label L) ui.Element {
-	return ui.ButtonBase().Label(label).Style(square(size+16), centered, s.Radius(999), s.Shrink(0), s.TextColor(color),
+	return ui.ButtonBase().Label(label).Style(square(size+roundButtonPad), centered, s.Radius(999), s.Shrink(0), s.TextColor(color),
 		s.Background(s.RGBA(128, 128, 128, 0)), s.Hover(s.Background(s.RGBA(128, 128, 128, 0.14))), s.Pressed(s.Scale(0.88)), turnCard)
 }
 
