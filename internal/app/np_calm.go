@@ -195,16 +195,40 @@ func (a *app) npFold(calm func() float32, body func()) ui.Element {
 var npCursor = func() mygo.Point { return mygo.Screen.CursorScreenPoint() }
 
 // npFadeBar fades the scroll bar of scroll as Now Playing calms, calm how
-// far it has, and keeps it away while calm: the lyrics roll on by
-// themselves, and each roll showed it for a moment, as a wheel's does.
+// far it has, and keeps it away while calm.
 func npFadeBar(scroll ui.Element, calm func() float32) {
+	npFadeBarWhen(scroll, calm, nil)
+}
+
+// npFadeBarWhen fades the scroll bar of scroll as Now Playing calms and
+// shows it only while allow reports true (so automatic lyric scrolling does
+// not flash the bar unless the pointer is hovering or scrolling with the
+// wheel).
+func npFadeBarWhen(scroll ui.Element, calm func() float32, allow func() bool) {
 	c := ui.Current()
-	ui.Watch(func() float32 { return npCalmFade(calm()) }, func(gone, _ float32) {
-		var st ui.ScrollbarStyle
-		if gone > 0 {
-			full := st.Resolve(c.Theme())
-			st.Thumb, st.Hover, st.Active = full.Thumb.Alpha(1-gone), full.Hover.Alpha(1-gone), full.Active.Alpha(1-gone)
+	type barState struct {
+		gone float32
+		show bool
+	}
+	read := func() barState {
+		gone := float32(0)
+		if calm != nil {
+			gone = npCalmFade(calm())
 		}
-		scroll.ScrollbarStyle(st).Scrollbars(gone < 1)
-	})
+		show := true
+		if allow != nil {
+			show = allow()
+		}
+		return barState{gone: gone, show: show}
+	}
+	apply := func(cur barState) {
+		var st ui.ScrollbarStyle
+		if cur.gone > 0 {
+			full := st.Resolve(c.Theme())
+			st.Thumb, st.Hover, st.Active = full.Thumb.Alpha(1-cur.gone), full.Hover.Alpha(1-cur.gone), full.Active.Alpha(1-cur.gone)
+		}
+		scroll.ScrollbarStyle(st).Scrollbars(cur.gone < 1 && cur.show)
+	}
+	apply(ui.Untrack(read))
+	ui.Watch(read, func(cur, _ barState) { apply(cur) })
 }
