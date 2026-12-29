@@ -226,8 +226,7 @@ type app struct {
 	// npComments is whether the comments are out, in their drawer at
 	// the right of Now Playing (ui_comment_drawer.go).
 	npComments bool
-	npDrawer   *ui.Animated // how far out the drawer is, 0 to 1
-	pointer    ui.Point     // where the pointer last moved to in the window
+	pointer    ui.Point // where the pointer last moved to in the window
 	// an is the analysis pane's state (ui_analysis.go), anScrub its
 	// progress bar's.
 	an           anView

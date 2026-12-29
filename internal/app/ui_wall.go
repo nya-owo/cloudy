@@ -169,6 +169,7 @@ func (a *app) wallPlaying(tr music.Track, size func() float32) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(now(func() string { return song().Name })).Style(s.FontSize(26), s.FontWeight(800), s.LetterSpacing(-0.4), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			a.likeButton(song, 20, white.Alpha(0.7))
+			a.commentCountButton(song, 20, just(white.Alpha(0.7)))
 			a.songMenu(&tr, 20, white.Alpha(0.7)).Style(s.Margin(0, -8, 0, 0))
 		})
 		a.artistLinks(song, white.Alpha(0.6), white, true).Style(s.FontSize(14), s.SingleLine(true))

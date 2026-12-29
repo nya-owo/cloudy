@@ -242,17 +242,11 @@ func (a *app) removeComment(cs *commentState, id string) {
 // their drawer, at the right, and another puts them away.
 func (a *app) commentCountButton(tr func() *music.Track, size float32, color func() s.Color) ui.Element {
 	return a.commentsButton(tr, size, now(func() s.Color {
-		if a.npCommentsOut() {
+		if a.npComments {
 			return white
 		}
 		return color()
-	}), just(true), func() {
-		if a.npCommentsOut() {
-			a.npComments = false
-		} else {
-			a.openNpComments()
-		}
-	})
+	}), just(true), func() { a.npComments = !a.npComments })
 }
 
 // commentBadge is a count as NetEase's apps show one by a button: up to

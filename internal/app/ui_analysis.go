@@ -635,7 +635,10 @@ func (a *app) analysisView(tr func() *music.Track, accent func() style.Color, ca
 						source.Draw(func(p *ui.Painter, r ui.Rect) { a.anSource(p, r, s) })
 						redrawn(source, func() { a.anSourceChips() })
 					})
-					ui.Text(t.Name).Style(style.FontSize(S(40)), style.FontWeight(800), style.SingleLine(true), style.Margin(S(14), 0, S(4), 0))
+					ui.Row().Style(style.Gap(S(8)), style.Align(style.Center), style.Margin(S(14), 0, S(4), 0)).Children(func() {
+						ui.Text(t.Name).Style(style.FontSize(S(40)), style.FontWeight(800), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+						a.npFade(a.commentCountButton(tr, max(17, S(22)), just(white.Alpha(0.7))), calm)
+					})
 					a.artistLinks(tr, white.Alpha(0.85), white).Style(style.FontSize(S(22)), style.SingleLine(true))
 					if t.Album.Name != "" {
 						ui.Text(t.Album.Name).Style(style.FontSize(S(16)), style.TextColor(white.Alpha(0.5)), style.SingleLine(true))

@@ -44,9 +44,7 @@ func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	}
 }
 
-// Now Playing shows an episode's comments, the episode's and not its
-// audio's, under a tab of their own beside what it is about, which stays
-// chosen as the frames go.
+// An episode's own thread opens over its description or its queue.
 func TestEpisodeComments(t *testing.T) {
 	asked := make(chan string, 4)
 	threadComments = func(_, thread string, offset, limit int) (*music.CommentPage, error) {
@@ -74,7 +72,16 @@ func TestEpisodeComments(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !a.npComments || a.npPane != paneProgram {
-		t.Errorf("comments out %v, on pane %d", a.npComments, a.npPane)
+		t.Fatalf("comments out %v, on pane %d", a.npComments, a.npPane)
+	}
+	for i, name := range []string{"待播清单", "评论", "评论"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		if a.npPane != paneQueue || a.npComments != (i == 1) {
+			t.Errorf("after %s: comments out %v, on pane %d", name, a.npComments, a.npPane)
+		}
 	}
 }
 
@@ -123,37 +130,89 @@ func TestLikeComment(t *testing.T) {
 	}
 }
 
-// The comments' drawer comes out over the lyrics only: over another pane
-// it goes, and it comes back with the lyrics; its button there brings the
-// lyrics with it (the owner, 2026-12-01: it stayed out over the queue).
-func TestCommentsDrawerOnlyOverLyrics(t *testing.T) {
-	a, tt, _ := coverApp(t)
-	a.comments = commentState{track: neteaseKey(2), loaded: true, total: 3}
-	a.npComments, a.npPane = true, paneLyrics
-	a.redraw()
-	tt.Advance(time.Second)
+// Opening comments used to force the lyrics pane, discarding the current
+// view. Every pane should let the listener read and dismiss them in place.
+func TestCommentDrawerKeepsPane(t *testing.T) {
+	a, tt := wallApp(t, 8, 0)
+	a.settings.NpCalm = false
+	a.more.wiki = wikiState{track: a.pl.Current().Ref(), wiki: &music.SongWiki{}}
+	tt.MoveTo(ui.Point{X: 120, Y: 60})
+	for _, tab := range a.npTabs() {
+		t.Run(tab.label, func(t *testing.T) {
+			if err := tt.Click(tab.label); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			stage := a.settings.LyricsStage
+			if err := tt.Click("评论"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			if !a.npComments || a.npPane != tab.pane || a.settings.LyricsStage != stage {
+				t.Fatalf("opened on pane %d with comments %v, stage %v", a.npPane, a.npComments, a.settings.LyricsStage)
+			}
+			if err := tt.Click("收起评论"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			if a.npComments || a.npPane != tab.pane {
+				t.Fatalf("closed on pane %d with comments %v", a.npPane, a.npComments)
+			}
+		})
+	}
+}
+
+// Escape dismisses the comments over a search before clearing the search.
+func TestCommentDrawerKeepsWallSearch(t *testing.T) {
+	a, tt := wallApp(t, 30, 0)
+	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if _, ok := tt.Find("收起评论"); !ok {
-		t.Fatal("the drawer is not out over the lyrics")
+	tt.Type("歌01")
+	settle(tt)
+	if err := tt.Click("评论"); err != nil {
+		t.Fatal(err)
 	}
-	a.npPane = paneQueue
-	a.redraw()
-	tt.Advance(time.Second)
-	tt.Frame()
-	if a.npCommentsOut() || a.npDrawer.Get() > 0.01 {
-		t.Errorf("over the queue the drawer is out (%.2f)", a.npDrawer)
+	settle(tt)
+	if !a.npComments {
+		t.Fatal("comments did not open during a search")
 	}
-	a.npPane = paneLyrics
-	if !a.npCommentsOut() {
-		t.Error("back on the lyrics, the drawer stays away")
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if a.npComments || !a.wallState.find.open || a.wallState.find.query != "歌01" {
+		t.Fatalf("comments %v, search %v, query %q", a.npComments, a.wallState.find.open, a.wallState.find.query)
 	}
-	a.npComments, a.npPane = false, paneStage
-	a.openNpComments()
-	if a.npPane != paneLyrics || !a.npCommentsOut() {
-		t.Errorf("opened from 律动: pane %d, out %v", a.npPane, a.npCommentsOut())
+}
+
+// Escape closes comments before leaving Now Playing. Going to another
+// tab also puts them away, without changing the queue while reading.
+func TestCommentDrawerKeepsQueuePosition(t *testing.T) {
+	a, tt := wallApp(t, 60, 0)
+	a.settings.NpCalm = false
+	tt.MoveTo(ui.Point{X: 120, Y: 60})
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
 	}
-	if a.settings.LyricsStage {
-		t.Error("opening the comments chose the lyrics over 律动 for good")
+	click("待播清单")
+	tt.Scroll(find(t, tt, "歌004").Center(), 0, 500)
+	settle(tt)
+	before := find(t, tt, "歌012")
+	click("评论")
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if !a.nowPlaying || a.npPane != paneQueue || a.npComments {
+		t.Fatalf("Escape: player %v, pane %d, comments %v", a.nowPlaying, a.npPane, a.npComments)
+	}
+	if after := find(t, tt, "歌012"); before != after {
+		t.Fatalf("the queue moved from %v to %v", before, after)
+	}
+	click("评论")
+	click("歌词")
+	if a.npPane != paneLyrics || a.npComments {
+		t.Fatalf("changed to pane %d, comments %v", a.npPane, a.npComments)
 	}
 }
 

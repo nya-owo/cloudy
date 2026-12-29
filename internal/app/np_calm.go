@@ -150,7 +150,7 @@ func (a *app) npCalmCover(v *npView) {
 // npBusy reports whether something in Now Playing is in use: a menu, a
 // dialog or a popover open, or the progress held.
 func (a *app) npBusy() bool {
-	return a.menu.open || a.npScrub.held || a.npScrub.active || a.more.queue.open || a.npCommentsOut()
+	return a.menu.open || a.npScrub.held || a.npScrub.active || a.more.queue.open || a.npComments
 }
 
 // npLetsThrough reports whether the pointer goes through what fades as Now

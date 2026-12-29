@@ -479,6 +479,8 @@ func (a *app) escape() func() {
 			a.songDrag.pressed = false
 			a.songDrag.settle()
 		}
+	case a.nowPlaying && a.npComments:
+		return func() { a.npComments = false }
 	case a.nowPlaying && a.wallState.find.open:
 		return a.closeWallFind
 	case a.npFull && (a.nowPlaying || !a.batch.order):

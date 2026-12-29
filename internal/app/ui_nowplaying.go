@@ -200,7 +200,6 @@ func (a *app) nowPlayingView() {
 		}
 	})
 	follow(v.pane, func(pane, _ int) { a.npPane = pane })
-	a.npDrawer = easedOn(a.npCommentsOut, npDrawerMove)
 
 	glassy := now(func() bool { return a.settings.GlobalGlass && c.Vibrancy().Get() })
 	root := ui.Box().Style(fills, s.TextColor(white), s.Background(func() s.Color {
@@ -895,6 +894,10 @@ func (a *app) paneTabs(v *npView, row ui.Element) {
 // choosePane shows pane i in Now Playing, remembering lyrics or the stage,
 // whichever was chosen, for the next song.
 func (a *app) choosePane(i int) {
+	if i != a.npPane {
+		// The listener wants to see the new pane, including its right side.
+		a.npComments = false
+	}
 	a.npPane = i
 	if (i == paneLyrics || i == paneStage) && a.settings.LyricsStage != (i == paneStage) {
 		a.settings.LyricsStage = i == paneStage

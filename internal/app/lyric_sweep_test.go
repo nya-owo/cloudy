@@ -172,10 +172,11 @@ func TestSweepRate(t *testing.T) {
 			t.Errorf("%s over the lyrics: %v a second, want %v", name, got, sweepCoveredFPS)
 		}
 	}
-	// The drawer kept for another pane, away from the lyrics, covers none.
-	a.npComments, a.npPane = true, paneQueue
+	// Choosing another tab closes the drawer and restores the normal rate.
+	a.npComments = true
+	a.choosePane(paneQueue)
 	if got := a.sweepRate(); got != sweepFPS {
-		t.Errorf("comments kept beside the queue: %v a second, want %v", got, sweepFPS)
+		t.Errorf("switched to the queue: %v a second, want %v", got, sweepFPS)
 	}
 }
 

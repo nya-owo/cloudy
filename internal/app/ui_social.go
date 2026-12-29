@@ -363,14 +363,7 @@ func (a *app) stackFits() func() bool {
 // pageDrawerStep has the drawer come out and go back.
 func (a *app) pageDrawerStep() {
 	d := &a.more.social
-	move := npDrawerMove
-	switch a.motion {
-	case motionOff:
-		move = ui.Animation{Duration: time.Nanosecond}
-	case motionLite:
-		move = motionFade
-	}
-	d.k = easedOn(a.pageCommentsOut, move)
+	d.k = easedOn(a.pageCommentsOut, a.commentDrawerMotion())
 	// Above the bar of a batch, too.
 	d.lift = eased(func() float32 { return b2f(a.batch.on) * 60 }, motionPane)
 }

@@ -27,15 +27,17 @@ func npDrawerWidth(w float32) float32 {
 	return min(npDrawerW, max(300, w*0.36))
 }
 
-// commentDrawer is the drawer of tr's comments, as far out as a.npDrawer
-// says, in a view w wide.
+// commentDrawer comes out over the current pane, leaving the pane and its
+// scroll position in place. Keep the tab strip available above it.
 func (a *app) commentDrawer(tr func() *music.Track, w func() float32) {
-	ui.Show(now(func() bool { return a.npDrawer.Get() > 0.001 }), func() {
+	out := now(func() bool { return a.npComments })
+	k := ui.AnimateTo(func() float32 { return b2f(out()) }, a.commentDrawerMotion())
+	ui.Show(func() bool { return k.Get() > 0.001 }, func() {
 		// The comments go on to the next song's with it.
 		follow(func() music.TrackKey { a.commentsFor(tr()); return a.comments.track }, func(_, _ music.TrackKey) {})
 		a.drawComments(commentDrawerLook{
-			key: "comment-drawer", k: a.npDrawer.Get, opacity: just(float32(1)), out: now(a.npCommentsOut),
-			w: func() float32 { return npDrawerWidth(w()) }, top: topBar() + 4, bottom: just(float32(16)),
+			key: "comment-drawer", k: k.Get, opacity: just(float32(1)), out: out, still: a.motion == motionLite,
+			w: func() float32 { return npDrawerWidth(w()) }, top: topBar() + npTabsHeight + 4, bottom: just(float32(16)),
 			// The count rolls as it changes, from one song's to the next, and
 			// holds the last song's while the next one's loads.
 			cs: a.commentsFor(tr()), count: now(a.commentCount), close: func() { a.npComments = false },
@@ -128,27 +130,15 @@ func (a *app) cmShimmer() shimmer {
 	return shimmer{base: ink.Alpha(0.1), sheen: ink.Alpha(0.2)}.in()
 }
 
-// npCommentsHere reports whether the pane Now Playing shows is where the
-// comments' drawer comes out: the lyrics, or an episode's words in their
-// place. Over the other panes it stays away, and comes back with the
-// lyrics (the owner, 2026-12-01: it stayed out over them).
-func (a *app) npCommentsHere() bool {
-	switch a.npPane {
-	case paneLyrics, paneProgram, paneCaptions:
-		return true
+// commentDrawerMotion is shared by the drawers over pages and Now Playing.
+func (a *app) commentDrawerMotion() ui.Animation {
+	switch a.motion {
+	case motionOff:
+		return ui.Animation{Duration: time.Nanosecond}
+	case motionLite:
+		return motionFade
 	}
-	return false
+	return npDrawerMove
 }
 
-// npCommentsOut reports whether the drawer is out.
-func (a *app) npCommentsOut() bool { return a.npComments && a.npCommentsHere() }
-
-// openNpComments brings the drawer out, over the lyrics: from another
-// pane, the lyrics come first (an episode's words, for an episode), the
-// pane the listener keeps choosing left as it is.
-func (a *app) openNpComments() {
-	a.npComments = true
-	if !a.npCommentsHere() {
-		a.npPane = paneLyrics
-	}
-}
+func (a *app) openNpComments() { a.npComments = true }
