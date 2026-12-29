@@ -77,7 +77,11 @@ type settings struct {
 	// TopVeil keeps a veil of the scroll edge over the top of a page with a
 	// cover at rest, for the window's own buttons to read over the cover's
 	// colors (#35, PR #40 by mengzi0771). Off, the top shows the cover clear.
-	TopVeil bool `json:"topVeil,omitempty"`
+	// TopVeilBlur switches the top veil from a background-colored fade to a
+	// progressive backdrop blur so it blends over cover-colored and glass
+	// backgrounds without showing a pale band.
+	TopVeil     bool `json:"topVeil,omitempty"`
+	TopVeilBlur bool `json:"topVeilBlur,omitempty"`
 	// NpGear is which of 播放页 and 歌词 Now Playing's gear opens at:
 	// "nowPlaying" or "lyrics", the one last looked at from there, or ""
 	// for the one of the tab showing (a viewer, 2026-12-10).
@@ -572,6 +576,30 @@ func (s *settings) tidyPanes() {
 }
 func (s settings) sidebarGlass() bool { return !s.PowerSaver && (s.GlobalGlass || s.SidebarGlass) }
 func (s settings) mainGlass() bool    { return !s.PowerSaver && (s.GlobalGlass || s.MainGlass) }
+
+const (
+	topVeilOff = iota
+	topVeilTint
+	topVeilBlur
+)
+
+// topVeilMode returns the listener's choice for the top scrim:
+// off (0), background-colored veil (1), or progressive blur (2).
+func (s *settings) topVeilMode() int {
+	if !s.TopVeil {
+		return topVeilOff
+	}
+	if s.TopVeilBlur {
+		return topVeilBlur
+	}
+	return topVeilTint
+}
+
+// topVeilBlurs reports whether the top strip renders a progressive backdrop
+// blur: requested by the listener and allowed by power saver and transparency.
+func (s settings) topVeilBlurs() bool {
+	return s.TopVeil && s.TopVeilBlur && !s.PowerSaver && !s.opaque
+}
 
 // glassScene is a place glazed one way or the other: liquid or frosted.
 type glassScene uint8
