@@ -164,7 +164,7 @@ func (a *app) view() {
 		a.nowPlayingLayer()
 		when(func() bool { return a.settings.PerfPane }, a.perfLayer)
 		a.splash()
-		follow(func() bool { return a.pal.dark }, func(dark, _ bool) { a.syncAppIcon(dark) })
+		follow(a.iconChoice, func(c, _ iconChoice) { a.syncAppIcon(c) })
 	})
 	a.dialogs()
 	a.menuOverlay()

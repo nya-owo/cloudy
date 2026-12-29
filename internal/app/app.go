@@ -302,7 +302,7 @@ type app struct {
 	tb               tbState       // the lyrics in the taskbar (taskbar_lyrics.go)
 	splashed         bool          // the record has come in, as the app started
 	splashAt         time.Time     // when it started to
-	appIconKey       string        // which icon the taskbar or Dock was given (syncAppIcon)
+	appIcon          *iconChoice   // the icon last given to the taskbar or Dock (syncAppIcon), nil before the first
 	customIconAt     time.Time     // when the listener's own icon was last chosen, to read it again
 	miniScrub        scrubState    // the progress of the mini window
 	mini             *live
@@ -696,6 +696,7 @@ func Run() error {
 			a.post(func() {
 				a.refitFloats()
 				a.readMaterial()
+				a.syncTrayIcon() // for the scale it has now
 			})
 		})
 		// The thumbnail's buttons, and their glyphs as the taskbar turns
