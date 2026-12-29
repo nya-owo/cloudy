@@ -45,13 +45,20 @@ func (a *app) listFloats(l *trackList, bottom func() float32) {
 	ui.Column().Style(s.Position(s.Absolute), s.Right(pagePad), s.Bottom(func() float32 { return bottom() + 16 }), s.Gap(10)).Children(func() {
 		float := func(shown func() bool, label string, icon *ui.SVG, turn float32, do func()) {
 			ui.Show(shown, func() {
-				b := ui.ButtonBase().FocusRing(false).Label(label).Tooltip(label).OnClick(do)
+				b := ui.ButtonBase().Group().FocusRing(false).Label(label).Tooltip(label).OnClick(do)
 				a.pane(b, 20, false).Style(square(40), centered, s.Radius(999), s.TextColor(pal.text.Alpha(0.8)), s.Hover(s.TextColor(pal.text)),
 					s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -4, Color: s.RGBA(0, 0, 0, 0.3)}))
 				if a.motion != motionOff {
 					b.Style(s.Enter(s.Opacity(0), s.Scale(0.6)), s.Exit(s.Opacity(0), s.Scale(0.6)), ui.Animate(&ui.Transition{Animation: motionPane, Opacity: true, Pose: true, Position: true}))
 				}
-				b.Children(func() { ui.Icon(icon).Style(square(16), s.Rotate(turn)) })
+				b.Children(func() {
+					// Shade the pane without replacing its glass or dimming the icon.
+					ui.Box().Style(fills, centered, s.Radius(999), s.Background(s.Transparent),
+						s.GroupHover(s.Background(pal.cardShade.Alpha(0.45))),
+						s.GroupPressed(s.Background(pal.cardShade.Alpha(0.7))), s.When(a.motion != motionOff, turnColors)).Children(func() {
+						ui.Icon(icon).Style(square(16), s.Rotate(turn))
+					})
+				})
 			})
 		}
 		// Both glide there, rather than jump (the user, 1.3.2-test.1).
