@@ -310,6 +310,37 @@ func TestPageImageWaitsForTheWindow(t *testing.T) {
 	}
 }
 
+// Found by a search, 自定义背景 opens its pictures as it does on its page;
+// a search that finds only the rows after it leaves them out, open or not.
+func TestPageGalleryOpensInASearch(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settingsView.query = "自定义背景"
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 900, 900)
+	tt.Frame()
+	if err := tt.Click("自定义背景"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("添加图片") {
+		t.Error("searched for, the row opened nothing")
+	}
+	a.settingsView.query = "模糊图片"
+	a.redraw()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("模糊图片") {
+		t.Fatal("模糊图片 not found")
+	}
+	if tt.HasText("添加图片") {
+		t.Error("the pictures show without their row")
+	}
+}
+
 // With NM_FRAMES set, saves the gallery open over the settings, light and
 // dark, with pictures of the repository's own, the second chosen.
 func TestPageGalleryFrames(t *testing.T) {

@@ -232,7 +232,8 @@ func (a *app) pageImageRows(k *settingsKit) {
 			a.redraw()
 		},
 	}
-	k.rowOf(settingRow{label: "自定义背景", desc: "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", opens: o}, func() {
+	r := settingRow{label: "自定义背景", desc: "用自己的图片作为主界面的背景，铺在侧栏和页面后面；播放页仍用封面", opens: o}
+	k.rowOf(r, func() {
 		ui.Row().Key("page-gallery-value").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 			ui.Text(now(func() string {
 				switch {
@@ -259,7 +260,9 @@ func (a *app) pageImageRows(k *settingsKit) {
 		return
 	}
 	a.watchPageGallery()
-	if !k.searching {
+	// Under its row, a search's too, but not where one finds only the rows
+	// after it.
+	if k.match(r.label, r.desc) {
 		a.pageGalleryDrawer(open, k.ink)
 	}
 	k.sub("图片显示程度", "越高图片越清楚，越低文字越好认", on, func() {
