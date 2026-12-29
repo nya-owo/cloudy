@@ -126,17 +126,20 @@ func TestPageImageSettings(t *testing.T) {
 	if !a.pageGallery.open || !tt.HasText("添加图片") || !tt.HasText("不使用") {
 		t.Fatal("the gallery did not open")
 	}
-	// Solid over the settings, and still so once something changed.
+	// Opens inline downward right under the 自定义背景 row, matching 自定义材质.
 	a.redraw()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
+	row, ok := tt.Find("自定义背景")
+	if !ok {
+		t.Fatal("no 自定义背景 row")
+	}
 	add, ok := tt.Find("添加图片")
 	if !ok {
 		t.Fatal("no 添加图片 in the gallery")
 	}
-	want, got := a.pal.bg, tt.Image().RGBAAt(int(add.X+add.W+150), int(add.Y+add.H/2))
-	if got.R != want.R || got.G != want.G || got.B != want.B {
-		t.Errorf("the gallery is %v, not the window's %v", got, want)
+	if add.Y < row.Y+row.H {
+		t.Errorf("inline gallery opened at Y=%v above row bottom %v", add.Y, row.Y+row.H)
 	}
 	a.setPageImage("")
 	if a.settings.PageImage != "" || a.settings.PageImageLabel != "" || a.pageImg.bmp != nil {
@@ -336,7 +339,7 @@ func TestPageGalleryFrames(t *testing.T) {
 			c := ui.Current()
 			a.pal = paletteFor(c.Theme())
 			a.settingsBody()
-		}, 900, 760)
+		}, 900, 1280)
 		tt.SetDark(dark)
 		for range 5 {
 			tt.Frame()
