@@ -69,6 +69,7 @@ type shortcutState struct {
 	holder string            // who holds them, as said to the listener, or "" when it is not known
 	setup  shortcutEditor
 	paused bool             // the global keys and menu keys are let go, for a recording
+	typing bool             // the window's focus takes text, which has the caret's keys
 	items  []*mygo.MenuItem // the menu items with keys of their own
 }
 

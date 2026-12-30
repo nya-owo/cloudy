@@ -200,6 +200,7 @@ func (a *app) dialogs() {
 	a.supportCodeDialog()
 	a.supportWallDialog()
 	a.shortcutRecording()
+	follow(ui.Current().FocusTakesText, func(on, _ bool) { a.typingKeys(on) })
 	a.fontPickerDialog()
 	a.effectsDialog()
 	a.lyricDownloadDialog()
