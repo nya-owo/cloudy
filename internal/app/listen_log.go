@@ -801,7 +801,7 @@ var (
 	allRanking = func(uid int64) ([]music.Ranked, error) {
 		var out []music.Ranked
 		err := accountSocial(func(ctx context.Context, s music.Social) (err error) {
-			out, err = s.Ranking(ctx, strconv.FormatInt(uid, 10))
+			out, err = s.Ranking(ctx, accountUser(uid))
 			return err
 		})
 		return out, err
@@ -809,7 +809,7 @@ var (
 	listenTotals = func(uid int64) (music.ListenTotal, error) {
 		var out music.ListenTotal
 		err := accountSocial(func(ctx context.Context, s music.Social) error {
-			t, err := s.ListenTotal(ctx, strconv.FormatInt(uid, 10))
+			t, err := s.ListenTotal(ctx, accountUser(uid))
 			if t != nil {
 				out = *t
 			}

@@ -189,6 +189,8 @@ func TestRetryErrorPolicy(t *testing.T) {
 		{"no_address", fromSource(music.ErrNoStream), songRetries - 1, true},
 		{"no_address_again", fromSource(music.ErrNoStream), songRetries, false},
 		{"no_source", music.ErrNoSource, 0, false},
+		{"plugin_restarts", music.ErrRestarting, 0, true},
+		{"plugin_restarts_again", music.ErrRestarting, 3, false},
 		{"timeout", context.DeadlineExceeded, 20, true},
 		{"truncated", io.ErrUnexpectedEOF, 20, true},
 		{"cdn", &streamHTTPError{code: 503}, 20, true},

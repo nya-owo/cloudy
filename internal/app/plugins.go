@@ -191,14 +191,21 @@ func (a *app) reloadPlugin(id, path string, prior error) (func(), error) {
 		} else {
 			delete(m.installed, id)
 		}
+		a.publishSourceStates() // what finds lyrics, and the main source, are the new one's
 		a.refreshPluginPages(id)
-		if id == accountSource() {
+		if id == accountSource() && !m.mainSwitching {
 			if _, missing := sources.Of(accountRef("")); missing != nil {
 				a.signedIn(nil)
 			} else if a.profile == nil {
 				// Installed just now: sign in with the login it took
 				// over, and load the home page from it.
 				a.boot()
+			} else {
+				// What holds on to the plugin asks the new one.
+				if a.dm.client != nil {
+					a.dm.client = newPrivateMessageBackend()
+				}
+				a.togetherSignedIn(a.profile)
 			}
 		}
 	}, errors.Join(prior, err)
@@ -381,8 +388,8 @@ func (a *app) pluginChecked(id string, p *plugin.Plugin, rel *plugin.Release) {
 
 func (a *app) tryOfficialUpdate() {
 	m := &a.plugins
-	if !m.autoUpdate || m.busy || m.pending != nil {
-		return
+	if !m.autoUpdate || m.busy || m.pending != nil || a.login.open {
+		return // the code on screen would be the old one's (stopPluginLogin)
 	}
 	m.autoUpdate = false
 	if officialOrigin(m.installed[music.NetEase]) && m.updates[music.NetEase] != nil {

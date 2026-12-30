@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -69,7 +70,9 @@ func (a *app) askAccountLater() {
 		if prof := accountLater(ends); prof != nil {
 			a.post(func() {
 				if gen == a.accountGen {
-					a.login.open = false
+					if a.login.pick == accountSource() { // not another source's sign-in
+						a.login.open = false
+					}
 					a.signedIn(prof)
 				}
 			})
@@ -280,6 +283,7 @@ func (a *app) signOut() {
 	}
 	a.signOutBusy = true
 	a.login.gen++
+	a.uploadsFor(nil) // kept: they would fail, one after another, as the source signs out
 	gen := a.accountGen
 	src, err := sources.Of(accountRef(""))
 	go func() {
@@ -291,13 +295,52 @@ func (a *app) signOut() {
 			})
 		})
 		if err == nil {
-			ctx, cancel := sourceContext()
-			src.SignOut(ctx)
-			cancel()
+			err = signOutOf(src)
 		}
 		slow.Stop()
-		a.post(func() { a.signedOut(gen) })
+		a.post(func() {
+			if errors.Is(err, errStillSignedIn) {
+				a.staysSignedIn(gen, err)
+				return
+			}
+			a.signedOut(gen)
+		})
 	}()
+}
+
+var errStillSignedIn = errors.New("still signed in")
+
+// signOutOf signs out of src. One that fails to may have, or be gone, and is
+// left all the same; not where it says that the listener is still signed in.
+func signOutOf(src music.Source) error {
+	ctx, cancel := sourceContext()
+	err := src.SignOut(ctx)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	ctx, cancel = sourceContext()
+	defer cancel()
+	if prof, unknown := src.Account(ctx); unknown != nil || prof == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errStillSignedIn, err)
+}
+
+// staysSignedIn says that the source could not sign out the account of gen,
+// which would be back at the next start.
+func (a *app) staysSignedIn(gen int, err error) {
+	if gen != a.accountGen {
+		return
+	}
+	a.signOutBusy = false
+	a.uploadsFor(a.profile)
+	reason := refusal(err)
+	if reason == "" {
+		reason = netTrouble(err)
+	}
+	a.say("account", strings.TrimSuffix("没能退出登录，请重试："+reason, "："))
+	a.redraw()
 }
 
 // signedOut signs out of Cloudy the account of gen, which its source has
