@@ -189,19 +189,27 @@ func TestSmartLeavesOutTheSilence(t *testing.T) {
 	}
 }
 
-// The silence the next song begins with is skipped, its lyrics kept in time.
+// The silence the next song begins with is skipped, its lyrics kept in time:
+// also that of an MP3 of the listener's own, whose stems are laid out for
+// where it starts.
 func TestSmartSkipsTheLead(t *testing.T) {
-	p, _ := smartPlayer(t, songEnd{quiet: time.Second, end: time.Second, length: 60 * time.Second}, true)
-	p.pre.start, p.pre.startOK = songStart{lead: 1150 * time.Millisecond}, true
-	at(p, 900*time.Millisecond)
-	if p.Current().ID != "2" {
-		t.Fatal("did not go on")
-	}
-	if pos := p.Position(); pos < 900*time.Millisecond || pos > 1500*time.Millisecond {
-		t.Fatalf("the next starts at %v, not past its silence", pos)
-	}
-	if p.startAt != 0 {
-		t.Fatal("the song after it would start there too")
+	for _, path := range []string{"", "own.mp3"} {
+		p, _ := smartPlayer(t, songEnd{quiet: time.Second, end: time.Second, length: 60 * time.Second}, true)
+		if _, mp3 := p.pre.s.(*mp3Stream); !mp3 {
+			t.Fatalf("the next song is a %T", p.pre.s)
+		}
+		p.pre.info = &Stream{Path: path}
+		p.pre.start, p.pre.startOK = songStart{lead: 1150 * time.Millisecond}, true
+		at(p, 900*time.Millisecond)
+		if p.Current().ID != "2" {
+			t.Fatal("did not go on")
+		}
+		if pos := p.Position(); pos < 900*time.Millisecond || pos > 1500*time.Millisecond {
+			t.Fatalf("%q: the next starts at %v, not past its silence", path, pos)
+		}
+		if p.startAt != 0 {
+			t.Fatal("the song after it would start there too")
+		}
 	}
 }
 

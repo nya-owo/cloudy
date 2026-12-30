@@ -717,13 +717,6 @@ func (p *Player) smartEnd(at int) bool {
 		// where the next starts, heard since, is taken from a plan anew.
 		t = *pl
 	}
-	if n.info != nil && n.info.Path != "" {
-		if _, mp3 := n.s.(*mp3Stream); mp3 {
-			// The listener's own MP3 may be of a variable bit rate, in
-			// which a seek lands too far.
-			t.skip = 0
-		}
-	}
 	t.out = p.armed.d
 	t.in = min(t.in, t.out)
 	if j := p.armed.join; j != nil && j.stems {
