@@ -17,7 +17,8 @@ import (
 // listener, around its holes, till it is a line, and is gone; it comes
 // back at the foot of the stack, fading in, and the next one rises into
 // its place. A click on the strip flips, as does pulling the front page
-// up, which follows the pointer, or the down key while it has the focus.
+// up, which follows the pointer, the wheel over the calendar, or the down
+// key while it has the focus.
 // Hovering the strip lifts the front page's foot, as a finger under it
 // would; the first few times the calendar shows, it lifts by itself once,
 // with a word on how to flip.
@@ -65,6 +66,9 @@ type deckState struct {
 	pullSpeed         float32
 	// The front page was let go of, pulled: the release is no click.
 	let bool
+	// The wheel's vertical travel toward a flip, positive for the page after
+	// this one and negative for the one before.
+	wheel float32
 
 	// The lift by itself that shows the calendar flips, and the word with
 	// it: asked for this launch, lifting, and the word showing.
@@ -92,12 +96,13 @@ const (
 	deckHover      = 0.16 // how far the front page lifts, the strip hovered
 	deckNudge      = 0.26 // and by itself, to show it flips
 	deckDepth      = 3200
-	deckHints      = 3  // how many times it shows it flips
-	deckTabW       = 26 // how far the bookmarks stand out at the right
-	deckTabTop     = 14 // how far down the first is
-	deckTabH       = 34 // how tall each is
-	deckTabGap     = 3  // and how far apart
-	deckEditH      = 26 // the one that edits the calendar
+	deckHints      = 3   // how many times it shows it flips
+	deckTabW       = 26  // how far the bookmarks stand out at the right
+	deckTabTop     = 14  // how far down the first is
+	deckTabH       = 34  // how tall each is
+	deckTabGap     = 3   // and how far apart
+	deckEditH      = 26  // the one that edits the calendar
+	deckWheelStep  = 100 // DIPs of a touchpad scroll that turn one page
 )
 
 // deckSpring moves a page: it takes over from a pull at the pull's speed.
@@ -176,6 +181,44 @@ func (a *app) deckBack(order []deckPage) {
 	}
 	d.front, d.lift, d.pulling = order[len(order)-1], 0, false
 	a.deckLearned()
+}
+
+// deckWheel turns the calendar under the pointer. A wheel notch turns a
+// page at once; a touchpad's finer distances gather into a notch, and its
+// momentum is taken without turning more pages. A flip already under way
+// finishes on its own: more scrolling waits for it without leaving turns
+// for after the wheel stops. Nothing is taken while there is only one
+// page, or when the scroll goes sideways.
+func (a *app) deckWheel(ev ui.ScrollEvent, pages []deckPage) bool {
+	if len(pages) < 2 || ev.Mods != 0 {
+		return false
+	}
+	dx, dy := ev.Distance()
+	if dy == 0 || abs32(dx) > abs32(dy) {
+		return false
+	}
+	d := &a.deck
+	if d.flipping || d.targeting || ev.Momentum {
+		return true
+	}
+	if d.wheel != 0 && (d.wheel > 0) != (dy > 0) {
+		d.wheel = 0
+	}
+	if ev.Precise {
+		d.wheel += dy
+	} else if dy > 0 {
+		d.wheel += deckWheelStep
+	} else {
+		d.wheel -= deckWheelStep
+	}
+	if d.wheel >= deckWheelStep {
+		d.wheel = 0
+		a.deckNext(a.deckOrder(pages))
+	} else if d.wheel <= -deckWheelStep {
+		d.wheel = 0
+		a.deckBack(a.deckOrder(pages))
+	}
+	return true
 }
 
 // deckLearned notes that the listener flipped a page, who needs showing
@@ -345,7 +388,7 @@ func (a *app) deckCalendar(pages []deckPage) {
 		}, ui.Animation{Duration: 120 * time.Millisecond})
 	}
 
-	deck := ui.Box().Style(s.Height(tall))
+	deck := ui.Box().Style(s.Height(tall)).OnScroll(func(ev ui.ScrollEvent) bool { return a.deckWheel(ev, pages) })
 	spread, fan := a.deckSpread(deck)
 	d.spread = spread
 	peek := now(func() float32 { return lerp(deckPeekRest, deckPeek, fan()) })
@@ -561,7 +604,7 @@ func (a *app) deckCalendar(pages []deckPage) {
 				ui.Row().Style(s.Height(30), s.PaddingX(14), s.Gap(6), s.Radius(999), s.Align(s.Center), s.Background(s.RGBA(24, 24, 28, 0.9)),
 					s.TextColor(white), s.Shadow(s.BoxShadow{Y: 8, Blur: 20, Spread: -8, Color: s.RGBA(0, 0, 0, 0.4)})).Children(func() {
 					ui.Icon(iconUp).Style(square(13))
-					ui.Text("点下面这条、右边的书签，或把卡片往上拉，就能翻页").Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true))
+					ui.Text("点下面这条、右边的书签、滚一下滚轮，或把卡片往上拉，就能翻页").Style(s.FontSize(12), s.FontWeight(600), s.SingleLine(true))
 				})
 			})
 		})
