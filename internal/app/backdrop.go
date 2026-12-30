@@ -120,6 +120,7 @@ type backdropCache struct {
 	tint   mygostyle.Color
 	cover  mygostyle.Color // the cover's color, whatever the scene paints in
 	fog    bool
+	w, h   float32   // the box it was painted for
 	melt   bool      // the still one is the cover run together (backdrop_cover.go)
 	flow   float64   // where its flow is, in seconds
 	style  string    // the scene of the fog (settings.FogStyle)
@@ -170,7 +171,7 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		// pixels, and those once a song: the fog stays still.
 		gpu := p.Accelerated()
 		div := float32(8)
-		if (fog || melt) && gpu {
+		if (fog || back != "") && gpu {
 			div = 2
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
@@ -189,15 +190,20 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 			bd.canvas, bd.before, bd.fadeAt = nil, bd.canvas, p.Now()
 		}
 		bd.waited = waits
+		now := p.Now()
+		if bd.canvas != nil && (bd.art != art || bd.tint != tint || !fog && !bd.fog && bd.melt != melt) {
+			// Another song, or the still one painted another way: the last
+			// one's stays as it was, fading out.
+			bd.canvas, bd.before, bd.fadeAt = bd.before, bd.canvas, now
+		}
+		if bd.w != r.W || bd.h != r.H {
+			bd.canvas, bd.before = nil, nil
+		}
+		bd.w, bd.h = r.W, r.H
 		if bd.canvas != nil {
 			if w, h := bd.canvas.Size(); w != cw || h != ch {
-				bd.canvas, bd.before = nil, nil
+				bd.canvas = nil
 			}
-		}
-		now := p.Now()
-		if bd.canvas != nil && (bd.art != art || bd.tint != tint) {
-			// Another song: the last one's stays as it was, fading out.
-			bd.canvas, bd.before, bd.fadeAt = bd.before, bd.canvas, now
 		}
 		flows := melt && back == coverFlow && a.motion != motionOff
 		moving := (fog || flows) && gpu && !still

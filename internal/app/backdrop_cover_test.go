@@ -15,7 +15,7 @@ import (
 
 // coverShot is the backdrop of img at t seconds of its flow, w×h.
 func coverShot(img image.Image, w, h int, t float32) *image.RGBA {
-	pic := coverPicture{ui.NewBitmap(blurImage(img)), meanLight(img)}
+	pic := coverPicture{ui.NewBitmap(blurImage(img)), meanLight(img), vividOf(coverPalette(img))}
 	tint := dominantColor(img)
 	tt := ui.NewTester(func() {
 		ui.Box().Style(fills).Draw(func(p *ui.Painter, r ui.Rect) { drawCover(p, r, pic, tint, t) })

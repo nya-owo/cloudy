@@ -36,6 +36,7 @@ var Time float
 var Gain float
 var Turn float // of the whole, the cover's own
 var Ground vec4
+var Vivid vec4
 
 func turn(p vec2, a float) vec2 {
 	s := sin(a)
@@ -88,14 +89,21 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
 	p := (pos - 0.5*size) / max(size.x, size.y)
 	t := Time
-	p = twist(turn(p, Turn), vec2(0.12, -0.06), 0.85, 1.25)
-	p = twist(p, vec2(-0.28, 0.12), 0.66, -1.1)
+	p = twist(turn(p, Turn), vec2(0.12, -0.06), 0.9, 0.85)
+	p = twist(p, vec2(-0.28, 0.12), 0.7, -0.75)
 	c := cover(turn(p, t*0.1+0.4)/1.5 + 0.5)
 	c = lay(c, p, vec2(-0.22, 0.05), 0.95, 0.2-t*0.14)
 	c = lay(c, p, vec2(0.27, 0.0)+0.1*vec2(cos(t*0.2), sin(t*0.2)), 0.66, t*0.18)
 	c = lay(c, p, vec2(-0.05, -0.05)+0.2*vec2(cos(2.0-t*0.24), sin(2.0-t*0.24)), 0.42, 1.0-t*0.22)
 	c *= Gain
 	l := dot(c, vec3(0.2126, 0.7152, 0.0722))
+	// What of the cover is white or gray takes a little of its liveliest
+	// color, or it would be cement: none, for one that has no other.
+	const toward = 0.14
+	v := Vivid.rgb * l / max(dot(Vivid.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.02)
+	pale := max(max(c.r, c.g), c.b)
+	pale = 1.0 - smoothstep(0.04, 0.35, (pale-min(min(c.r, c.g), c.b))/max(pale, 0.001))
+	c = mix(c, v, toward*pale)
 	// Blurred, a cover's colors run to gray: the paler, the more they are
 	// brought back, and those strong already hardly.
 	hi := max(max(c.r, c.g), c.b)
@@ -115,11 +123,12 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 var coverShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(coverSource) })
 
-// coverPicture is a cover as its backdrop takes it: blurred, and how light it
-// is.
+// coverPicture is a cover as its backdrop takes it: blurred, how light it is,
+// and the most vivid of its colors.
 type coverPicture struct {
 	pic   *ui.Bitmap
 	light float32
+	vivid style.Color
 }
 
 // coverPictureOf is art's, none if it has none.
@@ -127,7 +136,19 @@ func coverPictureOf(art *artwork) coverPicture {
 	if art == nil || art.failed || art.backdrop == nil {
 		return coverPicture{}
 	}
-	return coverPicture{art.backdrop, art.light}
+	return coverPicture{art.backdrop, art.light, vividOf(art.palette)}
+}
+
+// vividOf is the most vivid of a cover's colors.
+func vividOf(palette []style.Color) (vivid style.Color) {
+	vivid = style.RGB(128, 128, 128)
+	most := 0.0
+	for _, c := range palette {
+		if _, s, v := hsv(float64(c.R)/255, float64(c.G)/255, float64(c.B)/255); s*v > most {
+			vivid, most = c, s*v
+		}
+	}
+	return vivid
 }
 
 // madeCover stands for a cover of tint where no song has one: patches of the
@@ -151,7 +172,7 @@ func makeCover(tint style.Color) madeCover {
 			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = c.R, c.G, c.B, 255
 		}
 	}
-	return madeCover{coverPicture{ui.NewBitmap(blurImage(img)), meanLight(img)}, tint}
+	return madeCover{coverPicture{ui.NewBitmap(blurImage(img)), meanLight(img), tint}, tint}
 }
 
 // pictureShown is the picture the settings show the cover's backdrop with:
@@ -178,7 +199,7 @@ func coverTurn(tint style.Color) float32 {
 func drawCover(p *ui.Painter, r ui.Rect, cover coverPicture, tint style.Color, t float32) {
 	_, ground := backdropColors(tint)
 	o := shader.Options{Uniforms: map[string]any{
-		"Time": t, "Ground": ground, "Turn": coverTurn(tint),
+		"Time": t, "Ground": ground, "Vivid": cover.vivid, "Turn": coverTurn(tint),
 		// A dark cover is lit a little, a light one dimmed.
 		"Gain": float32(math.Min(math.Max(0.38/(float64(cover.light)+0.05), 0.85), 2.2)),
 	}}

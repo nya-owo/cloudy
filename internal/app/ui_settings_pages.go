@@ -118,9 +118,9 @@ type sceneThumb struct {
 	canvas *ui.Canvas
 	tint   style.Color
 	done   bool
-	melt   bool      // of the cover run together
-	waited bool      // its scene was not ready as the card first showed
-	at     time.Time // when it was first painted
+	cover  *ui.Bitmap // the one run together in it, if any
+	waited bool       // its scene was not ready as the card first showed
+	at     time.Time  // when it was first painted
 }
 
 // thumbFade is how long a picture that was waited for takes to fade in.
@@ -190,7 +190,11 @@ func (a *app) sceneThumbnail(id string, still bool) {
 			p.Clip(r, 8, func() { p.ImageRegion(th.canvas.Bitmap(), part, r, ui.ImageOptions{Tint: white.Alpha(in)}) })
 		}()
 		melt := melts() && (!p.Accelerated() || a.sceneReady(coverScene))
-		if th.done && th.tint == tint && th.melt == melt {
+		var cover coverPicture
+		if melt {
+			cover = a.pictureShown(tint)
+		}
+		if th.done && th.tint == tint && th.cover == cover.pic {
 			return
 		}
 		// One a frame, for the page to open, or take another song's color,
@@ -206,7 +210,7 @@ func (a *app) sceneThumbnail(id string, still bool) {
 		th.canvas.Draw(p, func(cp *ui.Painter) {
 			b := ui.Rect{W: float32(w), H: float32(h)}
 			if melt {
-				drawCover(cp, b, a.pictureShown(tint), tint, coverStill)
+				drawCover(cp, b, cover, tint, coverStill)
 				return
 			}
 			if still {
@@ -217,7 +221,7 @@ func (a *app) sceneThumbnail(id string, still bool) {
 			drawScene(cp, b, id, tint, 6.4, 0.4)
 			drawSceneOver(cp, b, id, tint, 6.4, 0.4, 1, nil, nil)
 		})
-		th.done, th.tint, th.melt = true, tint, melt
+		th.done, th.tint, th.cover = true, tint, cover.pic
 	})
 }
 
