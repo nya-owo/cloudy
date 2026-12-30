@@ -376,6 +376,10 @@ func (s radio) HeartMode(ctx context.Context, song, start, playlist string) ([]m
 	return result[[]music.Track](ctx, s.Plugin, "cloudy.radio.heartMode", args{"song": song, "start": start, "playlist": playlist})
 }
 
+func (s radio) Style(ctx context.Context, style, language string, limit int) ([]music.Track, error) {
+	return result[[]music.Track](ctx, s.Plugin, "cloudy.radio.style", args{"style": style, "language": language, "limit": limit})
+}
+
 type library struct{ *Plugin }
 
 func (s library) UserPlaylists(ctx context.Context, user string) (made, saved []music.Playlist, err error) {

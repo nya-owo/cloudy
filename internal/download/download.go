@@ -3,19 +3,19 @@
 package download
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/store"
@@ -226,68 +226,9 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 		}
 	}()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, st.URL, nil)
+	done, err := receive(ctx, st, tmp, progress)
 	if err != nil {
 		return File{}, err
-	}
-	for k, v := range st.Headers {
-		req.Header.Set(k, v)
-	}
-	// The progress is of the file, not of a compressed stream of it.
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
-	if err != nil {
-		return File{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return File{}, fmt.Errorf("下载请求失败（%d）", resp.StatusCode)
-	}
-	total := resp.ContentLength
-	if total <= 0 {
-		total = st.Size
-	}
-	var done int64
-	last := time.Now()
-	buf := make([]byte, 64<<10)
-	for {
-		var n int
-		var readErr error
-		if done == 0 {
-			// Enough to tell that it is no song Cloudy keeps, before all
-			// of it is fetched. A tag may say too little yet.
-			n, readErr = io.ReadAtLeast(resp.Body, buf, 512)
-			if readErr == io.ErrUnexpectedEOF {
-				readErr = io.EOF
-			}
-			if _, err := formatOf(bytes.NewReader(buf[:n])); err != nil && (readErr == nil || readErr == io.EOF) {
-				return File{}, err
-			}
-		} else {
-			n, readErr = resp.Body.Read(buf)
-		}
-		if n > 0 {
-			if _, err := tmp.Write(buf[:n]); err != nil {
-				return File{}, err
-			}
-			done += int64(n)
-			if progress != nil && time.Since(last) >= 100*time.Millisecond {
-				progress(done, total)
-				last = time.Now()
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return File{}, readErr
-		}
-	}
-	if progress != nil {
-		progress(done, total)
-	}
-	if total > 0 && done != total {
-		return File{}, fmt.Errorf("下载不完整")
 	}
 	// Named for what it is, which a source may have told wrong.
 	ext, err := formatOf(tmp)
@@ -376,14 +317,29 @@ func DropParts(dir string, before time.Time) {
 	}
 }
 
+// nameBytes is how long a name may be in UTF-8, of which a Chinese letter
+// takes three: Linux refuses more than 255 bytes, and the format, and the
+// " (2)" of a second song by that name, come after it. Windows counts
+// letters.
+var nameBytes = func() int {
+	if runtime.GOOS == "windows" {
+		return math.MaxInt
+	}
+	return 240
+}()
+
 // truncate keeps at most n runes, so a long title does not pass what a file
 // system takes.
 func truncate(name string, n int) string {
-	if utf8.RuneCountInString(name) <= n {
+	kept := []rune(name)
+	kept = kept[:min(n, len(kept))]
+	for len(string(kept)) > nameBytes {
+		kept = kept[:len(kept)-1]
+	}
+	if len(string(kept)) == len(name) {
 		return name
 	}
-	runes := []rune(name)
-	return strings.TrimRight(string(runes[:n]), " .")
+	return strings.TrimRight(string(kept), " .")
 }
 
 // uniquePath keeps a second song of the same name from writing over the

@@ -37,7 +37,7 @@ const (
 	pageCloud
 	pageStyle // the day's songs in the styles picked
 	pageLocal // the listener's own music, in the folders they chose
-	pageWeek  // 本周听歌排行, the songs played most in the last seven days
+	pageWeek  // 本周听歌排行, the songs played most this week
 	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
 	pageHistoryDaily
 )
@@ -180,6 +180,11 @@ type app struct {
 	homeLoading       bool
 	homeGen           int       // counts loads of the home page, to drop what an old one gives
 	homeAt            time.Time // when what the home page shows was asked for
+	// homeShort says some of the home page did not come, and is asked for
+	// again at homeNext, homeTries times by now.
+	homeShort bool
+	homeTries int
+	homeNext  time.Time
 
 	playlists  map[music.Ref]*music.Playlist
 	loadingPl  map[music.Ref]bool
@@ -374,6 +379,7 @@ type app struct {
 	openedGen int          // the queue they began (RadioGeneration), nothing playing before
 
 	restored     bool        // playback picked up where it was left
+	sessionWaits bool        // it is to be, once the account answers: nothing is saved over it until then
 	savedSession string      // the session as last kept
 	sessionDue   bool        // a save of the session is due
 	resume       resumeState // where playlists were left (#145)
@@ -725,6 +731,9 @@ func Run() error {
 		// A window restored in full screen (by a run that ended in it) is
 		// known to be, so that F11 takes it out.
 		a.npFull = a.win.IsFullScreen()
+		turned := func() { a.post(func() { a.sawFullScreen(a.win.IsFullScreen()) }) }
+		a.win.OnEnterFullScreen(turned)
+		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
@@ -755,6 +764,7 @@ func Run() error {
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
+		recordWrites.finish(5 * time.Second)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()

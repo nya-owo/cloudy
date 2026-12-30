@@ -203,7 +203,7 @@ func TestStuck(t *testing.T) {
 	if _, err := p.Lyrics(ctx, "spin"); err != context.DeadlineExceeded {
 		t.Fatal(err)
 	}
-	if _, err := p.Search(t.Context(), "", music.SearchTracks, 1, 0); err != music.ErrNoSource {
+	if _, err := p.Search(t.Context(), "", music.SearchTracks, 1, 0); !errors.Is(err, music.ErrNoSource) {
 		t.Fatalf("hung VM: %v", err)
 	}
 	if _, err := p.Search(t.Context(), "", music.SearchTracks, 1, 0); err != nil {
@@ -314,7 +314,7 @@ func TestClose(t *testing.T) {
 	call := stream(p, t.Context(), "pending")
 	req := take(t, requests)
 	p.Close()
-	if err := take(t, call); err != music.ErrNoSource {
+	if err := take(t, call); !errors.Is(err, music.ErrNoSource) {
 		t.Fatal(err)
 	}
 	take(t, req.done)
@@ -353,7 +353,7 @@ func TestModule(t *testing.T) {
 		t.Fatal(a)
 	}
 	p.Close()
-	if _, err := p.Recent(t.Context()); err != music.ErrNoSource {
+	if _, err := p.Recent(t.Context()); !errors.Is(err, music.ErrNoSource) {
 		t.Fatal(err)
 	}
 }
@@ -386,7 +386,7 @@ func TestLoopStop(t *testing.T) {
 		} else {
 			v.loop.StopNoWait()
 		}
-		if err := take(t, call); err != music.ErrNoSource {
+		if err := take(t, call); !errors.Is(err, music.ErrNoSource) {
 			t.Fatal(err)
 		}
 		take(t, req.done)

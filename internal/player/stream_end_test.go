@@ -101,8 +101,14 @@ func TestSongShorterThanItsSourceSays(t *testing.T) {
 		keep := func(part string, n int64) (string, bool) { kept = true; return part, true }
 		dl := startDownload(srv.URL, nil, int64(len(song))+500, nil, keep, nil)
 		got, err := allOf(dl)
-		if err != nil || !bytes.Equal(got, song) || dl.Progress() != 1 {
-			t.Errorf("chunked %v: %d bytes of %d, %v, share %v, after %d requests", chunked, len(got), len(song), err, dl.Progress(), calls)
+		// While the download is busy, Progress says what it said last.
+		share := dl.Progress()
+		for i := 0; share != 1 && i < 2000; i++ {
+			time.Sleep(time.Millisecond)
+			share = dl.Progress()
+		}
+		if err != nil || !bytes.Equal(got, song) || share != 1 {
+			t.Errorf("chunked %v: %d bytes of %d, %v, share %v, after %d requests", chunked, len(got), len(song), err, share, calls)
 		}
 		if kept {
 			t.Errorf("chunked %v: the cache kept it", chunked)

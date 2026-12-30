@@ -15,7 +15,7 @@ import (
 
 // The pages of the home page's calendar beyond the daily card and 风格推荐:
 // the personal FM, playing there; 私人雷达, with the other radars beside
-// it; and 听歌周报, the songs played most in the last seven days. Which of
+// it; and 听歌周报, the songs played most this week. Which of
 // them the calendar holds, and in what order, the listener picks in the
 // settings.
 
@@ -503,7 +503,7 @@ func (a *app) deckTabs(pages []deckPage) {
 
 // deckDesc says what a page shows.
 func deckDesc(pg deckPage) string {
-	return [...]string{"今天的 30 首推荐", "按你选的风格挑选", "无尽推荐，直接在首页收听", "每天更新的雷达歌单", "最近 7 天听得最多的歌"}[pg]
+	return [...]string{"今天的 30 首推荐", "按你选的风格挑选", "无尽推荐，直接在首页收听", "每天更新的雷达歌单", "这一周听得最多的歌"}[pg]
 }
 
 // drawer builds fn under what comes before it while open, growing into

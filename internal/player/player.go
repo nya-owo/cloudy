@@ -356,11 +356,7 @@ func (p *Player) ended() {
 	}
 	if p.repeat == RepeatOne {
 		// Each time round is a listen of its own, told as it ends.
-		p.heardGen = 0
-		p.out.Seek(0)
-		p.out.Play()
-		p.fade.fade(1, fadeIn, nil)
-		p.sync()
+		p.playRound()
 		return
 	}
 	if p.at+1 >= len(p.order) && p.feed != nil {
@@ -372,7 +368,20 @@ func (p *Player) ended() {
 		p.sync()
 		return
 	}
-	p.Next()
+	// Paused as its last moment sounded out, the next waits for play too.
+	p.loadSkipping(p.nextPosition(), 0, p.playing, 0, 1)
+}
+
+// playRound begins the song that ended over, or has it ready to, paused as
+// its last moment sounded out.
+func (p *Player) playRound() {
+	p.heardGen = 0
+	p.out.Seek(0)
+	if p.playing {
+		p.out.Play()
+		p.fade.fade(1, fadeIn, nil)
+	}
+	p.sync()
 }
 
 // PlayQueue replaces the queue with tracks and plays the one at start.
@@ -524,8 +533,7 @@ func (p *Player) refill() {
 		switch {
 		case !p.awaiting:
 		case p.at+1 < len(p.order):
-			p.awaiting = false
-			p.load(p.at + 1)
+			p.loadSkipping(p.at+1, 0, p.playing, 0, 1)
 		default:
 			// The radio has nothing more: it stops at its end.
 			p.awaiting, p.playing = false, false
@@ -724,6 +732,7 @@ func (p *Player) Next() {
 	at := p.nextPosition()
 	if at < 0 {
 		p.stop()
+		p.playing = true
 		p.awaitFeed()
 		return
 	}
@@ -761,6 +770,12 @@ var yieldOutput = audio.Yield
 
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
+	if p.awaiting {
+		// The song played is over: this is of the one the radio gives next.
+		p.playing = !p.playing
+		p.sync()
+		return
+	}
 	if p.out == nil {
 		switch {
 		case p.loading:
@@ -781,14 +796,17 @@ func (p *Player) TogglePlay() {
 		p.cutTail()
 		p.fade.fade(0, fadeOut, func() {
 			p.post(func() {
-				if p.out == out && !p.playing {
-					out.Pause()
-					// Paused by the listener, a device had to itself
-					// (独占模式) goes back to the system at once, for other
-					// apps to play through (#300).
-					yieldOutput()
-					p.sync()
+				if p.playing {
+					return
 				}
+				if p.out == out {
+					out.Pause()
+				}
+				// Paused by the listener, a device had to itself
+				// (独占模式) goes back to the system at once, for other
+				// apps to play through (#300).
+				yieldOutput()
+				p.sync()
 			})
 		})
 		p.sync()
@@ -845,6 +863,13 @@ func (p *Player) Seek(t time.Duration) {
 	// the jump, and this one takes its place, playing on from there.
 	if !out.Playing() && !p.seeking {
 		out.Seek(p.heard(t))
+		if p.playing {
+			// It had just ended, or waited for the radio's next: moved back,
+			// it plays on.
+			p.awaiting = false
+			out.Play()
+			p.fade.fade(1, fadeIn, nil)
+		}
 		p.sync()
 		return
 	}
@@ -1337,12 +1362,9 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 	}
 	p.fade.attach(p.out, level)
 	p.applyGain()
-	p.out.OnEnd(func() {
-		p.post(func() {
-			if gen == p.gen {
-				p.finish(checked)
-			}
-		})
+	out := p.out
+	out.OnEnd(func() {
+		p.post(func() { p.outEnded(gen, out, checked) })
 	})
 	var start time.Duration
 	if p.pending > 0 {
@@ -1575,6 +1597,14 @@ func (s *Session) valid() bool {
 		seen[i] = true
 	}
 	return true
+}
+
+// outEnded hears that out, playing the load of gen, came to its end: unless
+// the song was moved back before the main thread came to hear of it.
+func (p *Player) outEnded(gen int, out *audio.Player, s *checkedStream) {
+	if gen == p.gen && !p.seeking && !out.Playing() {
+		p.finish(s)
+	}
 }
 
 // finish keeps a broken stream from looking like a song played to its end.

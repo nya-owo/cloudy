@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -141,10 +142,12 @@ func writeNetWeeks(uid int64, weeks map[int64]netWeek) {
 	if err != nil {
 		return
 	}
-	err = store.Save(path, weeks, weeks)
-	if err != nil {
-		log.Printf("listening: %v", err)
-	}
+	weeks = maps.Clone(weeks)
+	recordWrites.save(path, func() {
+		if err := store.Save(path, weeks, weeks); err != nil {
+			log.Printf("listening: %v", err)
+		}
+	})
 }
 
 // untold takes back that NetEase was told of Cloudy's latest play of the

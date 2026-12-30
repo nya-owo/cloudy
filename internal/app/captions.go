@@ -60,7 +60,9 @@ type captionState struct {
 	tr      *transcript // nil while it loads
 	lines   []lyrics.Line
 	work    *captionWork  // the transcription running, or nil
-	failed  music.Ref     // the episode the transcription failed for
+	failed  music.Ref     // the episode the transcription failed for, given up
+	fails   int           // how often in a row it has
+	again   *time.Timer   // while it holds, one that failed waits to go on
 	saved   time.Duration // how far the transcript on disk is written down
 	// idle, while it holds, lets the model go once nothing has asked for
 	// it for keepCaptionModelFor: a gigabyte is held for nothing then.
@@ -241,15 +243,19 @@ func (a *app) syncCaptions() {
 		a.pauseCaptions()
 		a.saveTranscript()
 		cs.program, cs.tr, cs.lines = program, nil, nil
+		a.forgetCaptionFailure()
 		if !program.IsZero() && a.captionsShown() {
 			a.loadTranscript(program)
 		}
+	}
+	if !a.captionsOn() {
+		a.forgetCaptionFailure() // on again, it starts anew
 	}
 	if program.IsZero() || !a.captionsOn() || cs.failed == program {
 		a.stopCaptions()
 		return
 	}
-	if cs.tr == nil || !a.pl.Ready() {
+	if cs.tr == nil || !a.pl.Ready() || cs.again != nil {
 		// The model stays for a while, for the episode or its transcript to
 		// load, and then goes, as it is a gigabyte held for nothing.
 		a.keepCaptionModel()
@@ -268,6 +274,44 @@ func (a *app) syncCaptions() {
 		return
 	}
 	a.transcribe(program, from, until)
+}
+
+// captionRetryAfter is how long after a transcription failed it goes on, the
+// first time; the second, twice that. It reads the audio on a connection of
+// its own, which breaks as the player's does, and the player opens another.
+var captionRetryAfter = 5 * time.Second
+
+// captionTries is how often in a row a transcription may fail, writing
+// nothing more down, before it is given up.
+const captionTries = 3
+
+// captionFailed has the transcription go on in a while, or gives it up.
+func (a *app) captionFailed(program music.Ref) {
+	cs := &a.captions
+	cs.fails++
+	if cs.fails >= captionTries {
+		cs.failed = program
+		return
+	}
+	cs.again = time.AfterFunc(time.Duration(cs.fails)*captionRetryAfter, func() {
+		a.post(func() {
+			if cs.program == program && cs.again != nil {
+				cs.again = nil
+				a.syncCaptions()
+			}
+		})
+	})
+}
+
+// forgetCaptionFailure has the episode's transcription start as if none had
+// failed.
+func (a *app) forgetCaptionFailure() {
+	cs := &a.captions
+	cs.failed, cs.fails = music.Ref{}, 0
+	if cs.again != nil {
+		cs.again.Stop()
+		cs.again = nil
+	}
 }
 
 // stopCaptions stops the transcription, if one runs, and lets the model
@@ -404,6 +448,9 @@ func (a *app) captionHeard(w *captionWork, at time.Duration) {
 		return
 	}
 	w.at = max(w.at, at)
+	if at > w.from {
+		cs.fails = 0
+	}
 	cs.tr.Spans = addSpan(cs.tr.Spans, span{w.from, at})
 	// Kept a minute at a time, should the app not quit as it should.
 	if at > cs.saved+time.Minute || at < cs.saved {
@@ -423,7 +470,7 @@ func (a *app) captionDone(w *captionWork, err error, stopped bool) {
 		return
 	}
 	if err != nil {
-		cs.failed = w.program
+		a.captionFailed(w.program)
 		a.saveTranscript()
 		return
 	}

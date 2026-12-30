@@ -119,11 +119,21 @@ func (q *jobQueue[T, K]) run(it T, post, progressPost func(func()), work func(ct
 	q.over = over
 	go func() {
 		end := work(ctx, func(done, size int64) {
-			progressPost(func() {
-				if gen == q.gen && q.running != nil {
-					q.done, q.size = done, size
-				}
-			})
+			// progressPost waits for the main thread, which waits for this job
+			// to end as the app quits (leave).
+			noted := make(chan struct{})
+			go func() {
+				defer close(noted)
+				progressPost(func() {
+					if gen == q.gen && q.running != nil {
+						q.done, q.size = done, size
+					}
+				})
+			}()
+			select {
+			case <-noted:
+			case <-ctx.Done():
+			}
 		})
 		close(over)
 		post(func() {
