@@ -101,9 +101,11 @@ func (a *app) view() {
 		}
 		return ui.MotionSystem
 	}), func(m, _ ui.MotionSetting) { c.SetMotion(m) })
-	// Poll quietly while the real window is open. Testers do not start
-	// background account requests just by drawing a frame.
-	poll := ticking(just(30*time.Second), func() bool { return a.win != nil && a.profile != nil })
+	// Poll quietly while the real window shows: hidden, it asks as it comes
+	// back (OnFocus). Testers do not start background account requests just
+	// by drawing a frame.
+	hidden := c.WindowHidden()
+	poll := ticking(just(30*time.Second), func() bool { return a.win != nil && a.profile != nil && !hidden.Get() })
 	follow(func() [2]any {
 		return [2]any{poll(), a.profile}
 	}, func(_, _ [2]any) {
