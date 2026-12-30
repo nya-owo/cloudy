@@ -198,6 +198,18 @@ func (hp *heldPose) moved() bool {
 	return math.Abs(float64(hp.scale-1)) > 1e-4 || abs32(hp.dx) > 0.01 || abs32(hp.dy) > 0.01
 }
 
+// keepRate keeps the letters moved from having the line painted at the
+// display's own rate, past sweepRate's: a text whose scale is not what it was
+// asks for a frame more, to be drawn sharp once it rests, and theirs never
+// is; but only the first text scaled in a paint is asked about. So one that
+// shows nothing comes first, scaled too little to count, as hp is.
+func (l *sweepLayout) keepRate(p *ui.Painter, at ui.Point, hp *heldPose) {
+	k := 1 + (hp.scale-1)/1000
+	p.Transform(ui.Matrix{A: k, D: k}, func() {
+		p.TextColored(l.layout, at.X, at.Y, white.Alpha(0), func(int) (s.Color, bool) { return s.Color{}, false })
+	})
+}
+
 // moveTo has what paint paints of the line, laid out as l with its corner at
 // at, moved as the piece is posed.
 func (l *sweepLayout) moveTo(p *ui.Painter, at ui.Point, hp *heldPose, paint func()) {

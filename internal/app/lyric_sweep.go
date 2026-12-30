@@ -321,10 +321,16 @@ func paintSweep(p *ui.Painter, l *sweepLayout, at ui.Point, row int, x float32, 
 		return
 	}
 	sweepInk(p, l, at, at, row, x, sp, func(c s.Color) { l.paintRest(p, at, sp.held, c) })
-	for i := range sp.held {
-		if hp := &sp.held[i]; hp.moved() {
-			piece(hp)
+	for i, first := 0, true; i < len(sp.held); i++ {
+		hp := &sp.held[i]
+		if !hp.moved() {
+			continue
 		}
+		if first {
+			l.keepRate(p, at, hp)
+			first = false
+		}
+		piece(hp)
 	}
 }
 
