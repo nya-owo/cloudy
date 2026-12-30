@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,9 @@ type togetherState struct {
 	behind  bool
 	follows int
 	missed  int
+	// waited is whether a list came without the song to play in it, and the
+	// room was asked again.
+	waited bool
 	// natural is whether the song before ended by itself: only the
 	// leader tells the room to go on, the other waits for it.
 	natural bool
@@ -97,6 +101,8 @@ func (t togetherTold) posAt(now time.Time) time.Duration {
 type togetherReport struct {
 	l    together.Local
 	seek bool
+	// merged is whether something the listener did before it is not told.
+	merged bool
 }
 
 // togetherEnd is what the dialog says of a room that ended.
@@ -572,7 +578,7 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	t.toldTrack, t.opening, t.localOnly = a.pl.Current(), false, false
 	t.them = t.told
 	t.stop = make(chan struct{})
-	t.behind, t.missed = false, 0
+	t.behind, t.missed, t.waited = false, 0, false
 	t.sent = make(chan togetherReport, 1)
 	go a.togetherLoop(t.gen, t.s, t.stop, t.sent)
 	if quiet {
@@ -593,6 +599,9 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 			case <-stop:
 				return
 			default:
+			}
+			if r.merged {
+				s.Missed()
 			}
 			s.Changed(r.l, r.seek)
 			continue
@@ -780,16 +789,40 @@ func (a *app) togetherAgain() {
 	}
 }
 
+// togetherWaits reports whether the room's list is to wait for the song to
+// play in it: it has not the one playing here, and comes with no other. The
+// other member going to a song of another list tells the room of the list
+// first, and of the song a moment after; the room is asked again, once.
+func (a *app) togetherWaits(f *together.Follow, known map[string]music.Track, playing *music.Track) bool {
+	t := &a.together
+	id := roomSong(playing)
+	_, theirs := known[f.Song]
+	if t.waited || id == "" || f.Command && theirs || slices.Contains(f.Queue, id) {
+		t.waited = false
+		return false
+	}
+	t.waited, t.behind = true, true
+	if f.Command {
+		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: time.Now()}
+	}
+	a.togetherAgain()
+	return true
+}
+
 // togetherPlay does f, with the tracks of its list known.
 func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fresh bool) {
 	t := &a.together
-	t.applying = true
-	defer func() { t.applying = false }()
+	prev := a.pl.Current()
 	if f.Queue != nil {
+		if a.togetherWaits(f, known, prev) {
+			t.fresh = t.fresh || fresh
+			return
+		}
 		t.behind = false
 	}
+	t.applying = true
+	defer func() { t.applying = false }()
 	now := time.Now()
-	prev := a.pl.Current()
 	wasOpening := t.opening && prev == t.toldTrack
 	prevSongID := roomSong(prev)
 	name := a.togetherPartnerName()
@@ -806,6 +839,7 @@ func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fre
 				}
 			}
 		}
+		listed := len(tracks)
 		if f.Command {
 			if _, ok := index[f.Song]; !ok {
 				if tr, ok := known[f.Song]; ok {
@@ -815,6 +849,22 @@ func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fre
 			}
 		}
 		if len(tracks) > 0 {
+			start, from, play := 0, a.pl.Position(), a.pl.Playing()
+			if f.Command {
+				start, sharedCommand = index[f.Song]
+			}
+			if sharedCommand {
+				from, play = f.Position, f.Playing
+			} else if i, ok := index[prevSongID]; ok {
+				// The list is the room's even when the song asked for is
+				// not known here: the song playing goes on in it.
+				start = i
+			} else if prevSongID != "" {
+				start = len(tracks) // or after it, as none of it was asked for
+				tracks = append(tracks, *prev)
+			} else {
+				from = 0 // of something else
+			}
 			var order []int
 			if f.Mode == music.RoomRandom {
 				for _, id := range f.Shuffled {
@@ -822,17 +872,9 @@ func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fre
 						order = append(order, i)
 					}
 				}
-			}
-			start, from, play := 0, a.pl.Position(), a.pl.Playing()
-			if f.Command {
-				start, sharedCommand = index[f.Song]
-			}
-			if sharedCommand {
-				from, play = f.Position, f.Playing
-			} else {
-				// The list is the room's even when the song asked for is
-				// not known here: the song playing goes on in it.
-				start = index[prevSongID]
+				for i := listed; i < len(tracks); i++ {
+					order = append(order, i)
+				}
 			}
 			a.pl.Share(tracks, order, playerMode(f.Mode), start, from, play)
 			shared = true
@@ -974,7 +1016,7 @@ func (a *app) togetherNoteLocal() {
 	r := togetherReport{l: l, seek: seek}
 	select {
 	case old := <-t.sent:
-		r.seek = r.seek || old.seek
+		r.seek, r.merged = r.seek || old.seek, true
 	default:
 	}
 	t.sent <- r

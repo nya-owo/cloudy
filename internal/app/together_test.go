@@ -599,3 +599,47 @@ func TestTogetherKeepsTheLastReport(t *testing.T) {
 		t.Fatalf("waiting: %+v, want the seek to 110 s", got)
 	}
 }
+
+// Going to a song of another list, the other member tells the room of the
+// list first. Until the song is told as well, what plays here plays on.
+func TestTogetherListBeforeItsSong(t *testing.T) {
+	list := &together.Follow{Queue: []string{"2", "3"}, Mode: music.RoomOrderLoop}
+	a, loads := togetherLoadingApp(t)
+	tr := loads.tracks
+	at := a.pl.Position()
+	a.togetherPlay(list, known(tr[1], tr[2]), false)
+	if playsNow(a) != 1 || a.pl.Position() != at || !a.together.behind || len(reports(a)) != 0 {
+		t.Fatalf("song %d at %v, behind %v", playsNow(a), a.pl.Position(), a.together.behind)
+	}
+	a.togetherPlay(&together.Follow{Queue: list.Queue, Mode: list.Mode, Command: true, Song: "3", Playing: true, Position: time.Second}, known(tr[1], tr[2]), false)
+	loads.settle(t, a, 1)
+	if playsNow(a) != 3 || a.together.behind || len(a.pl.Queue()) != 2 || len(reports(a)) != 0 {
+		t.Errorf("then song %d of %d, behind %v", playsNow(a), len(a.pl.Queue()), a.together.behind)
+	}
+
+	// No song comes with it still: what plays here goes on, in their list.
+	for _, mode := range []string{music.RoomOrderLoop, music.RoomRandom} {
+		a, loads = togetherLoadingApp(t)
+		at = a.pl.Position()
+		f := &together.Follow{Queue: []string{"2", "3"}, Shuffled: []string{"3", "2"}, Mode: mode}
+		a.togetherPlay(f, known(tr[1], tr[2]), false)
+		a.togetherPlay(f, known(tr[1], tr[2]), false)
+		if playsNow(a) != 1 || a.pl.Position() != at || a.together.behind || len(a.pl.Queue()) != 3 || a.pl.Shuffle() != (mode == music.RoomRandom) {
+			t.Errorf("%s: song %d of %d at %v", mode, playsNow(a), len(a.pl.Queue()), a.pl.Position())
+		}
+	}
+}
+
+// The next song and back again, before the room is told of either: it is
+// told that there was more than the one it hears of.
+func TestTogetherTellsOfMerged(t *testing.T) {
+	a, loads := togetherLoadingApp(t)
+	a.together.sent = make(chan togetherReport, 1)
+	a.pl.Jump(1)
+	loads.settle(t, a, 1)
+	a.pl.Jump(0)
+	loads.settle(t, a, 1)
+	if r := reports(a); len(r) != 1 || !r[0].merged || r[0].l.Song != "1" {
+		t.Errorf("told %+v", r)
+	}
+}
