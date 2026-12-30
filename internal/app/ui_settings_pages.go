@@ -171,6 +171,11 @@ func (a *app) sceneThumbnail(id string, still bool) {
 		if !still && !p.Accelerated() {
 			w, h = 44, 24
 		}
+		if th.canvas != nil {
+			if cw, ch := th.canvas.Size(); cw != w || ch != h {
+				th.canvas, th.done = nil, false // the GPU went away, or came back
+			}
+		}
 		if th.canvas == nil {
 			th.canvas = ui.NewCanvas(w, h)
 		}
@@ -824,7 +829,7 @@ func (a *app) nowPlayingPreview(pinned bool) {
 			// Without a GPU, a small still picture of the scene, as Now
 			// Playing's own backdrop is.
 			backdrop, still := backdrop, still
-			if fog && !p.Accelerated() {
+			if (fog || backdrop.back != "") && !p.Accelerated() {
 				div := cpuSceneDiv(r.W)
 				w, h = int(r.W/div)+1, int(r.H/div)+1
 				backdrop.moving, still = false, true

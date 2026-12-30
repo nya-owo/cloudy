@@ -91,4 +91,24 @@ func TestScenesWithoutGPUStaySmall(t *testing.T) {
 	if tt.FrameRequested() {
 		t.Error("still pictures ask for frames")
 	}
+
+	// Made while there was a GPU, a picture is made anew at its size without.
+	th := a.settingsView.thumbs["scene-bokeh"]
+	if th == nil {
+		t.Fatalf("no picture of 光斑: %v", a.settingsView.thumbs)
+	}
+	th.canvas, th.done = ui.NewCanvas(176, 96), true
+	// The cover flowing is as slow to paint as a scene.
+	a.settings.Fog, a.settings.CoverBack = false, coverFlow
+	a.redraw()
+	for range 3 {
+		tt.Frame()
+		tt.Advance(backdropFrame)
+	}
+	if w, h := th.canvas.Size(); !th.done || w*h > 1100 {
+		t.Errorf("then %d by %d, painted %v", w, h, th.done)
+	}
+	if pv.shown.back != coverFlow || pv.shown.moving || pv.w > 100 {
+		t.Errorf("the cover's preview is %d by %d, shows %+v", pv.w, pv.h, pv.shown)
+	}
 }
