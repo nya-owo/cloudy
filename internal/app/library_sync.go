@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -127,8 +128,15 @@ func (a *app) libraryAnswered(gen, revision int, r libraryReply) {
 		}
 		a.heartsGone(a.liked, time.Now())
 	}
-	if r.listsErr == nil {
-		a.mine, a.saved = r.made, r.saved
+	// The same lists again leave the sidebar as it is, and a playlist being
+	// dragged there stays in hand: the next refresh has what changed.
+	if r.listsErr == nil && a.mineSidebar.drag == "" {
+		if !reflect.DeepEqual(a.mine, r.made) {
+			a.mine = r.made
+		}
+		if !reflect.DeepEqual(a.saved, r.saved) {
+			a.saved = r.saved
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
@@ -66,8 +67,14 @@ func (a *app) boot() {
 // in again as the network is back. Another login meanwhile ends it.
 func (a *app) askAccountLater() {
 	gen, ends := a.accountGen, a.loginEnds()
+	signingIn := func() (open bool) {
+		if a.win != nil {
+			mygo.RunOnMain(func() { open = a.login.open })
+		}
+		return open
+	}
 	go func() {
-		if prof := accountLater(ends); prof != nil {
+		if prof := accountLater(ends, signingIn); prof != nil {
 			a.post(func() {
 				if gen == a.accountGen {
 					if a.login.pick == accountSource() { // not another source's sign-in
@@ -81,15 +88,17 @@ func (a *app) askAccountLater() {
 }
 
 // accountLater asks the source who is signed in until it answers, less and
-// less often, or ends closes.
-func accountLater(ends <-chan struct{}) *music.Account {
+// less often, or ends closes. Nobody is no answer yet while signingIn: the
+// source has the session it kept aside then, and takes it back should the
+// listener close the sign-in.
+func accountLater(ends <-chan struct{}, signingIn func() bool) *music.Account {
 	for wait := bootRetries.later; ; wait = min(2*wait, 4*bootRetries.later) {
 		select {
 		case <-ends:
 			return nil
 		case <-time.After(wait):
 		}
-		if p, err := accountOf(); err == nil || errors.Is(err, music.ErrSignIn) {
+		if p, err := accountOf(); (err == nil || errors.Is(err, music.ErrSignIn)) && (p != nil || !signingIn()) {
 			return p
 		}
 	}

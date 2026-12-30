@@ -271,8 +271,9 @@ func (a *app) grantPlugin(id string, on bool) error {
 	return a.pluginJob(func() (func(), error) { return nil, p.Grant(on) })
 }
 
-// pluginWrite is a setting of plugin id on its way to it.
-type pluginWrite struct{ id, key, value string }
+// pluginWrite is a setting of plugin id on its way to it: one that is a file
+// has the file's name for its value.
+type pluginWrite struct{ id, key, value, file string }
 
 // pluginSetting is a setting as the listener has it, kept by now or waiting
 // to be.
@@ -291,19 +292,29 @@ func (a *app) pluginSetting(id, key string) string {
 // setPluginSetting has the plugin take a setting once it is done with what
 // it does: with one before, which it may ask a server about.
 func (a *app) setPluginSetting(id, key, value string) error {
-	p := a.plugins.installed[id]
+	return a.queuePluginWrite(pluginWrite{id: id, key: key, value: value})
+}
+
+// setPluginFile has the plugin take the file at path the same way.
+func (a *app) setPluginFile(id, key, path string) error {
+	return a.queuePluginWrite(pluginWrite{id: id, key: key, value: filepath.Base(path), file: path})
+}
+
+func (a *app) queuePluginWrite(w pluginWrite) error {
+	p := a.plugins.installed[w.id]
 	if p == nil || !pluginActive(p) {
 		return music.ErrNoSource
 	}
 	m := &a.plugins
-	at := slices.IndexFunc(m.writes, func(w pluginWrite) bool { return w.id == id && w.key == key })
+	same := func(o pluginWrite) bool { return o.id == w.id && o.key == w.key }
+	at := slices.IndexFunc(m.writes, same)
 	if at == 0 && m.writing {
-		at = 1 + slices.IndexFunc(m.writes[1:], func(w pluginWrite) bool { return w.id == id && w.key == key })
+		at = 1 + slices.IndexFunc(m.writes[1:], same)
 	}
 	if at > 0 || at == 0 && !m.writing {
-		m.writes[at].value = value
+		m.writes[at] = w
 	} else {
-		m.writes = append(m.writes, pluginWrite{id, key, value})
+		m.writes = append(m.writes, w)
 	}
 	a.writePluginSetting()
 	return nil
@@ -322,7 +333,12 @@ func (a *app) writePluginSetting() {
 		}
 		m.writing = true
 		a.pluginJob(func() (func(), error) {
-			err := p.SetSetting(w.key, w.value)
+			var err error
+			if w.file != "" {
+				err = p.SetFile(w.key, w.file)
+			} else {
+				err = p.SetSetting(w.key, w.value)
+			}
 			a.post(func() { a.pluginSettingWritten(p, w, err) })
 			return nil, err
 		})
@@ -345,14 +361,6 @@ func (a *app) pluginSettingWritten(p *plugin.Plugin, w pluginWrite, err error) {
 			a.pluginUI.refuse(pluginSettingKey(w.id, w.key), w.value)
 		}
 	}
-}
-
-func (a *app) setPluginFile(id, key, path string) error {
-	p := a.plugins.installed[id]
-	if p == nil || !pluginActive(p) {
-		return music.ErrNoSource
-	}
-	return a.pluginJob(func() (func(), error) { return nil, p.SetFile(key, path) })
 }
 
 // Checking releases must not block adding or removing plugins.
