@@ -421,8 +421,9 @@ func (s *Session) Poll(l Local) (*Follow, error) {
 		f.Position = position(*c, s.now().Add(s.skew))
 		s.remember(f.Song, f.Playing, f.Position)
 	}
-	if untold == nil {
-		s.failures = 0
+	s.failures = 0
+	if untold != nil {
+		s.failures = 1 // the room answers: it is only what was done here it refuses
 	}
 	if f != nil {
 		return f, nil // handed over once: not lost with what went untold

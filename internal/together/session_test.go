@@ -711,8 +711,8 @@ func TestRefusedChange(t *testing.T) {
 		if _, err := s.Poll(mine); err != nil {
 			failed++
 		}
-		if len(f.beats) == 1 && f.beats[0] != "1" {
-			t.Fatalf("the room is told that %s plays, which it refused", f.beats[0])
+		if n := len(f.beats); failed < maxTries && n > 0 && f.beats[n-1] != "1" {
+			t.Fatalf("the room is told that %s plays, which it refused", f.beats[n-1])
 		}
 	}
 	if failed != maxTries || s.Delay() != pollEvery || len(f.beats) < 8 {

@@ -57,6 +57,11 @@ type togetherState struct {
 	behind  bool
 	follows int
 	missed  int
+	// ahead is the list on its way, nil for none, and loads counts the
+	// loads begun: only the last one's end counts, or two under way would
+	// have each other done again for ever.
+	ahead *together.Follow
+	loads int
 	// waited is whether a list came without the song to play in it, and the
 	// room was asked again.
 	waited bool
@@ -723,14 +728,15 @@ func (a *app) togetherFollow(gen int, f *together.Follow, fresh bool) {
 			}
 		}
 		if len(missing) > 0 {
-			t.behind = true
+			t.behind, t.ahead = true, f
 			if f.Command {
 				t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: time.Now()}
 			}
-			follow, asked := t.follows, time.Now()
+			t.loads++
+			follow, load, asked := t.follows, t.loads, time.Now()
 			go func() {
 				tracks, err := roomDetails(accountSource(), missing)
-				a.post(func() { a.togetherLoaded(gen, follow, f, known, tracks, err, fresh, asked) })
+				a.post(func() { a.togetherLoaded(gen, load, follow, f, known, tracks, err, fresh, asked) })
 			}()
 			return
 		}
@@ -746,10 +752,14 @@ var roomDetails = sourceDetails
 // togetherLoaded plays the room's list, tracks of it now loaded. Where that
 // failed, or the room asked for more meanwhile, the whole room is asked for
 // again; where the listener picked a song meanwhile, theirs stays.
-func (a *app) togetherLoaded(gen, follow int, f *together.Follow, known map[string]music.Track, tracks []music.Track, err error, fresh bool, asked time.Time) {
+func (a *app) togetherLoaded(gen, load, follow int, f *together.Follow, known map[string]music.Track, tracks []music.Track, err error, fresh bool, asked time.Time) {
 	t := &a.together
 	if gen != t.gen || !t.behind {
 		return
+	}
+	if load != t.loads {
+		t.fresh = t.fresh || fresh
+		return // a later one is on its way
 	}
 	if err != nil && len(tracks) == 0 {
 		if t.missed++; t.missed == 1 {
@@ -801,7 +811,7 @@ func (a *app) togetherWaits(f *together.Follow, known map[string]music.Track, pl
 		t.waited = false
 		return false
 	}
-	t.waited, t.behind = true, true
+	t.waited, t.behind, t.ahead = true, true, nil
 	if f.Command {
 		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: time.Now()}
 	}
@@ -995,7 +1005,13 @@ func (a *app) togetherNoteLocal() {
 			return
 		}
 	}
-	if t.behind {
+	if f := t.ahead; t.behind && f != nil && cur == t.toldTrack && l.Song != "" && l.Song == t.them.song && slices.Contains(f.Queue, l.Song) && !t.natural && !t.localOnly {
+		// The room plays this song too, and only its list is on its way:
+		// what is done to the song is told, in that list, and stays as the
+		// list comes.
+		l.Queue, l.Shuffled, l.Mode = f.Queue, f.Shuffled, f.Mode
+		f.Command = false
+	} else if t.behind {
 		if cur == t.toldTrack || l.Song == "" || t.natural {
 			// What plays here is not the room's yet: pausing it, or its
 			// going on, is nothing to the room.

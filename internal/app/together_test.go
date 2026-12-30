@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -541,7 +542,7 @@ func TestTogetherListStillToLoad(t *testing.T) {
 		if err == nil {
 			tracks = []music.Track{songs["7"], songs["8"]}
 		}
-		a.togetherLoaded(tg.gen, follow, theirs, map[string]music.Track{}, tracks, err, false, time.Now())
+		a.togetherLoaded(tg.gen, tg.loads, follow, theirs, map[string]music.Track{}, tracks, err, false, time.Now())
 	}
 
 	a.togetherFollow(tg.gen, theirs, false)
@@ -584,6 +585,69 @@ func TestTogetherListStillToLoad(t *testing.T) {
 	loaded(follow, nil)
 	if roomSong(a.pl.Current()) != "7" {
 		t.Fatal("the room's list replaced what the listener picked")
+	}
+}
+
+// The other member changes the list the song here plays in. Until it is loaded,
+// what the listener does to the song is told all the same, in that list, and
+// is not undone as the list comes.
+func TestTogetherToldWhileItsListLoads(t *testing.T) {
+	details := roomDetails
+	defer func() { roomDetails = details }()
+	roomDetails = func(string, []string) ([]music.Track, error) { return nil, nil }
+	songs := known(privateSong("1", "一"), privateSong("2", "二"), privateSong("9", "九"))
+	for _, c := range []struct {
+		name  string
+		f     together.Follow
+		tells bool
+	}{
+		{"its list", together.Follow{Queue: []string{"1", "9", "2"}, Mode: music.RoomOrderLoop}, true},
+		{"its list, played again", together.Follow{Queue: []string{"1", "9", "2"}, Mode: music.RoomOrderLoop, Command: true, Song: "1", Position: 11 * time.Second}, true},
+		{"another list, its song to come", together.Follow{Queue: []string{"9", "2"}, Mode: music.RoomOrderLoop}, false},
+		{"another song", together.Follow{Queue: []string{"1", "9", "2"}, Mode: music.RoomOrderLoop, Command: true, Song: "9"}, false},
+	} {
+		a := togetherTestApp(2)
+		tg := &a.together
+		a.togetherFollow(tg.gen, &c.f, false)
+		a.pl.Hold(40 * time.Second)
+		a.togetherNoteLocal()
+		got := reports(a)
+		if !c.tells {
+			if len(got) != 0 {
+				t.Errorf("%s: told %+v", c.name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || !got[0].seek || got[0].l.Song != "1" || !slices.Equal(got[0].l.Queue, c.f.Queue) {
+			t.Errorf("%s: told %+v, want the seek, in the room's list", c.name, got)
+		}
+		a.togetherLoaded(tg.gen, tg.loads, tg.follows, &c.f, map[string]music.Track{}, []music.Track{songs["1"], songs["2"], songs["9"]}, nil, false, time.Now())
+		if tg.behind || len(a.pl.Queue()) != 3 || roomSong(a.pl.Current()) != "1" || a.pl.Position() != 40*time.Second {
+			t.Errorf("%s: then %d songs, %s at %v", c.name, len(a.pl.Queue()), roomSong(a.pl.Current()), a.pl.Position())
+		}
+	}
+}
+
+// Of lists changed one after another only the last one's load counts: those
+// before it neither play nor have the room asked again.
+func TestTogetherOnlyTheLastLoadCounts(t *testing.T) {
+	details := roomDetails
+	defer func() { roomDetails = details }()
+	roomDetails = func(string, []string) ([]music.Track, error) { return nil, nil }
+	a := togetherTestApp(2)
+	tg := &a.together
+	one := &together.Follow{Queue: []string{"1", "8"}, Mode: music.RoomOrderLoop}
+	two := &together.Follow{Queue: []string{"1", "8", "9"}, Mode: music.RoomOrderLoop}
+	a.togetherFollow(tg.gen, one, true)
+	a.togetherFollow(tg.gen, two, false)
+	tracks := []music.Track{privateSong("1", "一"), privateSong("8", "八"), privateSong("9", "九")}
+	a.togetherLoaded(tg.gen, 1, 1, one, map[string]music.Track{}, nil, errors.New("timeout"), true, time.Now())
+	if !tg.behind || tg.missed != 0 || !tg.fresh || len(a.pl.Queue()) != 3 {
+		t.Fatalf("behind %v, missed %d, fresh %v, %d songs", tg.behind, tg.missed, tg.fresh, len(a.pl.Queue()))
+	}
+	a.togetherLoaded(tg.gen, 2, 2, two, map[string]music.Track{}, tracks, nil, false, time.Now())
+	if tg.behind || len(a.pl.Queue()) != 3 || a.pl.Queue()[2].ID != "9" {
+		t.Fatalf("behind %v, queue %+v", tg.behind, a.pl.Queue())
 	}
 }
 
