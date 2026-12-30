@@ -21,6 +21,14 @@ type sceneSprites struct {
 	// for a stage dotsOf big.
 	dots   [2]*ui.Bitmap
 	dotsOf [2]int
+	// news is 剪报's page of newsprint, for a stage newsOf big; fibre and
+	// speck are the marks paper and a copier leave, and torn the scraps
+	// torn out of it, tornSize pixels in all.
+	news         *ui.Bitmap
+	newsOf       [2]int
+	fibre, speck *ui.Bitmap
+	torn         map[sceneTornKey]*sceneTorn
+	tornSize     int
 }
 
 // dotsBitmaps returns the halftone field of a w by h stage, at least as
