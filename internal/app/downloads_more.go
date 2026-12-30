@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
 	"github.com/nya-owo/cloudy/internal/local"
@@ -49,8 +51,9 @@ func (a *app) downloadLevel(source string) string {
 // album, cover and lyrics, and its lyrics beside it as a .lrc, for other
 // players, and for this one to know it again if its index is lost. A format
 // that takes no tags of Cloudy's gets the .lrc alone. It runs off the main
-// thread; what it cannot fetch it leaves out. Tests replace it.
-var tagDownload = func(item download.Item) bool {
+// thread; what it cannot fetch it leaves out, and once ctx is done it stops.
+// Tests replace it.
+var tagDownload = func(ctx context.Context, item download.Item) bool {
 	tr := item.Track
 	tags := download.Tags{Title: tr.Name, Artist: tr.ArtistNames(), Album: tr.Album.Name, Track: tr.No, Disc: tr.Disc}
 	if tr.Source != music.Local {
@@ -62,17 +65,39 @@ var tagDownload = func(item download.Item) bool {
 	}
 	taggable := download.Taggable(item.Path)
 	if pic := tr.Album.ImageURL; taggable && pic != "" && strings.HasPrefix(pic, "http") {
-		if b, err := fetchPicture(sizedImage(pic, 800)); err == nil {
+		if b, err := unlessDone(ctx, func() ([]byte, error) { return fetchPicture(sizedImage(pic, 800)) }); err == nil {
 			tags.Cover = b
 		}
 	}
 	if tr.Source != music.Local {
-		if l, err := sourceLyrics(tr); err == nil && l.LRC != "" {
+		l, err := unlessDone(ctx, func() (*music.Lyrics, error) { return sourceLyrics(tr) })
+		if err == nil && l.LRC != "" {
 			tags.Lyrics = l.LRC
 			writeLyricsBeside(item.Path, l.LRC)
 		}
 	}
-	return taggable && download.WriteTags(item.Path, tags) == nil
+	return taggable && ctx.Err() == nil && download.WriteTags(item.Path, tags) == nil
+}
+
+// unlessDone is what get brings, or ctx's error once that is done, get left
+// to end by itself: a quit has a second for the song under way.
+func unlessDone[T any](ctx context.Context, get func() (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		v, err := get()
+		got <- answer{v, err}
+	}()
+	select {
+	case a := <-got:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
 }
 
 // writeLyricsBeside keeps lrc beside the song at path, unless there are
@@ -158,7 +183,7 @@ func fixDownload(it download.Item) (download.Item, bool) {
 	switch {
 	case it.Track.Source != music.Local && it.Level != "":
 		// Downloaded by Cloudy: its file is Cloudy's to tag.
-		it.Tagged = tagDownload(it)
+		it.Tagged = tagDownload(context.Background(), it)
 		return it, true
 	case it.Track.Source != music.Local:
 		return it, false
@@ -207,7 +232,7 @@ func (a *app) fixDownloads() {
 					}
 				}
 				a.noteDownloads() // the player plays it from the file at once
-				a.saveDownloads()
+				a.saveDownloads(nil)
 			})
 		}
 	}()
@@ -251,7 +276,7 @@ func (a *app) saveDownloadQueue() {
 	}
 	path := a.downloadQueuePath()
 	if store.Path(path) == path {
-		saveQueueFile(path, queue, failed)
+		recordWrites.save(path, func() { saveQueueFile(path, queue, failed) })
 		return
 	}
 	var current store.DownloadQueue
@@ -268,7 +293,7 @@ func (a *app) saveDownloadQueue() {
 			old.Failed = append(old.Failed, f)
 		}
 	}
-	store.Save(path, current, old)
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 // restoreDownloadQueue picks the queue up where the app left it, once the
@@ -276,6 +301,7 @@ func (a *app) saveDownloadQueue() {
 func (a *app) restoreDownloadQueue() {
 	q := &a.dl.queue
 	if q.restored {
+		a.pumpDownload() // the network, or the account, is back
 		return
 	}
 	left := a.downloadsLeft()
@@ -350,38 +376,84 @@ func (a *app) retryDownloads(keys ...string) {
 	a.redraw()
 }
 
-// removeDownload deletes a downloaded song, and once it is gone what was
-// written beside it: its lyrics. A song in use by another program stays, and
-// its lyrics with it; so do lyrics another song of that name is left with,
-// and those that are not what Cloudy wrote into the song.
-func removeDownload(path string) error {
-	lrc := download.LyricsPath(path)
-	written := ""
-	if download.Taggable(path) {
-		written = local.LyricsOf(path)
+// songFolders are the songs of the folders some are deleted from, each read
+// once, however many go: by their name in lower case, the formats there are.
+type songFolders map[string]map[string]map[string]bool
+
+func nameAndFormat(path string) (name, ext string) {
+	name = strings.ToLower(filepath.Base(path))
+	ext = filepath.Ext(name)
+	return strings.TrimSuffix(name, ext), ext
+}
+
+func (f songFolders) formats(path string) map[string]bool {
+	dir := filepath.Dir(path)
+	songs, read := f[dir]
+	if !read {
+		songs = map[string]map[string]bool{}
+		files, _ := os.ReadDir(dir)
+		for _, e := range files {
+			if name, ext := nameAndFormat(e.Name()); local.Playable(ext) {
+				if songs[name] == nil {
+					songs[name] = map[string]bool{}
+				}
+				songs[name][ext] = true
+			}
+		}
+		f[dir] = songs
 	}
+	name, _ := nameAndFormat(path)
+	return songs[name]
+}
+
+// remove deletes a downloaded song, and once it is gone what was written
+// beside it: its lyrics. A song in use by another program stays, and its
+// lyrics with it; so do lyrics another song of that name is left with, and
+// those that are not Cloudy's.
+func (f songFolders) remove(path string) error {
+	lrc := download.LyricsPath(path)
+	ours := wroteLyrics(path, lrc)
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if beside, err := os.ReadFile(lrc); err != nil || written != "" && strings.TrimSpace(string(beside)) != written {
+	if !ours {
 		return nil
 	}
-	name := strings.TrimSuffix(filepath.Base(lrc), ".lrc")
-	others, _ := os.ReadDir(filepath.Dir(lrc))
-	for _, e := range others {
-		if ext := filepath.Ext(e.Name()); local.Playable(ext) && strings.EqualFold(strings.TrimSuffix(e.Name(), ext), name) {
-			return nil
+	formats := f.formats(path)
+	_, ext := nameAndFormat(path)
+	delete(formats, ext)
+	if len(formats) == 0 {
+		os.Remove(lrc)
+	}
+	return nil
+}
+
+// wroteLyrics reports whether the lyrics at lrc are what Cloudy wrote beside
+// the song at path: the same as in its tags, or, where they hold none, as in
+// a format it writes no tags in, there within minutes of the song.
+func wroteLyrics(path, lrc string) bool {
+	b, err := os.ReadFile(lrc)
+	if err != nil {
+		return false
+	}
+	if download.Taggable(path) {
+		if in := local.LyricsOf(path); in != "" {
+			return strings.TrimSpace(string(b)) == in
 		}
 	}
-	os.Remove(lrc)
-	return nil
+	beside, err := os.Stat(lrc)
+	song, songErr := os.Stat(path)
+	if err != nil || songErr != nil {
+		return false
+	}
+	after := beside.ModTime().Sub(song.ModTime())
+	return after > -2*time.Second && after < 5*time.Minute
 }
 
 // dropEmptyDownloadDirs takes away the folders a deleted song left empty,
 // up to the download folder: laid out in folders of its artist or album
 // (#83), they would stay behind. A folder with anything in it stays.
-func (a *app) dropEmptyDownloadDirs(path string) {
-	root := a.downloadFolder()
+func dropEmptyDownloadDirs(root, path string) {
 	for dir := filepath.Dir(path); pathWithin(root, dir) && downloadPathKey(dir) != downloadPathKey(root); dir = filepath.Dir(dir) {
 		if os.Remove(dir) != nil {
 			return

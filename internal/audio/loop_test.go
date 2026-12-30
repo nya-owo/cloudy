@@ -1,6 +1,8 @@
 package audio
 
 import (
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -91,4 +93,67 @@ func TestLoopRangeOutOfRange(t *testing.T) {
 	if p.v.loopStart != 10 || p.v.loopEnd != 100 {
 		t.Errorf("loop %d to %d", p.v.loopStart, p.v.loopEnd)
 	}
+}
+
+// A device that opens and takes no sound, again and again, is given a pause
+// as one that does not open is, and the song waits for it on time. One that
+// only moved, or failed once, opens again at once.
+func TestDeviceFailingAtOnce(t *testing.T) {
+	setup(t)
+	open := openOutput
+	var opens atomic.Int64
+	run := func(fails func(n int64) error) (opened int64, played time.Duration, err error) {
+		opens.Store(0)
+		openOutput = func(time.Duration) (device, int, error) {
+			n := opens.Add(1)
+			return &briefDevice{nullDevice: *newNullDevice(false), left: 24, err: fails(n)}, 512, nil
+		}
+		p := NewSound(sampleRate, 1, make([]float32, 60*sampleRate)).NewPlayer()
+		mu.Lock()
+		testMode = false
+		mu.Unlock()
+		p.Play()
+		time.Sleep(700 * time.Millisecond)
+		played, err = p.Position(), Err()
+		opened = opens.Load()
+		p.Close()
+		mu.Lock()
+		testMode = true
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return
+	}
+	defer func() { openOutput = open }()
+
+	broken := errors.New("start failed")
+	if n, at, err := run(func(int64) error { return broken }); n != 2 || at > 5*time.Second || err != broken {
+		t.Errorf("always failing: opened %d times, the song at %v, %v", n, at, err)
+	}
+	time.Sleep(2 * time.Second) // the pause ends
+	if n, _, err := run(func(n int64) error {
+		if n < 4 {
+			return errMoved
+		}
+		return nil
+	}); n != 4 || err != nil {
+		t.Errorf("moved three times: opened %d times, %v", n, err)
+	}
+}
+
+// A briefDevice takes left buffers at once, and then fails with err, or
+// plays on in time where that is nil.
+type briefDevice struct {
+	nullDevice
+	left int
+	err  error
+}
+
+func (d *briefDevice) write(samples []float32) error {
+	if d.err == nil {
+		return d.nullDevice.write(samples)
+	}
+	if d.left--; d.left < 0 {
+		return d.err
+	}
+	return nil
 }

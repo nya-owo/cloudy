@@ -197,7 +197,7 @@ func (p *Player) startLyrics(t music.Track) *lyricsLoad {
 // asked again: not from a source that has none to give, isn't installed,
 // or wants a sign-in, whose songs show as having no words, as before.
 func lyricsRetryable(err error) bool {
-	return err != nil && !errors.Is(err, music.ErrUnsupported) && !errors.Is(err, music.ErrNoSource) &&
+	return err != nil && !errors.Is(err, music.ErrUnsupported) && !noSource(err) &&
 		!errors.Is(err, music.ErrUnavailable) && !errors.Is(err, music.ErrSignIn)
 }
 
@@ -302,7 +302,7 @@ func FetchLyrics(t music.Track, of func(music.Track) (*music.Lyrics, error)) ([]
 	}
 	if t.LocalPath != "" {
 		if b, e := os.ReadFile(strings.TrimSuffix(t.LocalPath, filepath.Ext(t.LocalPath)) + ".lrc"); e == nil {
-			if lines := lyrics.FromText(string(b)); len(lines) > 0 {
+			if lines := lyrics.FromText(lyrics.Decode(b)); len(lines) > 0 {
 				return lines, nil
 			}
 		}

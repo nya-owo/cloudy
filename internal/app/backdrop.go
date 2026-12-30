@@ -120,6 +120,9 @@ type backdropCache struct {
 	tint   mygostyle.Color
 	cover  mygostyle.Color // the cover's color, whatever the scene paints in
 	fog    bool
+	w, h   float32   // the box it was painted for
+	melt   bool      // the still one is the cover run together (backdrop_cover.go)
+	flow   float64   // where its flow is, in seconds
 	style  string    // the scene of the fog (settings.FogStyle)
 	waited bool      // the still one stood for a scene not ready yet
 	at     time.Time // when it was painted
@@ -155,6 +158,11 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		// The still one, until the scene can be drawn.
 		waits := fog && p.Accelerated() && !a.sceneReadyFirst(scene.id)
 		fog = fog && !waits
+		back, picture := a.settings.coverBack(), coverPictureOf(art)
+		melt := back != "" && picture.pic != nil
+		if melt && p.Accelerated() && !a.sceneReadyFirst(coverScene) {
+			melt, waits = false, true
+		}
 		tint := cover
 		if fog {
 			tint = a.settings.tintOf(scene.id, tint)
@@ -163,7 +171,7 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		// pixels, and those once a song: the fog stays still.
 		gpu := p.Accelerated()
 		div := float32(8)
-		if fog && gpu {
+		if (fog || back != "") && gpu {
 			div = 2
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
@@ -182,17 +190,23 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 			bd.canvas, bd.before, bd.fadeAt = nil, bd.canvas, p.Now()
 		}
 		bd.waited = waits
-		if bd.canvas != nil {
-			if w, h := bd.canvas.Size(); w != cw || h != ch {
-				bd.canvas, bd.before = nil, nil
-			}
-		}
 		now := p.Now()
-		if bd.canvas != nil && (bd.art != art || bd.tint != tint) {
-			// Another song: the last one's stays as it was, fading out.
+		if bd.canvas != nil && (bd.art != art || bd.tint != tint || !fog && !bd.fog && bd.melt != melt) {
+			// Another song, or the still one painted another way: the last
+			// one's stays as it was, fading out.
 			bd.canvas, bd.before, bd.fadeAt = bd.before, bd.canvas, now
 		}
-		moving := fog && gpu && !still
+		if bd.w != r.W || bd.h != r.H {
+			bd.canvas, bd.before = nil, nil
+		}
+		bd.w, bd.h = r.W, r.H
+		if bd.canvas != nil {
+			if w, h := bd.canvas.Size(); w != cw || h != ch {
+				bd.canvas = nil
+			}
+		}
+		flows := melt && back == coverFlow && a.motion != motionOff
+		moving := (fog || flows) && gpu && !still
 		var lv [player.Bands]float32
 		var live bool
 		if moving {
@@ -214,6 +228,13 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		// (the user's recording, 1.3.7-test.6).
 		bd.swell.step(now, bd.level.group(0, 6), bd.level.group(16, player.Bands))
 		bass := bd.swell.bass
+		if flows {
+			pace := 0.45
+			if a.motion == motionFull {
+				pace += 0.4 * float64(min(bass, 1))
+			}
+			bd.flow += bd.moved * pace
+		}
 		frame := backdropFrame
 		var silk *silkInput
 		if fog && scene.silk {
@@ -251,11 +272,11 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 			}
 		}
 		due := now.Sub(bd.at) >= frame-2*time.Millisecond
-		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.style != style || latent != nil && latent.tune != bd.latentTune || moved && due {
+		if bd.canvas == nil || bd.art != art || bd.tint != tint || bd.fog != fog || bd.melt != melt || bd.style != style || latent != nil && latent.tune != bd.latentTune || moved && due {
 			if bd.canvas == nil {
 				bd.canvas = ui.NewCanvas(cw, ch)
 			}
-			bd.art, bd.tint, bd.fog, bd.style, bd.at = art, tint, fog, style, now
+			bd.art, bd.tint, bd.fog, bd.melt, bd.style, bd.at = art, tint, fog, melt, style, now
 			if latent != nil {
 				bd.latentTune = latent.tune
 			}
@@ -282,6 +303,8 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 					drawLatent(cp, box, tint, latent)
 				} else if fog {
 					drawSceneDrops(cp, box, style, tint, float32(bd.drift), bass, drops, leaves, silk)
+				} else if melt {
+					drawCover(cp, box, picture, tint, coverStill+float32(bd.flow))
 				} else {
 					drawBackdrop(cp, box, art, tint)
 				}
@@ -384,12 +407,18 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]floa
 	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
 }
 
-// drawBackdrop paints the still backdrop in r.
+// drawBackdrop paints the still backdrop in r, of art's own colors, or of
+// tint until it has come.
 func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color) {
-	top, foot := backdropColors(tint)
-	p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{
-		{Color: top, At: 0}, {Color: foot, At: 1},
-	}}, 0)
+	tones := tonesOf(tint)
+	if art != nil && art.tones != (coverTones{}) {
+		tones = art.tones
+	}
+	stops := make([]ui.GradientStop, len(tones))
+	for i, c := range tones {
+		stops[i] = ui.GradientStop{Color: c, At: float32(i) / float32(len(tones)-1)}
+	}
+	p.FillGradient(r, ui.LinearGradient{Angle: 155, Oklab: true, Stops: stops}, 0)
 	if art != nil && art.backdrop != nil {
 		// The cover, blurred, as a faint wash of its own colors.
 		p.ImageRegion(art.backdrop, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.1)})

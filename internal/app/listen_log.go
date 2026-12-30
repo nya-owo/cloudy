@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -79,6 +78,10 @@ type listenState struct {
 	total      music.ListenTotal
 	allAt      time.Time
 	allLoading bool
+	// allTried is when they were last asked for, and allFailed whether they
+	// did not all come then.
+	allTried  time.Time
+	allFailed bool
 
 	// NetEase's figures of the weeks, by week start (listen_netease.go).
 	netWeeks   map[int64]netWeek
@@ -275,16 +278,6 @@ func weeksOf(plays []listenEntry) map[int64]bool {
 	return weeks
 }
 
-// ledgerWrites keeps each file to the latest version written, writes
-// running off the main thread.
-var ledgerWrites struct {
-	sync.Mutex
-	gen  int64
-	last map[string]int64
-	// pending counts the writes not done yet, for tests to wait on.
-	pending sync.WaitGroup
-}
-
 // writeLedgerWeeks writes the weeks of plays named, off the main thread.
 func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 	dir, err := listenDir()
@@ -302,28 +295,11 @@ func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 	for w := range weeks {
 		current, old := weekRecords(byWeek[w])
 		path := filepath.Join(dir, weekFile(time.Unix(w, 0).In(beijing)))
-		ledgerWrites.Lock()
-		ledgerWrites.gen++
-		gen := ledgerWrites.gen
-		ledgerWrites.Unlock()
-		ledgerWrites.pending.Add(1)
-		go func() {
-			defer ledgerWrites.pending.Done()
-			w := &ledgerWrites
-			w.Lock()
-			defer w.Unlock()
-			if w.last == nil {
-				w.last = map[string]int64{}
-			}
-			if gen <= w.last[path] {
-				return
-			}
+		recordWrites.save(path, func() {
 			if err := store.Save(path, current, old); err != nil {
 				log.Printf("listening: %v", err)
-				return
 			}
-			w.last[path] = gen
-		}()
+		})
 	}
 }
 
@@ -825,7 +801,7 @@ var (
 	allRanking = func(uid int64) ([]music.Ranked, error) {
 		var out []music.Ranked
 		err := accountSocial(func(ctx context.Context, s music.Social) (err error) {
-			out, err = s.Ranking(ctx, strconv.FormatInt(uid, 10))
+			out, err = s.Ranking(ctx, accountUser(uid))
 			return err
 		})
 		return out, err
@@ -833,7 +809,7 @@ var (
 	listenTotals = func(uid int64) (music.ListenTotal, error) {
 		var out music.ListenTotal
 		err := accountSocial(func(ctx context.Context, s music.Social) error {
-			t, err := s.ListenTotal(ctx, strconv.FormatInt(uid, 10))
+			t, err := s.ListenTotal(ctx, accountUser(uid))
 			if t != nil {
 				out = *t
 			}
@@ -855,29 +831,39 @@ func accountSocial(f func(context.Context, music.Social) error) error {
 }
 
 // loadAllListening asks NetEase for the all-time ranking and the listening
-// total, unless asked a little while ago.
+// total, unless asked a little while ago: a minute, where they did not come,
+// as the page asks each time it looks at the state, which a failure changes.
 func (a *app) loadAllListening() {
 	l := a.ledger()
-	if a.profile == nil || l.allLoading || time.Since(l.allAt) < 10*time.Minute {
+	if a.profile == nil || l.allLoading || time.Since(l.allAt) < 10*time.Minute || time.Since(l.allTried) < time.Minute {
 		return
 	}
-	l.allLoading = true
+	l.allLoading, l.allTried = true, time.Now()
 	uid, gen := a.uid(), a.accountGen
 	go func() {
 		all, err := allRanking(uid)
-		total, _ := listenTotals(uid)
+		total, totalErr := listenTotals(uid)
 		a.post(func() {
-			l := &a.listen
-			if gen != a.accountGen || l.uid != uid {
-				return
+			if gen == a.accountGen && a.listen.uid == uid {
+				a.listen.allAnswered(all, err, total, totalErr)
 			}
-			l.allLoading = false
-			if err != nil {
-				return
-			}
-			l.all, l.allList, l.total, l.allAt = all, nil, total, time.Now()
 		})
 	}()
+}
+
+// allAnswered keeps what came of the all-time ranking and the listening total.
+func (l *listenState) allAnswered(all []music.Ranked, err error, total music.ListenTotal, totalErr error) {
+	l.allLoading = false
+	l.allFailed = err != nil || totalErr != nil
+	if err == nil {
+		l.all, l.allList = all, nil
+	}
+	if totalErr == nil {
+		l.total = total
+	}
+	if !l.allFailed {
+		l.allAt = time.Now()
+	}
 }
 
 // allTracks are the tracks of NetEase's all-time ranking, made again only

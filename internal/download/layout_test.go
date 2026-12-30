@@ -1,6 +1,7 @@
 package download
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,8 +64,12 @@ func TestDropParts(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour)
 	for name, at := range map[string]time.Time{
 		".Cloudy-123.part": old, ".Cloudy-456.part": time.Now(), "song.part": old, "a.mp3": old, "Cloudy-1.part": old,
+		"歌手/专辑/.Cloudy-789.part": old, "歌手/专辑/b.mp3": old,
 	} {
-		path := filepath.Join(dir, name)
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -74,11 +79,14 @@ func TestDropParts(t *testing.T) {
 	}
 	DropParts(dir, time.Now().Add(-24*time.Hour))
 	var left []string
-	files, _ := os.ReadDir(dir)
-	for _, f := range files {
-		left = append(left, f.Name())
-	}
-	if want := []string{".Cloudy-456.part", "Cloudy-1.part", "a.mp3", "song.part"}; !slices.Equal(left, want) {
+	filepath.WalkDir(dir, func(path string, f fs.DirEntry, err error) error {
+		if err == nil && !f.IsDir() {
+			left = append(left, f.Name())
+		}
+		return err
+	})
+	slices.Sort(left)
+	if want := []string{".Cloudy-456.part", "Cloudy-1.part", "a.mp3", "b.mp3", "song.part"}; !slices.Equal(left, want) {
 		t.Errorf("left %q, want %q", left, want)
 	}
 }

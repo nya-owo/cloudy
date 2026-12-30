@@ -40,7 +40,7 @@ var (
 	procQueryPerfCounter      = kernel32.NewProc("QueryPerformanceCounter")
 	procQueryPerfFrequency    = kernel32.NewProc("QueryPerformanceFrequency")
 	comInitialized            bool
-	errDefaultDeviceChanged   = errors.New("audio: the default output changed")
+	errDefaultDeviceChanged   = fmt.Errorf("the default output changed: %w", errMoved)
 	errAudioClientUnresponded = errors.New("audio: the audio client stopped asking for frames")
 )
 

@@ -298,6 +298,9 @@ func (a *app) deckCalendar(pages []deckPage) {
 	if d.flipping && !slices.Contains(pages, d.leaving) {
 		d.flipping = false
 	}
+	// A page pulled as the pages changed is let go of: the card that would
+	// have heard so is gone, and the page stood half turned.
+	d.pressed, d.pulling, d.pullSpeed = false, false, 0
 	n := len(pages)
 	// Two pages show under the front one at most; the bookmarks show them all.
 	peeks := min(n-1, 2)

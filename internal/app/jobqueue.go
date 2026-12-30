@@ -26,6 +26,11 @@ type jobQueue[T any, K jobKey[T]] struct {
 	gen      int           // bumped as a job starts or stops: a stale job's results are dropped
 	failed   []failedJob[T]
 	restored bool // the queue left at the last quit was picked up
+	// Jobs the network failed go back in line (hold), each counted in tries.
+	// held is how many in a row it failed, and later begins the next.
+	tries map[string]int
+	held  int
+	later *time.Timer
 	// keys are the songs running and waiting, to find one among thousands
 	// at once: made as they are asked for, nil once one left.
 	keys map[string]bool
@@ -119,11 +124,21 @@ func (q *jobQueue[T, K]) run(it T, post, progressPost func(func()), work func(ct
 	q.over = over
 	go func() {
 		end := work(ctx, func(done, size int64) {
-			progressPost(func() {
-				if gen == q.gen && q.running != nil {
-					q.done, q.size = done, size
-				}
-			})
+			// progressPost waits for the main thread, which waits for this job
+			// to end as the app quits (leave).
+			noted := make(chan struct{})
+			go func() {
+				defer close(noted)
+				progressPost(func() {
+					if gen == q.gen && q.running != nil {
+						q.done, q.size = done, size
+					}
+				})
+			}()
+			select {
+			case <-noted:
+			case <-ctx.Done():
+			}
 		})
 		close(over)
 		post(func() {
@@ -167,6 +182,41 @@ func (q *jobQueue[T, K]) stop() bool {
 	q.gen++
 	q.running, q.cancel, q.keys = nil, nil, nil
 	return true
+}
+
+// holdTries is how often the network may fail a job before it is one that
+// failed: alone in the queue, after half an hour.
+const holdTries = 8
+
+// hold puts a job the network failed back in line, behind the others, and has
+// pump begin the next of them a while later, longer each time in a row: one
+// after another they would all fail at once. It says whether it did, or the
+// job was tried often enough. What the listener asks for meanwhile begins at
+// once, as ever.
+func (q *jobQueue[T, K]) hold(it T, pump func()) bool {
+	key := q.key(it)
+	if q.tries[key]+1 >= holdTries {
+		delete(q.tries, key)
+		return false
+	}
+	if q.tries == nil {
+		q.tries = map[string]int{}
+	}
+	q.tries[key]++
+	q.add(it)
+	wait := min(10*time.Second<<min(q.held, 10), 10*time.Minute)
+	q.held++
+	if q.later != nil {
+		q.later.Stop()
+	}
+	q.later = time.AfterFunc(wait, pump)
+	return true
+}
+
+// went notes that a job went well: the network is there.
+func (q *jobQueue[T, K]) went(it T) {
+	delete(q.tries, q.key(it))
+	q.held = 0
 }
 
 // failAll keeps every job waiting as failed, for reason.
@@ -327,7 +377,10 @@ func (q *jobQueue[T, K]) restore(items []T, failed []failedJob[T]) {
 // one kept.
 func (q *jobQueue[T, K]) reset() {
 	q.stop()
-	q.waiting, q.failed, q.keys = nil, nil, nil
+	if q.later != nil {
+		q.later.Stop()
+	}
+	q.waiting, q.failed, q.keys, q.tries, q.held = nil, nil, nil, nil, 0
 	q.restored = false
 }
 
