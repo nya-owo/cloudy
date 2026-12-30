@@ -123,31 +123,54 @@ const (
 // radios load on.
 type roamer struct {
 	mu      sync.Mutex
+	turns   map[string]*sync.Mutex      // held while a style is dealt from
 	pools   map[string][]music.Playlist // the playlists found for a style
 	dealing map[string][]music.Track    // what is left of the one it is on
 	played  map[music.Ref]bool          // songs dealt, none twice
 }
 
-// next returns a few songs of a style that haven't played.
-func (r *roamer) next(label string) ([]music.Track, error) {
+// turn is what is held while label is dealt from, network and all: mu is
+// not, for a style chosen next not to wait for one already left.
+func (r *roamer) turn(label string) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pools == nil {
 		r.pools, r.dealing, r.played = map[string][]music.Playlist{}, map[string][]music.Track{}, map[music.Ref]bool{}
 	}
-	for tries := 0; tries < 4; tries++ {
-		var out []music.Track
-		left := r.dealing[label]
-		for len(left) > 0 && len(out) < roamBatch {
-			tr := left[0]
-			left = left[1:]
-			if !r.played[tr.Ref()] && !tr.Unavailable {
-				r.played[tr.Ref()] = true
-				out = append(out, tr)
-			}
+	if r.turns == nil {
+		r.turns = map[string]*sync.Mutex{}
+	}
+	if r.turns[label] == nil {
+		r.turns[label] = &sync.Mutex{}
+	}
+	return r.turns[label]
+}
+
+// deal takes a few songs of label out of the playlist it is on.
+func (r *roamer) deal(label string) []music.Track {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []music.Track
+	left := r.dealing[label]
+	for len(left) > 0 && len(out) < roamBatch {
+		tr := left[0]
+		left = left[1:]
+		if !r.played[tr.Ref()] && !tr.Unavailable {
+			r.played[tr.Ref()] = true
+			out = append(out, tr)
 		}
-		r.dealing[label] = left
-		if len(out) > 0 {
+	}
+	r.dealing[label] = left
+	return out
+}
+
+// next returns a few songs of a style that haven't played.
+func (r *roamer) next(label string) ([]music.Track, error) {
+	turn := r.turn(label)
+	turn.Lock()
+	defer turn.Unlock()
+	for tries := 0; tries < 4; tries++ {
+		if out := r.deal(label); len(out) > 0 {
 			return out, nil
 		}
 		if err := r.refill(label); err != nil {
@@ -160,7 +183,9 @@ func (r *roamer) next(label string) ([]music.Track, error) {
 // refill opens another of the style's playlists, shuffled: more often one of
 // the best played.
 func (r *roamer) refill(label string) error {
+	r.mu.Lock()
 	pool := r.pools[label]
+	r.mu.Unlock()
 	if len(pool) == 0 {
 		res, err := searchStylePlaylists(styleWords(label))
 		if err != nil {
@@ -172,14 +197,18 @@ func (r *roamer) refill(label string) error {
 	}
 	at := min(rand.IntN(len(pool)), rand.IntN(len(pool)))
 	pl := pool[at]
+	r.mu.Lock()
 	r.pools[label] = append(pool[:at:at], pool[at+1:]...)
+	r.mu.Unlock()
 	detail, err := fetchPlaylist(listRef(&pl))
 	if err != nil {
 		return err
 	}
 	songs := slices.Clone(detail.Tracks)
 	rand.Shuffle(len(songs), func(i, j int) { songs[i], songs[j] = songs[j], songs[i] })
+	r.mu.Lock()
 	r.dealing[label] = songs
+	r.mu.Unlock()
 	return nil
 }
 
