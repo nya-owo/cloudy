@@ -227,7 +227,7 @@ func TestSmartStartsAGuessedMP3AtZero(t *testing.T) {
 	if err := os.WriteFile(path, append(make([]byte, 100), b...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	info, s, err := openLocal(path, 0)
+	info, s, err := openLocal(path, 60000)
 	if err != nil {
 		t.Fatal(err)
 	}
