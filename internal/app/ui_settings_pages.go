@@ -193,6 +193,8 @@ func (a *app) sceneThumbnail(id string, still bool) {
 		var cover coverPicture
 		if melt {
 			cover = a.pictureShown(tint)
+		} else if still {
+			cover = coverPictureOf(a.npArt)
 		}
 		if th.done && th.tint == tint && th.cover == cover.pic {
 			return
@@ -214,7 +216,7 @@ func (a *app) sceneThumbnail(id string, still bool) {
 				return
 			}
 			if still {
-				drawBackdrop(cp, b, nil, tint)
+				drawBackdrop(cp, b, a.npArt, tint)
 				return
 			}
 			// A moment of it with the music loud enough to show.
@@ -299,7 +301,7 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 			// The scene chosen alone: each keeps its own answer.
 			scene := backdropSceneOf(s.FogStyle)
 			_, own := sceneTints[scene.id]
-			k.sub("背景样式", "单色只用封面的主色；封面化开把整张封面揉成柔和的底图；封面流动让它跟着音乐慢慢流动，会多用一点显卡", !s.Fog, func() {
+			k.sub("背景样式", "主色用封面里占得最多的一两种颜色；封面化开把整张封面揉成柔和的底图；封面流动让它跟着音乐慢慢流动，会多用一点显卡", !s.Fog, func() {
 				styles := []string{"", coverMelt, coverFlow}
 				k.pickIndex("cover-back", "背景样式", func() int { return max(slices.Index(styles, s.CoverBack), 0) }, func(i int) {
 					s.CoverBack = styles[i]
@@ -307,7 +309,7 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 						a.leavePowerSaver()
 					}
 					a.changed()
-				}, "单色", "封面化开", "封面流动")
+				}, "主色", "封面化开", "封面流动")
 			})
 			k.sub("颜色跟随封面", "关闭时"+scene.label+"用自己的颜色；打开后用当前歌曲封面的颜色。每种背景各记各的", s.Fog && own, func() {
 				on := s.SceneCover[scene.id]
@@ -779,6 +781,8 @@ func (a *app) nowPlayingPreview(pinned bool) {
 		b := previewBackdrop{style: s.FogStyle, tint: tint, fog: fog, tune: s.latentTune(), back: a.coverBackReady()}
 		if b.back != "" {
 			b.cover = a.pictureShown(tint)
+		} else if !fog {
+			b.cover = coverPictureOf(a.npArt)
 		}
 		return b
 	}, func(previewBackdrop) {
@@ -797,6 +801,8 @@ func (a *app) nowPlayingPreview(pinned bool) {
 		if back := a.coverBackReady(); back != "" {
 			backdrop.back, backdrop.cover = back, a.pictureShown(tint)
 			backdrop.moving = back == coverFlow && !still && a.motion != motionOff
+		} else if !fog {
+			backdrop.cover = coverPictureOf(a.npArt)
 		}
 		height, radius := float32(previewHeight), float32(0)
 		if pinned {
@@ -837,7 +843,7 @@ func (a *app) nowPlayingPreview(pinned bool) {
 						return
 					}
 					if !fog {
-						drawBackdrop(cp, b, nil, tint)
+						drawBackdrop(cp, b, a.npArt, tint)
 						return
 					}
 					if scene.latent {

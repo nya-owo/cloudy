@@ -407,12 +407,18 @@ func (bd *backdropCache) step(now time.Time, playing bool, lv [player.Bands]floa
 	return bd.speed > 0 || bd.level.group(0, 6) > 0.004
 }
 
-// drawBackdrop paints the still backdrop in r.
+// drawBackdrop paints the still backdrop in r, of art's own colors, or of
+// tint until it has come.
 func drawBackdrop(p *ui.Painter, r ui.Rect, art *artwork, tint mygostyle.Color) {
-	top, foot := backdropColors(tint)
-	p.FillGradient(r, ui.LinearGradient{Angle: 180, Oklab: true, Stops: []ui.GradientStop{
-		{Color: top, At: 0}, {Color: foot, At: 1},
-	}}, 0)
+	tones := tonesOf(tint)
+	if art != nil && art.tones != (coverTones{}) {
+		tones = art.tones
+	}
+	stops := make([]ui.GradientStop, len(tones))
+	for i, c := range tones {
+		stops[i] = ui.GradientStop{Color: c, At: float32(i) / float32(len(tones)-1)}
+	}
+	p.FillGradient(r, ui.LinearGradient{Angle: 155, Oklab: true, Stops: stops}, 0)
 	if art != nil && art.backdrop != nil {
 		// The cover, blurred, as a faint wash of its own colors.
 		p.ImageRegion(art.backdrop, ui.Rect{W: 48, H: 48}, coverRect(r, 48, 48), ui.ImageOptions{Tint: white.Alpha(0.1)})
