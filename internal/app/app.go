@@ -763,6 +763,7 @@ func Run() error {
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
+		recordWrites.finish(5 * time.Second)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()

@@ -251,7 +251,7 @@ func (a *app) saveDownloadQueue() {
 	}
 	path := a.downloadQueuePath()
 	if store.Path(path) == path {
-		saveQueueFile(path, queue, failed)
+		recordWrites.save(path, func() { saveQueueFile(path, queue, failed) })
 		return
 	}
 	var current store.DownloadQueue
@@ -268,7 +268,7 @@ func (a *app) saveDownloadQueue() {
 			old.Failed = append(old.Failed, f)
 		}
 	}
-	store.Save(path, current, old)
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 // restoreDownloadQueue picks the queue up where the app left it, once the
