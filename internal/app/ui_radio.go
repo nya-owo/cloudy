@@ -405,7 +405,7 @@ func (a *app) fmCard() {
 	card.Children(func() {
 		ui.Show(func() bool { return in.Get() < 1 }, func() {
 			ui.Box().PassThrough(true).Style(fills, s.Radius(26),
-				ui.GradientFill(ui.LinearGradient{Angle: 135, Oklab: true, From: s.Oklch(0.42, 0.14, 20), To: s.Oklch(0.3, 0.1, 300)}))
+				ui.GradientFill(ui.LinearGradient{Angle: 135, Oklab: true, From: oklch(0.42, 0.14, 20), To: oklch(0.3, 0.1, 300)}))
 		})
 		artImage(pic.Get, 26, in)
 		ui.Box().PassThrough(true).Style(fills, s.Radius(26),
