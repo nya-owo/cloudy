@@ -149,7 +149,7 @@ type app struct {
 	likeNext       time.Time                // earliest next individual song request
 	hearts         []store.Heart            // given here lately, nil until read
 	likeRevision   int                      // local edits newer than a personal-data request
-	likeBatches    int                      // bulk requests still being sent
+	likeBatches    []*likeBatch             // bulk requests still being sent
 	orderEdits     map[music.Ref]*orderEdit // the moves of songs in playlists on their way
 	songDrag       songDrag
 	orderGlide     int // counts the times the list was asked to glide to its songs, to be ordered

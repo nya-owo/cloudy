@@ -106,7 +106,7 @@ func (a *app) signedIn(prof *music.Account) {
 	a.likeEdits, a.redCounts, a.playlistAt = nil, nil, nil
 	a.orderEdits = nil
 	a.likeRevision++
-	a.likeBatches = 0
+	a.likeBatches = nil
 	a.librarySync = librarySync{}
 	a.style = styleState{}
 	a.radar = radarState{open: a.radar.open}
