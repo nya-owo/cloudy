@@ -39,6 +39,9 @@ type playbackSession struct {
 func (a *app) saveSession() {
 	a.followResume()
 	a.saveResume()
+	if a.sessionWaits {
+		return // over the queue of last time, which is not read yet
+	}
 	s, ok := a.pl.Session()
 	if !ok {
 		if len(a.pl.Queue()) == 0 && a.savedSession != "" {
@@ -126,7 +129,8 @@ func (a *app) saveSession() {
 }
 
 // notSaved takes back that a record was saved as tried, once writing it
-// failed: the next save tries again. Nothing on screen says so.
+// failed: the next save tries again. Nothing on screen says so. It does not
+// wait for the main thread, which waits for the writing as the app quits.
 func (a *app) notSaved(saved *string, tried, was string) {
 	back := func() {
 		if *saved == tried {
@@ -137,7 +141,7 @@ func (a *app) notSaved(saved *string, tried, was string) {
 		back()
 		return
 	}
-	mygo.RunOnMain(back)
+	go mygo.RunOnMain(back)
 }
 
 // sessionEvery is how long after playback changed, and how often as it
@@ -179,7 +183,7 @@ func (a *app) restoreSession() {
 	if a.restored {
 		return
 	}
-	a.restored = true
+	a.restored, a.sessionWaits = true, false
 	path, err := sessionPath()
 	if err != nil {
 		return

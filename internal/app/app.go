@@ -379,6 +379,7 @@ type app struct {
 	openedGen int          // the queue they began (RadioGeneration), nothing playing before
 
 	restored     bool        // playback picked up where it was left
+	sessionWaits bool        // it is to be, once the account answers: nothing is saved over it until then
 	savedSession string      // the session as last kept
 	sessionDue   bool        // a save of the session is due
 	resume       resumeState // where playlists were left (#145)

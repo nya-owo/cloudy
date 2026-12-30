@@ -228,6 +228,7 @@ func claimAccount(h plugin.Host, p *plugin.Plugin) error {
 
 func (a *app) startPlugins() {
 	m := &a.plugins
+	a.sessionWaits = !a.restored
 	root, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		m.err = err

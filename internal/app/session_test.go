@@ -296,3 +296,34 @@ func TestSessionRestoredAroundOpenedSong(t *testing.T) {
 		})
 	}
 }
+
+// Without a network the account answers after minutes. What plays until then
+// is not saved over the queue of last time, which comes back around it.
+func TestSessionWaitsForTheAccount(t *testing.T) {
+	isolateSessionPath(t)
+	isolateResumePath(t)
+	dir := t.TempDir()
+	song := func(id int64, name string) music.Track {
+		return fixtureTrack(id, music.Track{Name: name, Duration: 200000, LocalPath: filepath.Join(dir, name+".mp3")})
+	}
+	before := newTestApp()
+	before.pl.Cue([]music.Track{song(-1, "a"), song(-2, "b"), song(-3, "c")})
+	before.saveSession()
+
+	a := newTestApp()
+	a.sessionWaits = true // as from its start
+	a.playDropped([]music.Track{song(-9, "new")}, 0)
+	a.saveSession() // half a minute on, or quitting
+	a.restoreSession()
+	if n := len(a.pl.Queue()); n != 4 {
+		t.Fatalf("%d songs back, want the three kept and the new one", n)
+	}
+	a.saveSession()
+	a.pl.Clear()
+	next := newTestApp()
+	next.restoreSession()
+	if n := len(next.pl.Queue()); n != 4 {
+		t.Errorf("%d songs at the next start, want 4", n)
+	}
+	next.pl.Clear()
+}

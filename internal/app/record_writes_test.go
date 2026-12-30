@@ -2,12 +2,15 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/egoist/mygo"
 
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/store"
@@ -88,5 +91,34 @@ func TestSessionSavedOffTheMainThread(t *testing.T) {
 	recordWrites.finish(time.Minute)
 	if err := store.ReadJSON(store.Path(path), &kept); err != nil || len(kept.Queue) != 2 {
 		t.Errorf("kept %d songs, %v", len(kept.Queue), err)
+	}
+}
+
+// A record that cannot be written as the app quits holds nothing up: the
+// main thread waits for the writing, which must not wait for it.
+func TestQuitWithARecordThatFails(t *testing.T) {
+	path := isolateSessionPath(t)
+	resume := isolateResumePath(t)
+	useRecords(t, filepath.Dir(path))
+	// Something else has the place of one record.
+	if err := os.MkdirAll(filepath.Join(resume, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recordWrites.now = false
+	defer func() { recordWrites.now = true }()
+	a := newTestApp()
+	a.pl.Cue([]music.Track{song(1, "a"), song(2, "b")})
+	a.resume.loaded = true
+	a.resume.spots = map[music.Ref]listSpot{neteaseRef(5): {Song: neteaseRef(1), At: 1, When: time.Now().Unix()}}
+	a.win = &mygo.Window{} // as in the app: its main thread is this one, and busy
+	defer func() { a.win = nil }()
+	start := time.Now()
+	a.saveSession()
+	recordWrites.finish(20 * time.Second)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the quit took %v", took)
+	}
+	if _, err := os.Stat(store.Path(path)); err != nil {
+		t.Error("the queue was not kept:", err)
 	}
 }
