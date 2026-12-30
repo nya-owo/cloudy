@@ -43,16 +43,53 @@ func (a *app) boot() {
 	gen := a.accountGen
 	go func() {
 		var prof *music.Account
+		var unknown error
 		if _, err := sources.Of(accountRef("")); err == nil {
-			prof = accountAtBoot()
+			prof, unknown = accountAtBoot()
 		}
 		a.post(func() {
 			a.plugins.mainSwitching = false
-			if gen == a.accountGen {
-				a.signedIn(prof)
+			if gen != a.accountGen {
+				return
+			}
+			a.signedIn(prof)
+			if unknown != nil {
+				a.askAccountLater()
 			}
 		})
 	}()
+}
+
+// askAccountLater goes on asking who is signed in, for a source that could
+// not be reached as the app started: shown signed out, the listener is signed
+// in again as the network is back. Another login meanwhile ends it.
+func (a *app) askAccountLater() {
+	gen, ends := a.accountGen, a.loginEnds()
+	go func() {
+		if prof := accountLater(ends); prof != nil {
+			a.post(func() {
+				if gen == a.accountGen {
+					a.login.open = false
+					a.signedIn(prof)
+				}
+			})
+		}
+	}()
+}
+
+// accountLater asks the source who is signed in until it answers, less and
+// less often, or ends closes.
+func accountLater(ends <-chan struct{}) *music.Account {
+	for wait := bootRetries.later; ; wait = min(2*wait, 4*bootRetries.later) {
+		select {
+		case <-ends:
+			return nil
+		case <-time.After(wait):
+		}
+		if p, err := accountOf(); err == nil || errors.Is(err, music.ErrSignIn) {
+			return p
+		}
+	}
 }
 
 // nextLogin ends the login so far: what was asked for it comes to nothing,
@@ -705,22 +742,22 @@ func (a *app) playlistButton(pl *music.Playlist, mine, sortable bool) ui.Element
 var bootRetries = struct {
 	every time.Duration
 	tries int
-}{3 * time.Second, 40}
+	later time.Duration // between two tries once they are used up, at first
+}{3 * time.Second, 40, 30 * time.Second}
 
 // accountAtBoot returns who the source's session belongs to, asking again
 // while the network is not up yet, or nil once the source says nobody is
-// signed in or still cannot be reached after bootRetries. Only an answer
-// from the source signs the listener out.
-func accountAtBoot() *music.Account {
+// signed in. Still not reached after bootRetries, it returns why.
+func accountAtBoot() (*music.Account, error) {
 	for try := 0; ; try++ {
 		p, err := accountOf()
 		switch {
 		case err == nil && p == nil, errors.Is(err, music.ErrSignIn):
-			return nil
+			return nil, nil
 		case err == nil:
-			return p
+			return p, nil
 		case try+1 >= bootRetries.tries:
-			return nil
+			return nil, err
 		}
 		time.Sleep(bootRetries.every)
 	}
