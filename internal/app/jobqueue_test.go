@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
@@ -414,4 +416,93 @@ func TestJobQueuePending(t *testing.T) {
 	}
 	q.clear()
 	check("cleared")
+}
+
+// The song left in the queue at the last quit can be done before the page of
+// downloads, or the scan a while after the start, read the index: the songs
+// downloaded before stay in it.
+func TestQueueResumedKeepsIndex(t *testing.T) {
+	last := queueDownloadApp(t)
+	dir := last.settings.DownloadFolder
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put := func(id int64) download.Item {
+		path := filepath.Join(dir, fmt.Sprint(id, ".m4a"))
+		if err := os.WriteFile(path, make([]byte, 64), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return download.Item{Track: qsong(id, fmt.Sprint("song ", id)), Path: path, Level: "lossless", Size: 64, At: time.Now()}
+	}
+	if err := last.downloadStore().Save([]download.Item{put(1), put(2), put(3)}); err != nil {
+		t.Fatal(err)
+	}
+	last.startDownload(qsong(9, "left"))
+	last.dl.queue.leave()
+
+	a := queueDownloadApp(t)
+	a.settings.path, a.settings.DownloadFolder, a.dl.index = last.settings.path, dir, last.dl.index
+	a.dl.loaded = false
+	a.restoreDownloadQueue()
+	if tr, ok := dlRunning(a); !ok || tr.ID != 9 {
+		t.Fatalf("running %v, %v", tr, ok)
+	}
+	a.finishDownload(put(9), nil)
+	kept, err := a.downloadStore().Load()
+	if err != nil || len(kept) != 4 {
+		t.Errorf("%d songs in the index, want 4 (%v)", len(kept), err)
+	}
+	for _, id := range []int64{1, 2, 3, 9} {
+		if !a.downloaded(neteaseRef(id)) {
+			t.Errorf("song %d is not known as downloaded", id)
+		}
+	}
+}
+
+// A song that arrives while the folder is read was there without its tags as
+// it was read: it stays the song it is.
+func TestScanKeepsArrivedSong(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Now()
+	item := func(name string, tr music.Track, at time.Time) download.Item {
+		return download.Item{Track: tr, Path: filepath.Join(dir, name), At: at}
+	}
+	file := music.Track{Source: music.Local, ID: "-5", Name: "new"}
+	old, again := item("old.mp3", qsong(1, "old"), at), item("again.mp3", qsong(2, "again"), at)
+	read := []download.Item{old, item("new.m4a", file, at), item("again.mp3", file, at)}
+	now := []download.Item{old, item("gone.mp3", qsong(3, "gone"), at), item("new.m4a", qsong(9, "new"), at.Add(time.Second)),
+		item("again.mp3", qsong(2, "again"), at.Add(time.Second)), item("more.mp3", qsong(8, "more"), at.Add(time.Second))}
+	was := map[string]time.Time{}
+	for _, it := range []download.Item{old, again, now[1]} {
+		was[downloadPathKey(it.Path)] = it.At
+	}
+	var got []string
+	for _, it := range withArrived(dir, read, now, was) {
+		got = append(got, it.Track.ID)
+	}
+	if want := []string{"1", "9", "2", "8"}; !slices.Equal(got, want) {
+		t.Errorf("songs %v, want %v", got, want)
+	}
+}
+
+// Quitting while a download tells how far it is: the main thread waits for
+// the download, which must not wait for it.
+func TestLeaveWhileProgressIsTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var q jobQueue[music.Track, songKey]
+		told, quit := make(chan struct{}), make(chan struct{})
+		busy := func(func()) { close(told); <-quit } // the main thread, in leave
+		q.run(qsong(1, "a"), func(func()) {}, busy, func(ctx context.Context, progress func(done, size int64)) func() {
+			progress(1, 2)
+			<-ctx.Done()
+			return nil
+		})
+		<-told
+		start := time.Now()
+		q.leave()
+		if took := time.Since(start); took != 0 {
+			t.Errorf("quitting waited %v", took)
+		}
+		close(quit)
+	})
 }

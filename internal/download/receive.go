@@ -188,6 +188,11 @@ func (r *receiver) connect(parent context.Context) error {
 			return failed(readErr)
 		}
 	}
+	if resp.StatusCode == http.StatusOK && resp.ContentLength < 0 && (len(resp.TransferEncoding) > 0 || resp.ProtoMajor >= 2) {
+		// The server says this is the end. The source's size can be that of
+		// the file the server made this from as it went.
+		r.total = r.done
+	}
 	if r.total > 0 && r.done != r.total {
 		return lasting{errors.New("下载不完整")}
 	}
