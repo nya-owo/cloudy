@@ -384,6 +384,9 @@ func TestUpdateFoundLater(t *testing.T) {
 	if a.update.open || !strings.Contains(a.toast, "9.9.9") || a.update.up == nil {
 		t.Errorf("open %v, toast %q, found %v", a.update.open, a.toast, a.update.up)
 	}
+	if a.tellsLater(false) {
+		t.Error("told of in a window out of sight")
+	}
 	a.update.auto = false // the listener asked
 	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
 	if !a.update.open {

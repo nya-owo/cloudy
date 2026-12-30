@@ -155,8 +155,7 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 		// launch: nothing to ask. One the listener asked for offers the
 		// update, for them to choose to install it now or not.
 		a.installUpdate()
-	case u.up != nil && u.auto && u.later:
-		// Hours into listening, no pane comes up over what they do.
+	case u.up != nil && a.tellsLater(a.win == nil || a.win.IsVisible() && !a.win.IsMinimized()):
 		a.toast = "有新版本 " + u.up.Version + "，在「设置 › 关于」里更新"
 	case u.up != nil:
 		u.open = true
@@ -167,6 +166,11 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 	}
 	a.redraw()
 }
+
+// tellsLater reports whether an update found is only told of in passing: hours
+// into listening, no pane comes up over what the listener does. With the
+// window out of sight nobody would read that, and the pane waits there.
+func (a *app) tellsLater(inSight bool) bool { return a.update.auto && a.update.later && inSight }
 
 // installUpdate downloads the update found, and installs it.
 func (a *app) installUpdate() {
@@ -254,10 +258,11 @@ func (a *app) autoCheckUpdates() {
 
 // pluginCheckDue reports whether the plugins are to be looked for updates
 // again, as they are at each start: a day later, while the window is out of
-// sight, for the official one is taken at once and its pages load anew.
+// sight, for the official one is taken at once and its pages load anew. Not
+// in a room, which the plugin taken anew would have to find again.
 func (a *app) pluginCheckDue(now time.Time, outOfSight bool) bool {
 	m := &a.plugins
-	return outOfSight && !isolatedProfile && !m.checked.IsZero() && now.Sub(m.checked) >= 20*time.Hour
+	return outOfSight && !isolatedProfile && !a.together.in && !m.checked.IsZero() && now.Sub(m.checked) >= 20*time.Hour
 }
 
 // updateCheckDue reports whether the app is to look for updates by itself.
