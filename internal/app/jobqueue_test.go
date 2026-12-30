@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nya-owo/cloudy/internal/download"
@@ -277,4 +278,104 @@ func TestDownloadNoCopyright(t *testing.T) {
 			t.Fatal(dlFailed(a))
 		}
 	}
+}
+
+// Songs downloaded before the sign-in brings back the queue left at the last
+// quit do not take its place: both are kept, also over another launch, and
+// each song is downloaded once.
+func TestDownloadQueueLeftIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	for _, records := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the file of 1.5", true: "records"}[records], func(t *testing.T) {
+			if records {
+				useRecords(t, filepath.Dir(path))
+			}
+			open := func() *app {
+				a := queueDownloadApp(t)
+				a.settings.path = path
+				return a
+			}
+			last := open()
+			last.dl.queue.restored = true
+			for i := int64(1); i <= 5; i++ {
+				last.dl.queue.add(qsong(i, "x"))
+			}
+			last.dl.queue.fail(qsong(6, "x"), "坏了")
+			last.saveDownloadQueue()
+
+			// Closed before the sign-in: nothing of it is lost.
+			early := open()
+			early.startDownload(qsong(9, "九"))
+			early.finishDownload(download.Item{}, errors.New("断网"))
+			early.startDownload(qsong(8, "八"))
+			early.startDownload(qsong(3, "x"))
+			if n := early.dl.queue.count(); n != 2 {
+				t.Fatalf("%d songs queued before the sign-in", n)
+			}
+			early.dl.queue.stop()
+
+			next := open()
+			next.startDownload(qsong(7, "七"))
+			next.finishDownload(download.Item{}, errors.New("断网"))
+			next.restoreDownloadQueue()
+			tr, _ := dlRunning(next)
+			if got := append([]int64{tr.ID}, dlWaiting(next)...); !sameIDs(got, []int64{8, 3, 1, 2, 4, 5}) {
+				t.Errorf("queued %v", got)
+			}
+			if failed := dlFailed(next); len(failed) != 3 || failed[6] != "坏了" || failed[7] != "断网" || failed[9] != "断网" {
+				t.Errorf("failed %v", failed)
+			}
+			next.clearDownloadQueue()
+			if left := open(); len(left.downloadsLeft().queue)+len(left.downloadsLeft().failed) != 0 {
+				t.Errorf("cleared, there is still %+v", left.dl.left)
+			}
+		})
+	}
+}
+
+// What pending says stays right through all that is done to a queue.
+func TestJobQueuePending(t *testing.T) {
+	var q jobQueue[music.Track, songKey]
+	song := func(i int) music.Track { return qsong(int64(i), "x") }
+	check := func(what string, want ...int) {
+		t.Helper()
+		for i := 1; i <= 6; i++ {
+			if got := q.pending(q.key(song(i))); got != slices.Contains(want, i) {
+				t.Errorf("%s: pending(%d) = %v", what, i, got)
+			}
+		}
+	}
+	post := func(func()) {}
+	work := func(context.Context, func(int64, int64)) func() { return func() {} }
+	check("empty")
+	for i := 1; i <= 4; i++ {
+		q.add(song(i))
+	}
+	check("added", 1, 2, 3, 4)
+	tr, _ := q.next()
+	q.run(tr, post, post, work)
+	check("running", 1, 2, 3, 4)
+	q.finish()
+	check("finished", 2, 3, 4)
+	q.unqueue(q.key(song(3)))
+	check("unqueued", 2, 4)
+	q.failAll("坏了")
+	check("failed")
+	q.retry(q.key(song(4)))
+	check("tried again", 4)
+	q.retry()
+	check("all tried again", 2, 4)
+	q.drop(map[string]bool{q.key(song(2)): true})
+	check("dropped", 4)
+	tr, _ = q.next()
+	q.run(tr, post, post, work)
+	q.stop()
+	check("stopped")
+	q.restore([]music.Track{song(5), song(6), song(5)}, nil)
+	check("restored", 5, 6)
+	if len(q.waiting) != 2 {
+		t.Errorf("%d waiting", len(q.waiting))
+	}
+	q.clear()
+	check("cleared")
 }

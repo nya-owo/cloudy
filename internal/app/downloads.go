@@ -172,9 +172,17 @@ func (a *app) rescanDownloads() { a.readDownloads(true, true) }
 func (a *app) readDownloads(scan, fresh bool) {
 	dir, err := a.ensureDownloadFolder()
 	if err != nil {
-		a.dl.loaded, a.dl.err = true, "无法打开下载文件夹"
+		// Its drive is not plugged in, as one may be: what the index knows
+		// stays, and the folder is read once it is there (pumpDownload).
+		if !a.dl.loaded {
+			a.dl.items, _ = a.downloadStore().Load()
+			sortDownloads(a.dl.items)
+			a.noteDownloads()
+		}
+		a.dl.loaded, a.dl.away, a.dl.err = true, true, "无法打开下载文件夹"
 		return
 	}
+	a.dl.away = false
 	if a.dl.artDir == "" {
 		if cache, e := mygo.App.Path(mygo.PathCache); e == nil {
 			a.dl.artDir = filepath.Join(cache, "download-covers")
@@ -226,7 +234,7 @@ func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool
 		}
 		a.dl.scanning = 0
 		if err != nil {
-			a.dl.err = "无法读取下载文件夹"
+			a.dl.err, a.dl.away = "无法读取下载文件夹", true
 		}
 		// What finished downloading while the folder was read stays.
 		have := make(map[string]bool, len(items))
@@ -279,7 +287,7 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, fres
 	}
 	paths, err := local.Paths(dir)
 	if err != nil {
-		return existingDownloads(slices.Clone(indexed)), err
+		return slices.Clone(indexed), err
 	}
 	out := make([]download.Item, 0, len(paths)+len(indexed))
 	seen := make(map[string]bool, len(paths))
@@ -538,6 +546,11 @@ func (a *app) downloadedFile(ref music.Ref) string {
 
 // downloaded reports whether the song is already saved.
 func (a *app) downloaded(ref music.Ref) bool {
+	if path := a.downloadedFile(ref); path != "" {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
 	for _, it := range a.dl.items {
 		if it.Track.Ref() == ref {
 			if _, err := os.Stat(it.Path); err == nil {
@@ -599,11 +612,11 @@ func (a *app) pumpDownload() {
 		// A drive not plugged in, as one may be: every song waits among
 		// those that failed, to be tried again.
 		a.toast = "无法创建下载文件夹"
-		for _, tr := range q.waiting {
-			q.fail(tr, "无法创建下载文件夹")
-		}
-		q.waiting = nil
+		q.failAll("无法创建下载文件夹")
 		return
+	}
+	if a.dl.away {
+		a.readDownloads(true, false)
 	}
 	tr, _ := q.next()
 	level, layout := a.downloadLevel(tr.Source), a.downloadLayout()
