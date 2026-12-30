@@ -243,11 +243,11 @@ func (l *sweepLayout) paintRest(p *ui.Painter, at ui.Point, poses []heldPose, c 
 	})
 }
 
-// heldMotion is how far the letters of a word held go, by how much of its
-// motion the interface shows.
+// heldMotion is how far the letters of a word held go, by the setting and how
+// much of its motion the interface shows.
 func (a *app) heldMotion(p *ui.Painter) float32 {
 	switch {
-	case p.ReduceMotion() || a.motion == motionOff:
+	case !a.settings.LyricHeld || p.ReduceMotion() || a.motion == motionOff:
 		return 0
 	case a.motion == motionLite:
 		return 0.5

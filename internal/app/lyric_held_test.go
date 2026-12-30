@@ -96,7 +96,7 @@ func TestHeldJoined(t *testing.T) {
 // heldShot is the line at pos, with its glow at level, the next one at next,
 // 0 for none.
 func heldShot(l lyrics.Line, next, pos time.Duration, level float64, motion int) *image.RGBA {
-	a := &app{settings: settings{GlowLevel: level}, glowColor: style.RGB(255, 236, 222), sweepPosFixed: pos, motion: motion}
+	a := &app{settings: settings{GlowLevel: level, LyricHeld: true}, glowColor: style.RGB(255, 236, 222), sweepPosFixed: pos, motion: motion}
 	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
 	tt := ui.NewTester(func() {
 		a.liveHere()
@@ -177,5 +177,25 @@ func TestHeldLitInPlace(t *testing.T) {
 		if n, still := lit(pos, motionFull), lit(pos, motionOff); n < still || n > still+still/20 {
 			t.Errorf("%d pixels lit at %v, want about the %d of the word at rest", n, pos, still)
 		}
+	}
+}
+
+// The setting is on by default, and is kept once off; a file from before it
+// has it on.
+func TestLyricHeldSettingKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"npLight":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettingsFrom(path)
+	if !s.LyricHeld {
+		t.Error("off in a file from before the setting")
+	}
+	s.LyricHeld = false
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	if loadSettingsFrom(path).LyricHeld {
+		t.Error("on again after it was put off")
 	}
 }

@@ -1606,8 +1606,10 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 		// blur clearing as the line came on cut the glow to the text's box, a
 		// hard-edged block for the first 0.3 s of each line (test.41). It
 		// comes in on the text's own curve: at once at its full light while
-		// the text was still coming in faint, it was ahead of the line.
-		when(func() bool { return on() && a.settings.NpLight && !style().quiet }, func() {
+		// the text was still coming in faint, it was ahead of the line. It
+		// waits for the text, made after it, whose size it goes by.
+		made := ui.NewSignal(false)
+		when(func() bool { return made.Get() && on() && a.settings.NpLight && !style().quiet }, func() {
 			in := ui.NewAnimated(0, npLineFade)
 			ui.Watch(func() bool { return true }, func(_, _ bool) { in.Set(1) })
 			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(10), s.Left(func() float32 {
@@ -1656,6 +1658,7 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 				}
 			})
 		})
+		made.Set(true)
 	})
 	return line
 }
