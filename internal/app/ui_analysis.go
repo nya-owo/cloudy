@@ -221,6 +221,7 @@ func (v *anView) step(now time.Time, pl *player.Player) {
 		// Another song: what was of the last one goes.
 		v.of = cur.Key()
 		v.peakSong, v.clips, v.key, v.keySure, v.songOK = 0, 0, "", 0, false
+		v.bpm, v.bpmConf, v.beat = 0, 0, 0
 		v.readAt = time.Time{}
 	}
 	if !playing {
