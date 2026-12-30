@@ -34,6 +34,7 @@ const coverSource = `package main
 
 var Time float
 var Gain float
+var Turn float // of the whole, the cover's own
 var Ground vec4
 
 func turn(p vec2, a float) vec2 {
@@ -87,8 +88,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	size := rectSize()
 	p := (pos - 0.5*size) / max(size.x, size.y)
 	t := Time
-	p = twist(p, vec2(0.12, -0.06), 0.8, 1.5)
-	p = twist(p, vec2(-0.28, 0.12), 0.62, -1.3)
+	p = twist(turn(p, Turn), vec2(0.12, -0.06), 0.85, 1.25)
+	p = twist(p, vec2(-0.28, 0.12), 0.66, -1.1)
 	c := cover(turn(p, t*0.1+0.4)/1.5 + 0.5)
 	c = lay(c, p, vec2(-0.22, 0.05), 0.95, 0.2-t*0.14)
 	c = lay(c, p, vec2(0.27, 0.0)+0.1*vec2(cos(t*0.2), sin(t*0.2)), 0.66, t*0.18)
@@ -161,11 +162,18 @@ func (a *app) pictureShown(tint style.Color) coverPicture {
 	return made.coverPicture
 }
 
+// coverTurn is how far the backdrop of a cover of tint is turned: each its own
+// way, or every song's would show the same curls in the same place.
+func coverTurn(tint style.Color) float32 {
+	h := uint32(tint.R)*7919 + uint32(tint.G)*104729 + uint32(tint.B)*1299709
+	return float32(h%360) * math.Pi / 180
+}
+
 // drawCover paints cover's backdrop in r, at seconds t of its flow.
 func drawCover(p *ui.Painter, r ui.Rect, cover coverPicture, tint style.Color, t float32) {
 	_, ground := backdropColors(tint)
 	o := shader.Options{Uniforms: map[string]any{
-		"Time": t, "Ground": ground,
+		"Time": t, "Ground": ground, "Turn": coverTurn(tint),
 		// A dark cover is lit a little, a light one dimmed.
 		"Gain": float32(math.Min(math.Max(0.38/(float64(cover.light)+0.05), 0.85), 2.2)),
 	}}
