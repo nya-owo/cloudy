@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,8 +51,9 @@ func (a *app) downloadLevel(source string) string {
 // album, cover and lyrics, and its lyrics beside it as a .lrc, for other
 // players, and for this one to know it again if its index is lost. A format
 // that takes no tags of Cloudy's gets the .lrc alone. It runs off the main
-// thread; what it cannot fetch it leaves out. Tests replace it.
-var tagDownload = func(item download.Item) bool {
+// thread; what it cannot fetch it leaves out, and once ctx is done it stops.
+// Tests replace it.
+var tagDownload = func(ctx context.Context, item download.Item) bool {
 	tr := item.Track
 	tags := download.Tags{Title: tr.Name, Artist: tr.ArtistNames(), Album: tr.Album.Name, Track: tr.No, Disc: tr.Disc}
 	if tr.Source != music.Local {
@@ -63,17 +65,39 @@ var tagDownload = func(item download.Item) bool {
 	}
 	taggable := download.Taggable(item.Path)
 	if pic := tr.Album.ImageURL; taggable && pic != "" && strings.HasPrefix(pic, "http") {
-		if b, err := fetchPicture(sizedImage(pic, 800)); err == nil {
+		if b, err := unlessDone(ctx, func() ([]byte, error) { return fetchPicture(sizedImage(pic, 800)) }); err == nil {
 			tags.Cover = b
 		}
 	}
 	if tr.Source != music.Local {
-		if l, err := sourceLyrics(tr); err == nil && l.LRC != "" {
+		l, err := unlessDone(ctx, func() (*music.Lyrics, error) { return sourceLyrics(tr) })
+		if err == nil && l.LRC != "" {
 			tags.Lyrics = l.LRC
 			writeLyricsBeside(item.Path, l.LRC)
 		}
 	}
-	return taggable && download.WriteTags(item.Path, tags) == nil
+	return taggable && ctx.Err() == nil && download.WriteTags(item.Path, tags) == nil
+}
+
+// unlessDone is what get brings, or ctx's error once that is done, get left
+// to end by itself: a quit has a second for the song under way.
+func unlessDone[T any](ctx context.Context, get func() (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		v, err := get()
+		got <- answer{v, err}
+	}()
+	select {
+	case a := <-got:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
 }
 
 // writeLyricsBeside keeps lrc beside the song at path, unless there are
@@ -159,7 +183,7 @@ func fixDownload(it download.Item) (download.Item, bool) {
 	switch {
 	case it.Track.Source != music.Local && it.Level != "":
 		// Downloaded by Cloudy: its file is Cloudy's to tag.
-		it.Tagged = tagDownload(it)
+		it.Tagged = tagDownload(context.Background(), it)
 		return it, true
 	case it.Track.Source != music.Local:
 		return it, false

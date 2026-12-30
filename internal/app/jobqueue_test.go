@@ -299,7 +299,7 @@ func TestDownloadLeftWhileTagged(t *testing.T) {
 	tagging, leaving := make(chan bool), make(chan bool)
 	old := tagDownload
 	defer func() { tagDownload = old }()
-	tagDownload = func(download.Item) bool {
+	tagDownload = func(context.Context, download.Item) bool {
 		close(tagging)
 		<-leaving
 		return true
@@ -318,6 +318,41 @@ func TestDownloadLeftWhileTagged(t *testing.T) {
 		t.Errorf("downloading %v, %v", tr, ok)
 	}
 	next.dl.queue.reset()
+}
+
+// Quitting does not wait for the cover and the lyrics of the song just
+// downloaded: a picture may take half a minute, and the quit has a second.
+func TestDownloadLeftWhileItsCoverComes(t *testing.T) {
+	a := queueDownloadApp(t)
+	path := filepath.Join(a.settings.DownloadFolder, "x.mp3")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	song := qsong(1, "x")
+	song.Album.ImageURL = "https://example.com/cover.jpg"
+	fetchDownload = func(context.Context, music.Track, string, string, download.Layout, download.Progress) (download.Item, error) {
+		return download.Item{Track: song, Path: path}, os.WriteFile(path, []byte("ID3"), 0o644)
+	}
+	fetching, never := make(chan bool), make(chan bool)
+	defer close(never)
+	oldTag, oldPicture := tagDownload, fetchPicture
+	defer func() { tagDownload, fetchPicture = oldTag, oldPicture }()
+	tagDownload = realTagDownload
+	fetchPicture = func(string) ([]byte, error) {
+		close(fetching)
+		<-never
+		return nil, nil
+	}
+	a.startDownload(song)
+	<-fetching
+	start := time.Now()
+	a.dl.queue.leave()
+	if took := time.Since(start); took >= time.Second {
+		t.Errorf("the quit waited %v", took)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the song is left in the folder: %v", err)
+	}
 }
 
 // Songs downloaded before the sign-in brings back the queue left at the last

@@ -59,7 +59,7 @@ func TestDownloadedOGGStaysTheSourcesSong(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item.Tagged = tagDownload(item)
+	item.Tagged = tagDownload(t.Context(), item)
 	if filepath.Base(item.Path) != "歌手 - 歌名.ogg" || item.Tagged || item.Level != "hi" {
 		t.Fatalf("downloaded %+v", item)
 	}
@@ -74,7 +74,7 @@ func TestDownloadedOGGStaysTheSourcesSong(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tagDownload = func(it download.Item) bool { t.Errorf("tagged again: %s", it.Path); return false }
+	tagDownload = func(_ context.Context, it download.Item) bool { t.Errorf("tagged again: %s", it.Path); return false }
 	for range 2 {
 		a.dl.loaded, a.dl.fixed = false, false
 		a.loadDownloads(true)

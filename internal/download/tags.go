@@ -14,6 +14,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // Tags are what a downloaded song's file says of it, so that it shows as
@@ -83,7 +84,7 @@ func WriteTags(path string, t Tags) error {
 	}
 	f.Close()
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = store.RenameRetrying(tmp, path)
 	}
 	if err != nil {
 		os.Remove(tmp)

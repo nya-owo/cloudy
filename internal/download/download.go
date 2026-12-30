@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -225,6 +226,10 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 			os.Remove(tmpName)
 		}
 	}()
+	// CreateTemp's file is its owner's alone. A song is a file like any in
+	// the folder, which others and a media server read too. A drive that
+	// keeps no permissions refuses, and needs none.
+	tmp.Chmod(0o644)
 
 	done, err := receive(ctx, st, tmp, progress)
 	if err != nil {
@@ -303,18 +308,22 @@ func cleanRune(r rune) rune {
 // folder while it is fetched.
 const partName = ".Cloudy-*.part"
 
-// DropParts deletes from dir what downloads cut short, as by a power cut,
-// left there: files of theirs nothing was written to since before.
+// DropParts deletes from dir, and the folders in it, where a song gets its
+// tags, what downloads cut short, as by a power cut, left there: files of
+// theirs nothing was written to since before.
 func DropParts(dir string, before time.Time) {
-	files, _ := os.ReadDir(dir)
-	for _, f := range files {
-		if ok, _ := filepath.Match(partName, f.Name()); !ok || !f.Type().IsRegular() {
-			continue
+	filepath.WalkDir(dir, func(path string, f fs.DirEntry, err error) error {
+		if err != nil || !f.Type().IsRegular() {
+			return nil // a folder that cannot be read holds none of ours
+		}
+		if ok, _ := filepath.Match(partName, f.Name()); !ok {
+			return nil
 		}
 		if info, err := f.Info(); err == nil && info.ModTime().Before(before) {
-			os.Remove(filepath.Join(dir, f.Name()))
+			os.Remove(path)
 		}
-	}
+		return nil
+	})
 }
 
 // nameBytes is how long a name may be in UTF-8, of which a Chinese letter
@@ -361,14 +370,15 @@ func uniquePath(dir, name, ext string) (string, error) {
 // the file system or a sandbox refuses it, the bytes are copied instead, so
 // a download still lands.
 func moveFile(from, to string) error {
-	if err := os.Rename(from, to); err == nil {
+	// A virus scanner may hold a file just written for a moment.
+	if store.RenameRetrying(from, to) == nil {
 		return nil
 	}
 	in, err := os.Open(from)
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		in.Close()
 		return err
@@ -388,5 +398,6 @@ func moveFile(from, to string) error {
 		os.Remove(to)
 		return closeErr
 	}
-	return os.Remove(from)
+	os.Remove(from) // or DropParts does, later: the song is there
+	return nil
 }

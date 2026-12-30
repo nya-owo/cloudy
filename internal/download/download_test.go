@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,10 @@ func TestFetchSavesSong(t *testing.T) {
 	}
 	if !bytes.Equal(b, payload) {
 		t.Error("the file is not what was served")
+	}
+	// Others on the computer can read it: WriteTags keeps that.
+	if info, err := os.Stat(item.Path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Errorf("the song's file is %v, %v", info.Mode(), err)
 	}
 	if lastDone != int64(len(payload)) || lastTotal != int64(len(payload)) {
 		t.Errorf("progress %d / %d", lastDone, lastTotal)

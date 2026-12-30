@@ -670,7 +670,7 @@ func (a *app) pumpDownload() {
 	q.run(tr, a.post, a.postQuiet(a.downloadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
 		item, err := fetchDownload(ctx, tr, level, dir, layout, progress)
 		if err == nil {
-			item.Tagged = tagDownload(item)
+			item.Tagged = tagDownload(ctx, item)
 			if err = ctx.Err(); err != nil {
 				// Cancelled meanwhile: nobody will list it.
 				songFolders{}.remove(item.Path)
