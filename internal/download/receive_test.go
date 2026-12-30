@@ -145,3 +145,28 @@ func TestFetchStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A server can make a song as it sends it, and says where it ends by the way
+// it sends it: whole then, though the source's size is that of the file it is
+// made from.
+func TestSongMadeAsItIsSent(t *testing.T) {
+	song := append([]byte("ID3"), bytes.Repeat([]byte("0123456789abcdef"), 20000)...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush() // before its length is known
+		w.Write(song)
+	}))
+	defer srv.Close()
+	for _, size := range []int64{0, int64(len(song)), int64(len(song)) * 3} {
+		f, err := Fetch(context.Background(), streamSource{music.Stream{URL: srv.URL, Type: "mp3", Size: size}}, music.Track{Source: "navi", ID: "1", Name: "歌"}, "", t.TempDir(), nil)
+		if err != nil || f.Size != int64(len(song)) {
+			t.Errorf("said to have %d bytes: %d of %d saved, %v", size, f.Size, len(song), err)
+		}
+	}
+}
+
+type streamSource struct{ st music.Stream }
+
+func (s streamSource) Stream(context.Context, string, string) (*music.Stream, error) {
+	st := s.st
+	return &st, nil
+}

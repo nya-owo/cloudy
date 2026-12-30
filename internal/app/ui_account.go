@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"rsc.io/qr"
@@ -65,11 +67,19 @@ func (a *app) boot() {
 // in again as the network is back. Another login meanwhile ends it.
 func (a *app) askAccountLater() {
 	gen, ends := a.accountGen, a.loginEnds()
+	signingIn := func() (open bool) {
+		if a.win != nil {
+			mygo.RunOnMain(func() { open = a.login.open })
+		}
+		return open
+	}
 	go func() {
-		if prof := accountLater(ends); prof != nil {
+		if prof := accountLater(ends, signingIn); prof != nil {
 			a.post(func() {
 				if gen == a.accountGen {
-					a.login.open = false
+					if a.login.pick == accountSource() { // not another source's sign-in
+						a.login.open = false
+					}
 					a.signedIn(prof)
 				}
 			})
@@ -78,15 +88,17 @@ func (a *app) askAccountLater() {
 }
 
 // accountLater asks the source who is signed in until it answers, less and
-// less often, or ends closes.
-func accountLater(ends <-chan struct{}) *music.Account {
+// less often, or ends closes. Nobody is no answer yet while signingIn: the
+// source has the session it kept aside then, and takes it back should the
+// listener close the sign-in.
+func accountLater(ends <-chan struct{}, signingIn func() bool) *music.Account {
 	for wait := bootRetries.later; ; wait = min(2*wait, 4*bootRetries.later) {
 		select {
 		case <-ends:
 			return nil
 		case <-time.After(wait):
 		}
-		if p, err := accountOf(); err == nil || errors.Is(err, music.ErrSignIn) {
+		if p, err := accountOf(); (err == nil || errors.Is(err, music.ErrSignIn)) && (p != nil || !signingIn()) {
 			return p
 		}
 	}
@@ -143,7 +155,7 @@ func (a *app) signedIn(prof *music.Account) {
 	a.likeEdits, a.redCounts, a.playlistAt = nil, nil, nil
 	a.orderEdits = nil
 	a.likeRevision++
-	a.likeBatches = 0
+	a.likeBatches = nil
 	a.librarySync = librarySync{}
 	a.style = styleState{}
 	a.radar = radarState{open: a.radar.open}
@@ -280,6 +292,7 @@ func (a *app) signOut() {
 	}
 	a.signOutBusy = true
 	a.login.gen++
+	a.uploadsFor(nil) // kept: they would fail, one after another, as the source signs out
 	gen := a.accountGen
 	src, err := sources.Of(accountRef(""))
 	go func() {
@@ -291,13 +304,52 @@ func (a *app) signOut() {
 			})
 		})
 		if err == nil {
-			ctx, cancel := sourceContext()
-			src.SignOut(ctx)
-			cancel()
+			err = signOutOf(src)
 		}
 		slow.Stop()
-		a.post(func() { a.signedOut(gen) })
+		a.post(func() {
+			if errors.Is(err, errStillSignedIn) {
+				a.staysSignedIn(gen, err)
+				return
+			}
+			a.signedOut(gen)
+		})
 	}()
+}
+
+var errStillSignedIn = errors.New("still signed in")
+
+// signOutOf signs out of src. One that fails to may have, or be gone, and is
+// left all the same; not where it says that the listener is still signed in.
+func signOutOf(src music.Source) error {
+	ctx, cancel := sourceContext()
+	err := src.SignOut(ctx)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	ctx, cancel = sourceContext()
+	defer cancel()
+	if prof, unknown := src.Account(ctx); unknown != nil || prof == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errStillSignedIn, err)
+}
+
+// staysSignedIn says that the source could not sign out the account of gen,
+// which would be back at the next start.
+func (a *app) staysSignedIn(gen int, err error) {
+	if gen != a.accountGen {
+		return
+	}
+	a.signOutBusy = false
+	a.uploadsFor(a.profile)
+	reason := refusal(err)
+	if reason == "" {
+		reason = netTrouble(err)
+	}
+	a.say("account", strings.TrimSuffix("没能退出登录，请重试："+reason, "："))
+	a.redraw()
 }
 
 // signedOut signs out of Cloudy the account of gen, which its source has

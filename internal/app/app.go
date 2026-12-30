@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nya-owo/cloudy/internal/audio"
 	"github.com/nya-owo/cloudy/internal/diag"
 	"github.com/nya-owo/cloudy/internal/discord"
 	"github.com/nya-owo/cloudy/internal/music"
@@ -37,7 +38,7 @@ const (
 	pageCloud
 	pageStyle // the day's songs in the styles picked
 	pageLocal // the listener's own music, in the folders they chose
-	pageWeek  // 本周听歌排行, the songs played most in the last seven days
+	pageWeek  // 本周听歌排行, the songs played most this week
 	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
 	pageHistoryDaily
 )
@@ -149,7 +150,7 @@ type app struct {
 	likeNext       time.Time                // earliest next individual song request
 	hearts         []store.Heart            // given here lately, nil until read
 	likeRevision   int                      // local edits newer than a personal-data request
-	likeBatches    int                      // bulk requests still being sent
+	likeBatches    []*likeBatch             // bulk requests still being sent
 	orderEdits     map[music.Ref]*orderEdit // the moves of songs in playlists on their way
 	songDrag       songDrag
 	orderGlide     int // counts the times the list was asked to glide to its songs, to be ordered
@@ -379,6 +380,7 @@ type app struct {
 	openedGen int          // the queue they began (RadioGeneration), nothing playing before
 
 	restored     bool        // playback picked up where it was left
+	sessionWaits bool        // it is to be, once the account answers: nothing is saved over it until then
 	savedSession string      // the session as last kept
 	sessionDue   bool        // a save of the session is due
 	resume       resumeState // where playlists were left (#145)
@@ -734,6 +736,13 @@ func Run() error {
 		a.win.OnEnterFullScreen(turned)
 		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
+		if startHidden {
+			// The updater takes an update for good once its first start
+			// shows a window. In the tray, none may show before the
+			// computer is turned off, and the next start went back to the
+			// version before.
+			time.AfterFunc(startSettles, func() { mygo.RunOnMain(mygo.Updater.ConfirmStart) })
+		}
 		if shotHook != nil {
 			shotHook(a)
 		}
@@ -763,6 +772,7 @@ func Run() error {
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
+		recordWrites.finish(5 * time.Second)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()
@@ -788,6 +798,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		audio.Release(time.Second)
 		a.plugins.close()
 		a.tb.scan.stop()
 		a.closeTrayPopup()

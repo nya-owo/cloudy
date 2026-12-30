@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -88,6 +89,24 @@ func TestPluginSettingsWait(t *testing.T) {
 	a.writePluginSetting()
 	if len(m.writes) != 0 || m.busy {
 		t.Fatal("written to a plugin gone")
+	}
+}
+
+// A file picked while the plugins are busy waits its turn as a value does,
+// its name shown meanwhile, rather than being lost.
+func TestPluginFileWaits(t *testing.T) {
+	a, _, _ := settingsPluginApp(t)
+	m := &a.plugins
+	m.busy = true
+	if err := a.setPluginFile("server", "host", filepath.Join("音源", "源.js")); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.pluginSetting("server", "host"); got != "源.js" || len(m.writes) != 1 || m.writes[0].file == "" {
+		t.Fatalf("shows %q, waiting %+v", got, m.writes)
+	}
+	a.setPluginSetting("server", "host", "") // taken out again
+	if len(m.writes) != 1 || m.writes[0] != (pluginWrite{id: "server", key: "host"}) {
+		t.Fatalf("waiting %+v", m.writes)
 	}
 }
 

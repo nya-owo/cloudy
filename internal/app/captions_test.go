@@ -225,7 +225,7 @@ func TestCaptionsGoOnAfterAFailure(t *testing.T) {
 	cs.tr = &transcript{Model: speech.ModelName}
 	broken := errors.New("connection reset")
 	fail := func(from, heard time.Duration) {
-		w := &captionWork{program: cs.program, from: from, at: from, cancel: func() {}}
+		w := &captionWork{program: cs.program, from: from, at: from, load: a.pl.Loads(), cancel: func() {}}
 		cs.work, cs.again = w, nil // the wait over
 		if heard > from {
 			a.captionHeard(w, heard)
@@ -246,6 +246,25 @@ func TestCaptionsGoOnAfterAFailure(t *testing.T) {
 	if cs.again != nil || cs.failed != cs.program {
 		t.Fatal("not given up")
 	}
+	a.syncCaptions()
+	if cs.failed != cs.program {
+		t.Fatal("it starts again by itself, given up")
+	}
+	// The player loads the episode again, as after its connection broke: what
+	// failed was the download before.
+	old := &captionWork{program: cs.program, load: a.pl.Loads(), cancel: func() {}}
+	again := *a.pl.Current()
+	a.pl.Clear()
+	a.pl.Cue([]music.Track{again})
+	a.syncCaptions()
+	if !cs.failed.IsZero() || cs.fails != 0 {
+		t.Fatal("the episode loaded again, it would not start")
+	}
+	a.captionDone(old, broken, false)
+	if cs.fails != 0 {
+		t.Fatal("a failure of the download before counts for this one")
+	}
+	fail(90*sec, 0)
 	a.settings.Captions = false
 	a.syncCaptions()
 	if !cs.failed.IsZero() || cs.fails != 0 {

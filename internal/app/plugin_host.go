@@ -193,6 +193,7 @@ type pluginManager struct {
 	pending    *plugin.Pending
 	busy       bool
 	autoUpdate bool
+	checked    time.Time // when they were last looked for updates
 	err        error
 	link       string
 	onEvent    func(string, string, json.RawMessage)
@@ -228,6 +229,7 @@ func claimAccount(h plugin.Host, p *plugin.Plugin) error {
 
 func (a *app) startPlugins() {
 	m := &a.plugins
+	a.sessionWaits = !a.restored
 	root, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil {
 		m.err = err

@@ -1278,7 +1278,7 @@ func (a *app) anSourceChips() (chips []string, more bool) {
 	}
 	rate, bits := pl.SourceFormat()
 	// What the badge under the progress says, where it says anything.
-	if l, _ := qualityTier(st, rate, bits); l != "" {
+	if l := qualityTier(st, rate, bits); l != "" {
 		chips = append(chips, l)
 	} else if l := anLevels[st.Level]; l != "" && (!music.Lossless(st.Level) || st.Path == "") {
 		chips = append(chips, l)

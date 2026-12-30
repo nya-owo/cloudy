@@ -1144,7 +1144,7 @@ func (a *app) askPlaylist(ref music.Ref) {
 	if ref.IsZero() {
 		return
 	}
-	if a.isLikedPlaylist(ref) && (len(a.likeEdits) != 0 || a.likeBatches != 0) && !a.wantsPlaylist(ref) {
+	if a.isLikedPlaylist(ref) && (len(a.likeEdits) != 0 || len(a.likeBatches) != 0) && !a.wantsPlaylist(ref) {
 		return
 	}
 	if a.playlists[ref] != nil && time.Since(a.playlistAt[ref]) < personalRefreshGap {

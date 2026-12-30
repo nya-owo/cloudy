@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -31,7 +32,14 @@ const (
 	maxOver = 2
 )
 
-var errStalled = errors.New("网络没有响应")
+var errStalled net.Error = stalled{}
+
+// stalled is the network's error, as a connection that timed out is.
+type stalled struct{}
+
+func (stalled) Error() string   { return "网络没有响应" }
+func (stalled) Timeout() bool   { return true }
+func (stalled) Temporary() bool { return true }
 
 // lasting is an error another try would only meet again.
 type lasting struct{ error }
@@ -187,6 +195,11 @@ func (r *receiver) connect(parent context.Context) error {
 		if readErr != nil {
 			return failed(readErr)
 		}
+	}
+	if resp.StatusCode == http.StatusOK && resp.ContentLength < 0 && (len(resp.TransferEncoding) > 0 || resp.ProtoMajor >= 2) {
+		// The server says this is the end. The source's size can be that of
+		// the file the server made this from as it went.
+		r.total = r.done
 	}
 	if r.total > 0 && r.done != r.total {
 		return lasting{errors.New("下载不完整")}

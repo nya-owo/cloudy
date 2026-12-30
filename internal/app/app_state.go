@@ -35,7 +35,7 @@ type downloadState struct {
 	scanned           *scanCount
 	// files is the file of each song in items, by the song, for the player,
 	// which reads it off the window's goroutine; noteDownloads keeps it.
-	files atomic.Value // map[music.Ref]string
+	files atomic.Value // map[music.Ref][]string
 	// rev counts the changes to items; tracks are they as the player
 	// queues them, made once for tracksRev, not each frame.
 	rev, tracksRev int
@@ -101,6 +101,7 @@ type settingsView struct {
 	materialOpen bool                   // the parts of the material show, to set each
 	latentOpen   bool                   // the rows that set 隐现 out show
 	thumbs       map[string]*sceneThumb // the backdrops' pictures on their cards
+	madeCover    madeCover              // what the settings show for a cover with no song
 	thumbAt      time.Time              // the frame one of them first drew in
 	preview      npPreview              // Now Playing in small, at the head of its page
 	viewTop      float32                // the top of the page's view, as last laid out

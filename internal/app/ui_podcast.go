@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ var (
 	}
 	createdPodcasts = func(uid int64) ([]music.Show, error) {
 		return accountPodcasts(func(ctx context.Context, p music.Podcasts) ([]music.Show, error) {
-			return p.Created(ctx, strconv.FormatInt(uid, 10))
+			return p.Created(ctx, accountUser(uid))
 		})
 	}
 )

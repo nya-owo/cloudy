@@ -63,6 +63,7 @@ type captionState struct {
 	failed  music.Ref     // the episode the transcription failed for, given up
 	fails   int           // how often in a row it has
 	again   *time.Timer   // while it holds, one that failed waits to go on
+	load    int           // the player's load of the episode those are of
 	saved   time.Duration // how far the transcript on disk is written down
 	// idle, while it holds, lets the model go once nothing has asked for
 	// it for keepCaptionModelFor: a gigabyte is held for nothing then.
@@ -95,6 +96,7 @@ type captionWork struct {
 	program     music.Ref
 	from, until time.Duration
 	at          time.Duration
+	load        int // the player's load whose download it reads
 	cancel      context.CancelFunc
 }
 
@@ -251,6 +253,12 @@ func (a *app) syncCaptions() {
 	if !a.captionsOn() {
 		a.forgetCaptionFailure() // on again, it starts anew
 	}
+	if load := a.pl.Loads(); load != cs.load {
+		// Loaded again, as after its download broke, which each try before
+		// read: this one may be whole.
+		cs.load = load
+		a.forgetCaptionFailure()
+	}
 	if program.IsZero() || !a.captionsOn() || cs.failed == program {
 		a.stopCaptions()
 		return
@@ -394,7 +402,7 @@ func (a *app) transcribe(program music.Ref, from, until time.Duration) {
 // the recognizer. Cancelling a stalled seek must not hold up the next job.
 func (a *app) transcribeAudio(program music.Ref, from, until time.Duration, dir string, open func(context.Context) (player.Audio, error)) {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &captionWork{program: program, from: from, until: until, at: from, cancel: cancel}
+	w := &captionWork{program: program, from: from, until: until, at: from, load: a.pl.Loads(), cancel: cancel}
 	a.captions.work = w
 	go func() {
 		defer cancel()
@@ -470,7 +478,11 @@ func (a *app) captionDone(w *captionWork, err error, stopped bool) {
 		return
 	}
 	if err != nil {
-		a.captionFailed(w.program)
+		if w.load == a.pl.Loads() {
+			a.captionFailed(w.program)
+		} else {
+			a.syncCaptions() // the player has another download by now
+		}
 		a.saveTranscript()
 		return
 	}

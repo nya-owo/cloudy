@@ -33,6 +33,8 @@ type artwork struct {
 	// palette is what the cover is made of, its ground first
 	// (coverPalette), for Now Playing's covers, which have a backdrop.
 	palette []style.Color
+	// tones are its still backdrop's, for a cover with one.
+	tones coverTones
 	// hues are its two main hues, for the logo (coverHues), for a cover
 	// with a backdrop; none for one of no color.
 	hues []coverHue
@@ -277,7 +279,7 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 		blurred := blurImage(img)
 		a.backdrop = ui.NewBitmap(blurred)
 		a.size += len(blurred.Pix)
-		a.palette = coverPalette(img)
+		a.palette, a.tones = coverPalette(img), tonesOfCover(img)
 		a.hues, a.corner = coverHues(img), cornerLight(img)
 		a.light = meanLight(img)
 		a.scene = scene.CoverOf(img)

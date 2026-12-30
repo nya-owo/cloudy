@@ -53,6 +53,38 @@ func yielding() bool {
 	return yieldAsked
 }
 
+// giveUp gives back a device kept for the output to open again. It is set
+// where what exclusive mode changes of a device outlasts the process, as
+// on macOS.
+var giveUp func()
+
+// released is whether Release closed the output for good, and using whether
+// the output has a device, or is opening or closing one. mu guards them.
+var released, using bool
+
+// Release closes the output for good, as the app quits, and waits up to
+// wait until a device it had to itself is as it was before. macOS leaves
+// the rate, the format and the default output as they are when a process
+// ends; elsewhere there is nothing to put back, and Release does nothing.
+func Release(wait time.Duration) {
+	if giveUp == nil {
+		return
+	}
+	mu.Lock()
+	released = true
+	mu.Unlock()
+	for deadline := time.Now().Add(wait); inUse() && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	giveUp()
+}
+
+func inUse() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return using
+}
+
 // idleDone reports whether an output that has had nothing to play for idle
 // closes: after idleClose, or, having the device to itself and asked to
 // yield it, once held, what it held when the sound stopped, is heard.
@@ -81,19 +113,22 @@ func wakeOutput() {
 	}
 }
 
+// active reports whether anything plays. The output asks before it opens a
+// device, and again once it closed it.
 func active() bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return len(voices) > 0 && !testMode
+	using = len(voices) > 0 && !testMode && !released
+	return using
 }
 
 // mixFor mixes into buf for an output open at latency lat, and reports
 // whether anything plays; ok is false, and it mixes nothing, once tests
-// mix by hand or the latency changed.
+// mix by hand, the latency changed, or the output is to close for good.
 func mixFor(buf []float32, lat Latency) (busy, ok bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if testMode || latency != lat {
+	if testMode || released || latency != lat {
 		return false, false
 	}
 	return mixLocked(buf), true
@@ -117,6 +152,7 @@ func run() {
 		lat := outputLatency()
 		var dev device
 		n, err := 0, failure
+		_, asked := wanted()
 		if brief < 2 {
 			dev, n, err = openOutput(lat.ahead())
 		} else {
@@ -142,6 +178,11 @@ func run() {
 			}
 			setOutput(rate, hold)
 			setOpenFormat(f, true)
+			// Asked for another rate as it opened, SetRate found nothing
+			// open to open again.
+			if _, now := wanted(); f.Exclusive && now != asked && now != f.Rate && !rateRefused(now) {
+				outputMoved()
+			}
 		}
 		buf := make([]float32, n*channels)
 		idle := time.Duration(0)
