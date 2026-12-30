@@ -127,7 +127,7 @@ func (a *app) saveOwnCovers() {
 		}
 		old[key] = store.OwnCover(cover)
 	}
-	store.Save(path, current, old)
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 // applyOwnCovers gives the songs of items the covers chosen for them.

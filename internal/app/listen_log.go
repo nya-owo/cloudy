@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -279,16 +278,6 @@ func weeksOf(plays []listenEntry) map[int64]bool {
 	return weeks
 }
 
-// ledgerWrites keeps each file to the latest version written, writes
-// running off the main thread.
-var ledgerWrites struct {
-	sync.Mutex
-	gen  int64
-	last map[string]int64
-	// pending counts the writes not done yet, for tests to wait on.
-	pending sync.WaitGroup
-}
-
 // writeLedgerWeeks writes the weeks of plays named, off the main thread.
 func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 	dir, err := listenDir()
@@ -306,28 +295,11 @@ func writeLedgerWeeks(uid int64, plays []listenEntry, weeks map[int64]bool) {
 	for w := range weeks {
 		current, old := weekRecords(byWeek[w])
 		path := filepath.Join(dir, weekFile(time.Unix(w, 0).In(beijing)))
-		ledgerWrites.Lock()
-		ledgerWrites.gen++
-		gen := ledgerWrites.gen
-		ledgerWrites.Unlock()
-		ledgerWrites.pending.Add(1)
-		go func() {
-			defer ledgerWrites.pending.Done()
-			w := &ledgerWrites
-			w.Lock()
-			defer w.Unlock()
-			if w.last == nil {
-				w.last = map[string]int64{}
-			}
-			if gen <= w.last[path] {
-				return
-			}
+		recordWrites.save(path, func() {
 			if err := store.Save(path, current, old); err != nil {
 				log.Printf("listening: %v", err)
-				return
 			}
-			w.last[path] = gen
-		}()
+		})
 	}
 }
 
