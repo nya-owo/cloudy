@@ -37,6 +37,7 @@ type updateState struct {
 	byHand      bool // the release is one only its installer goes back to
 	downloading bool
 	installing  bool // err is of the installing, not of the check
+	later       bool // the app's own check is not the start's
 	got, total  int64
 	ready       bool // installed, waiting for the restart
 }
@@ -154,6 +155,9 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 		// launch: nothing to ask. One the listener asked for offers the
 		// update, for them to choose to install it now or not.
 		a.installUpdate()
+	case u.up != nil && u.auto && u.later:
+		// Hours into listening, no pane comes up over what they do.
+		a.toast = "有新版本 " + u.up.Version + "，在「设置 › 关于」里更新"
 	case u.up != nil:
 		u.open = true
 	default:
@@ -238,10 +242,22 @@ func (a *app) autoCheckUpdates() {
 		time.Sleep(wait)
 		mygo.RunOnMain(func() {
 			if a.updateCheckDue(time.Now()) {
+				a.update.later = wait != startSettles
 				a.startCheck(true)
+			}
+			if a.pluginCheckDue(time.Now(), !a.win.IsVisible() || a.win.IsMinimized()) {
+				a.checkInstalledPlugins()
 			}
 		})
 	}
+}
+
+// pluginCheckDue reports whether the plugins are to be looked for updates
+// again, as they are at each start: a day later, while the window is out of
+// sight, for the official one is taken at once and its pages load anew.
+func (a *app) pluginCheckDue(now time.Time, outOfSight bool) bool {
+	m := &a.plugins
+	return outOfSight && !isolatedProfile && !m.checked.IsZero() && now.Sub(m.checked) >= 20*time.Hour
 }
 
 // updateCheckDue reports whether the app is to look for updates by itself.

@@ -368,6 +368,48 @@ func TestUpdateCheckOnceADay(t *testing.T) {
 	due("turned off", now.Add(24*time.Hour), false)
 }
 
+// A new version found hours after the start is said in a toast: the pane does
+// not come up over what the listener does. At the start it does.
+func TestUpdateFoundLater(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UpdateInstall = false
+	a.update.auto = true
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if !a.update.open {
+		t.Error("the start's check does not show what it found")
+	}
+	a.update.open, a.update.later, a.toast = false, true, ""
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if a.update.open || !strings.Contains(a.toast, "9.9.9") || a.update.up == nil {
+		t.Errorf("open %v, toast %q, found %v", a.update.open, a.toast, a.update.up)
+	}
+	a.update.auto = false // the listener asked
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if !a.update.open {
+		t.Error("asked for, it is not shown")
+	}
+}
+
+// The plugins are looked for updates again a day later, out of sight.
+func TestPluginCheckOnceADay(t *testing.T) {
+	a := newTestApp()
+	now := time.Now()
+	if a.pluginCheckDue(now, true) {
+		t.Error("due before the start's own")
+	}
+	a.plugins.checked = now
+	for _, tc := range []struct {
+		after      time.Duration
+		outOfSight bool
+		want       bool
+	}{{time.Hour, true, false}, {24 * time.Hour, true, true}, {24 * time.Hour, false, false}} {
+		if got := a.pluginCheckDue(now.Add(tc.after), tc.outOfSight); got != tc.want {
+			t.Errorf("%+v: due %v", tc, got)
+		}
+	}
+}
+
 // An update that does not install is not said to be a check that failed, nor
 // to need its installer, as the check before it did.
 func TestInstallFailedSays(t *testing.T) {
