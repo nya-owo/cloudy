@@ -6,6 +6,7 @@ import (
 	"io"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -125,7 +126,10 @@ type goStream struct {
 	vtbl *[14]uintptr
 	refs int32
 	dl   *download
-	pos  int64
+	r    downloadReader
+	// playing is set once the song is open: what it waits for is then what
+	// the listener waits for.
+	playing atomic.Bool
 }
 
 var (
@@ -175,9 +179,8 @@ var goStreamVtbl = sync.OnceValue(func() *[14]uintptr {
 	// its end.
 	v[3] = syscall.NewCallback(func(this *goStream, pv *byte, cb uint32, read *uint32) uintptr {
 		buf := unsafe.Slice(pv, cb)
-		r := downloadReader{d: this.dl, pos: this.pos}
-		n, _ := io.ReadFull(&r, buf)
-		this.pos += int64(n)
+		this.r.rebuffer = this.playing.Load() && this.dl.parent == nil
+		n, _ := io.ReadFull(&this.r, buf)
 		if read != nil {
 			*read = uint32(n)
 		}
@@ -190,17 +193,17 @@ var goStreamVtbl = sync.OnceValue(func() *[14]uintptr {
 	v[5] = syscall.NewCallback(func(this *goStream, move int64, origin uint32, at *uint64) uintptr {
 		switch origin {
 		case streamSeekSet:
-			this.pos = move
+			this.r.pos = move
 		case streamSeekCur:
-			this.pos += move
+			this.r.pos += move
 		case streamSeekEnd:
-			this.pos = this.size() + move
+			this.r.pos = this.size() + move
 		}
-		if this.pos < 0 {
-			this.pos = 0
+		if this.r.pos < 0 {
+			this.r.pos = 0
 		}
 		if at != nil {
-			*at = uint64(this.pos)
+			*at = uint64(this.r.pos)
 		}
 		return 0
 	})
@@ -258,7 +261,7 @@ func openMFStream(dl *download, durationMs int64, format string) (*mfStream, err
 	if err := mfReady(); err != nil {
 		return nil, err
 	}
-	gs := &goStream{vtbl: goStreamVtbl(), refs: 1, dl: dl}
+	gs := &goStream{vtbl: goStreamVtbl(), refs: 1, dl: dl, r: downloadReader{d: dl}}
 	streamsMu.Lock()
 	streams[gs] = true
 	streamsMu.Unlock()
@@ -310,6 +313,7 @@ func openMFStream(dl *download, durationMs int64, format string) (*mfStream, err
 	}
 	s.spec = dl.spectrum(s.rate, s.frames)
 	s.playing = true
+	gs.playing.Store(true)
 	return s, nil
 }
 

@@ -42,10 +42,14 @@ type flacStream struct {
 func openFLACStream(dl *download) (*flacStream, error) {
 	from := id3Size(dl)
 	info, err := flacStreamInfo(dl, from)
-	if err != nil {
-		return nil, err
+	start := int64(0)
+	if err == nil {
+		start, err = flacDataStartFrom(dl, from)
 	}
-	start, err := flacDataStartFrom(dl, from)
+	if errors.Is(err, io.ErrUnexpectedEOF) && dl.whole() {
+		// All of it is in, and ends before its sound: no other try has more.
+		return nil, &UnsupportedError{Format: "FLAC", CutShort: true}
+	}
 	if err != nil {
 		return nil, err
 	}

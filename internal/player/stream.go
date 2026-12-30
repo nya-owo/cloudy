@@ -101,7 +101,9 @@ type download struct {
 	pace    pace
 	cushion time.Duration
 	hurried int
-	waiting time.Time
+	waiting atomic.Int64 // in Unix nanoseconds
+	// shown is what Progress said last.
+	shown atomic.Uint64
 }
 
 // A pace is where a connection had got, and when.
@@ -286,7 +288,9 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 		d.cond.Broadcast()
 	}
 	// whole ends the download with all of the song in: the cache's, if
-	// it is as long as promised.
+	// it is as long as promised, and not unsure, ended elsewhere than the
+	// source said.
+	unsure := false
 	whole := func() {
 		d.mu.Lock()
 		d.waitWriters()
@@ -307,14 +311,14 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 			d.mu.Unlock()
 			keepable = false
 		}
-		if keepable {
+		if keepable && !unsure {
 			d.hand()
 		}
 		finish(nil)
 	}
 	canResumeHead := func(at int64, resumes, total int) bool {
 		d.mu.Lock()
-		ok := f.head && at > 0 && !d.noJump && ctx.Err() == nil && resumes < maxHeadResumes && total < maxTotalResumes
+		ok := f.head && at > 0 && ctx.Err() == nil && resumes < maxHeadResumes && total < maxTotalResumes
 		d.mu.Unlock()
 		return ok
 	}
@@ -335,6 +339,7 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 	buf := make([]byte, 64<<10)
 	at := from
 	resumes, totalResumes := 0, 0
+	endedAt := int64(-1) // where a body of unsaid length ended, short of what the source said
 	httpFallback := false
 	// Each request has a context of its own, which starved cuts when the
 	// connection is slower than the song (#79): the head then asks again
@@ -399,17 +404,24 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 			finish(cmp.Or(context.Cause(ctx), err))
 			return
 		}
+		skip := int64(0) // what of this body is in already
 		if res.StatusCode != want {
-			res.Body.Close()
+			again := false
 			if at > 0 && res.StatusCode == http.StatusOK {
 				// The server sends the song only whole: no part of it is
-				// asked for again.
+				// asked for by a connection ahead again. The head passes
+				// over what is in, if it is the same song still.
 				d.mu.Lock()
 				d.noJump = true
+				again = f.head && (res.ContentLength <= 0 || d.size <= 0 || res.ContentLength == d.size)
 				d.mu.Unlock()
 			}
-			finish(&streamHTTPError{code: res.StatusCode, status: res.Status})
-			return
+			if !again {
+				res.Body.Close()
+				finish(&streamHTTPError{code: res.StatusCode, status: res.Status})
+				return
+			}
+			skip = at
 		}
 		if at == 0 && res.ContentLength > 0 {
 			// Trust the actual HTTP response length over API metadata, which
@@ -419,15 +431,27 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 			d.size = res.ContentLength
 			d.mu.Unlock()
 		}
-		respStart, respLen := at, res.ContentLength
+		respStart, respLen := at-skip, res.ContentLength
+		// Whether the end of the body is the song's, though the source said
+		// it is longer: the server says so, or it ended there before.
+		songEnds := func() bool {
+			sure := res.StatusCode == http.StatusOK && respLen < 0 && skip == 0 &&
+				(len(res.TransferEncoding) > 0 || res.ProtoMajor >= 2 || at == endedAt)
+			endedAt = at
+			return sure
+		}
 		retryHead := false
 		for {
 			n, err := res.Body.Read(buf)
 			if n > 0 {
 				idle.Reset(20 * time.Second)
+			}
+			in := min(skip, int64(n))
+			skip -= in
+			if b := buf[in:n]; len(b) > 0 {
 				resumes = 0
-				state, werr := d.put(f, buf[:n], at)
-				at += int64(n)
+				state, werr := d.put(f, b, at)
+				at += int64(len(b))
 				switch {
 				case werr != nil:
 					res.Body.Close()
@@ -461,7 +485,10 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 					d.mu.Unlock()
 					return
 				}
-				short := (respLen > 0 && at-respStart < respLen) || (d.size > 0 && d.n < d.size)
+				short := skip > 0 || (respLen > 0 && at-respStart < respLen) || (d.size > 0 && d.n < d.size)
+				if short && songEnds() {
+					d.size, short, unsure = at, false, true
+				}
 				d.mu.Unlock()
 				if short {
 					if canResumeHead(at, resumes, totalResumes) && resumeWait(resumes) {
@@ -777,15 +804,20 @@ func (d *download) release() {
 
 // Progress returns the share of the song downloaded so far.
 func (d *download) Progress() float64 {
-	d.mu.Lock()
+	// The window asks each frame: it does not wait for the disk, which the
+	// lock is held for as the song is read, or given to the cache.
+	if !d.mu.TryLock() {
+		return math.Float64frombits(d.shown.Load())
+	}
 	defer d.mu.Unlock()
+	share := 0.0
 	if d.done && d.err == nil {
-		return 1
+		share = 1
+	} else if d.size > 0 {
+		share = float64(d.n) / float64(d.size)
 	}
-	if d.size <= 0 {
-		return 0
-	}
-	return float64(d.n) / float64(d.size)
+	d.shown.Store(math.Float64bits(share))
+	return share
 }
 
 // waitFor waits until n bytes are in, or the download ended, and returns
@@ -898,8 +930,8 @@ func (r *downloadReader) Read(p []byte) (int, error) {
 	hurried := d.hurried
 	for d.avail(r.pos) <= 0 && !d.done && !d.pastEnd(r.pos) && r.d.errContext() == nil {
 		if !starved && playing {
-			d.waiting = time.Now()
-			defer func() { d.waiting = time.Time{} }()
+			d.waiting.Store(time.Now().UnixNano())
+			defer d.waiting.Store(0)
 			if r.read {
 				d.starved(r.pos)
 			}
@@ -1003,12 +1035,10 @@ func (d *download) hurry() {
 }
 
 // dry reports whether the stream that plays has waited for bytes for at
-// least t.
+// least t. The window asks: as Progress, it takes no lock.
 func (d *download) dry(t time.Duration) bool {
-	d = d.root()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return !d.waiting.IsZero() && time.Since(d.waiting) >= t
+	since := d.root().waiting.Load()
+	return since != 0 && time.Now().UnixNano()-since >= int64(t)
 }
 
 // starved notes that the stream that plays ran dry at pos, and cuts the
@@ -1235,9 +1265,15 @@ func openStream(dl *download, durationMs int64) (stream, error) {
 // a viewer's cloud drive, 1.3.2). Such a song is skipped.
 type UnsupportedError struct {
 	Format string
+	// CutShort says the player knows the format, but the file ends before
+	// its sound.
+	CutShort bool
 }
 
 func (e *UnsupportedError) Error() string {
+	if e.CutShort {
+		return "这个 " + e.Format + " 文件不完整，无法播放"
+	}
 	return "暂不支持播放 " + e.Format + " 格式的音频"
 }
 
