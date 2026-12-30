@@ -381,6 +381,9 @@ type settings struct {
 	// FogStyle is the scene of that backdrop (backdropScenes): the fog
 	// itself when empty, "bokeh", "aurora" or "stars".
 	FogStyle string `json:"fogStyle,omitempty"`
+	// CoverBack is how the backdrop is painted without Fog: in the cover's main
+	// color when empty, coverMelt or coverFlow.
+	CoverBack string `json:"coverBack,omitempty"`
 	// SceneCover are the scenes of the backdrop, by id, that paint in the
 	// cover's color in place of their own (sceneTints): a pool's
 	// blue-green, an aurora's green. Each is set by itself.

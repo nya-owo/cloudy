@@ -55,7 +55,9 @@ func (sc *backdropScene) shaders() []func() *shader.Shader {
 // sceneReady reports whether the scene of id can be drawn without waiting
 // for its shaders. One that can't is made ready, and the app redraws then.
 func (a *app) sceneReady(id string) bool {
-	id = backdropSceneOf(id).id
+	if id != coverScene {
+		id = backdropSceneOf(id).id
+	}
 	if a.win == nil || a.scenes.ready[id] {
 		return true
 	}
@@ -108,7 +110,10 @@ func (a *app) warmNext() {
 		id := w.next[0]
 		w.next = w.next[1:]
 		w.busy++
-		shaders := backdropSceneOf(id).shaders()
+		shaders := []func() *shader.Shader{coverShader}
+		if id != coverScene {
+			shaders = backdropSceneOf(id).shaders()
+		}
 		go func() {
 			for _, sh := range shaders {
 				sh().Wait()
@@ -134,6 +139,11 @@ func (a *app) warmShaders() {
 			sh().Wait()
 			time.Sleep(warmGap)
 		}
-		a.post(func() { a.warmScene(backdropSceneOf(a.settings.FogStyle).id) })
+		a.post(func() {
+			if a.settings.coverBack() != "" {
+				a.warmScene(coverScene)
+			}
+			a.warmScene(backdropSceneOf(a.settings.FogStyle).id)
+		})
 	}()
 }

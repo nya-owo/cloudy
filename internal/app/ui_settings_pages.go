@@ -118,6 +118,7 @@ type sceneThumb struct {
 	canvas *ui.Canvas
 	tint   style.Color
 	done   bool
+	melt   bool      // of the cover run together
 	waited bool      // its scene was not ready as the card first showed
 	at     time.Time // when it was first painted
 }
@@ -151,8 +152,10 @@ func (a *app) sceneThumbnail(id string, still bool) {
 		sv.thumbs[key] = th
 	}
 	tintOf := func() style.Color { return a.settings.tintOf(id, a.thumbTint()) }
+	// The still one's shows it as it is painted, once it can be.
+	melts := func() bool { return still && a.settings.CoverBack != "" }
 	box := ui.Box().Key(key).Style(style.Height(thumbHeight), style.Radius(8), style.Background(white.Alpha(0.06)))
-	redrawn(box, func() { tintOf() })
+	redrawn(box, func() { tintOf(); melts() })
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if !still && p.Accelerated() && !a.sceneReady(id) {
 			th.waited = true // an empty card until then
@@ -186,7 +189,8 @@ func (a *app) sceneThumbnail(id string, still bool) {
 			part.X, part.Y = (float32(w)-part.W)/2, (float32(h)-part.H)/2
 			p.Clip(r, 8, func() { p.ImageRegion(th.canvas.Bitmap(), part, r, ui.ImageOptions{Tint: white.Alpha(in)}) })
 		}()
-		if th.done && th.tint == tint {
+		melt := melts() && (!p.Accelerated() || a.sceneReady(coverScene))
+		if th.done && th.tint == tint && th.melt == melt {
 			return
 		}
 		// One a frame, for the page to open, or take another song's color,
@@ -201,6 +205,10 @@ func (a *app) sceneThumbnail(id string, still bool) {
 		}
 		th.canvas.Draw(p, func(cp *ui.Painter) {
 			b := ui.Rect{W: float32(w), H: float32(h)}
+			if melt {
+				drawCover(cp, b, a.pictureShown(tint), tint, coverStill)
+				return
+			}
 			if still {
 				drawBackdrop(cp, b, nil, tint)
 				return
@@ -209,7 +217,7 @@ func (a *app) sceneThumbnail(id string, still bool) {
 			drawScene(cp, b, id, tint, 6.4, 0.4)
 			drawSceneOver(cp, b, id, tint, 6.4, 0.4, 1, nil, nil)
 		})
-		th.done, th.tint = true, tint
+		th.done, th.tint, th.melt = true, tint, melt
 	})
 }
 
@@ -261,14 +269,14 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 				ui.Box().Style(style.Height(previewHeight)).Draw(func(p *ui.Painter, r ui.Rect) { a.placePreview(r) })
 			}, func() { a.nowPlayingPreview(false) })
 		}
-		k.block("背景 动态背景 静态 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() {
+		k.block("背景 动态背景 静态 封面化开 封面流动 烟雾 光斑 极光 星空 深海 波纹 月夜 丝绸 隐现 像素 封面色", func() {
 			bar := ui.Column()
 			redrawn(bar, func() { _, _ = s.Fog, s.FogStyle })
 			bar.Draw(func(p *ui.Painter, r ui.Rect) {
 				if !k.searching { // found, it stands without the picture
 					scene := backdropSceneOf(s.FogStyle)
 					at := barLast
-					if _, own := sceneTints[scene.id]; s.Fog && (own || scene.latent) {
+					if _, own := sceneTints[scene.id]; !s.Fog || own || scene.latent {
 						at = barMiddle
 					}
 					a.barFill(p, r, k.ink, at)
@@ -287,6 +295,16 @@ func (a *app) settingsNowPlayingPage(k *settingsKit) {
 			// The scene chosen alone: each keeps its own answer.
 			scene := backdropSceneOf(s.FogStyle)
 			_, own := sceneTints[scene.id]
+			k.sub("背景样式", "单色只用封面的主色；封面化开把整张封面揉成柔和的底图；封面流动让它跟着音乐慢慢流动，会多用一点显卡", !s.Fog, func() {
+				styles := []string{"", coverMelt, coverFlow}
+				k.pickIndex("cover-back", "背景样式", func() int { return max(slices.Index(styles, s.CoverBack), 0) }, func(i int) {
+					s.CoverBack = styles[i]
+					if i == 2 {
+						a.leavePowerSaver()
+					}
+					a.changed()
+				}, "单色", "封面化开", "封面流动")
+			})
 			k.sub("颜色跟随封面", "关闭时"+scene.label+"用自己的颜色；打开后用当前歌曲封面的颜色。每种背景各记各的", s.Fog && own, func() {
 				on := s.SceneCover[scene.id]
 				k.toggle("scene-cover-"+scene.id, scene.label+"颜色跟随封面", &on, false, func() {
@@ -723,6 +741,8 @@ type previewBackdrop struct {
 	tint        style.Color
 	fog, moving bool
 	tune        latentTune // 隐现 as set out, which it shows as it changes
+	back        string     // how the still one is painted (settings.coverBack)
+	cover       coverPicture
 }
 
 // previewDrops are drops as music lets them fall, one after another,
@@ -752,7 +772,11 @@ func (a *app) nowPlayingPreview(pinned bool) {
 		if fog {
 			tint = s.tintOf(backdropSceneOf(s.FogStyle).id, tint)
 		}
-		return previewBackdrop{style: s.FogStyle, tint: tint, fog: fog, tune: s.latentTune()}
+		b := previewBackdrop{style: s.FogStyle, tint: tint, fog: fog, tune: s.latentTune(), back: a.coverBackReady()}
+		if b.back != "" {
+			b.cover = a.pictureShown(tint)
+		}
+		return b
 	}, func(previewBackdrop) {
 		still := ui.Untrack(ui.Current().Preferences).ReduceMotion
 		cover := a.thumbTint()
@@ -765,6 +789,10 @@ func (a *app) nowPlayingPreview(pinned bool) {
 		backdrop := previewBackdrop{style: id, tint: tint, fog: fog, moving: fog && !still}
 		if scene.latent {
 			backdrop.tune = s.latentTune()
+		}
+		if back := a.coverBackReady(); back != "" {
+			backdrop.back, backdrop.cover = back, a.pictureShown(tint)
+			backdrop.moving = back == coverFlow && !still && a.motion != motionOff
 		}
 		height, radius := float32(previewHeight), float32(0)
 		if pinned {
@@ -796,6 +824,14 @@ func (a *app) nowPlayingPreview(pinned bool) {
 				pv.at, pv.shown = now, backdrop
 				pv.canvas.Draw(p, func(cp *ui.Painter) {
 					b := ui.Rect{W: float32(w), H: float32(h)}
+					if backdrop.back != "" {
+						t := float32(coverStill)
+						if backdrop.moving {
+							t += drift * 0.6
+						}
+						drawCover(cp, b, backdrop.cover, tint, t)
+						return
+					}
 					if !fog {
 						drawBackdrop(cp, b, nil, tint)
 						return
