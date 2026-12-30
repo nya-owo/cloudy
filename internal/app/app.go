@@ -744,6 +744,7 @@ func Run() error {
 	})
 	a.followProgress()
 	keep := func() {
+		a.dl.queue.leave()
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()

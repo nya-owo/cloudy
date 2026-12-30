@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nya-owo/cloudy/internal/download"
+	"github.com/nya-owo/cloudy/internal/local"
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/store"
 	"github.com/nya-owo/cloudy/internal/store/legacy"
@@ -67,10 +68,24 @@ var tagDownload = func(item download.Item) bool {
 	if tr.Source != music.Local {
 		if l, err := sourceLyrics(tr); err == nil && l.LRC != "" {
 			tags.Lyrics = l.LRC
-			os.WriteFile(download.LyricsPath(item.Path), []byte(l.LRC), 0o644)
+			writeLyricsBeside(item.Path, l.LRC)
 		}
 	}
 	return taggable && download.WriteTags(item.Path, tags) == nil
+}
+
+// writeLyricsBeside keeps lrc beside the song at path, unless there are
+// lyrics by that name: the listener's own, or those of the same song in
+// another format.
+func writeLyricsBeside(path, lrc string) {
+	f, err := os.OpenFile(download.LyricsPath(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return
+	}
+	_, err = f.WriteString(lrc)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		os.Remove(f.Name())
+	}
 }
 
 // searchSongs finds songs at the account's source; tests replace it.
@@ -307,12 +322,28 @@ func (a *app) retryDownloads(keys ...string) {
 
 // removeDownload deletes a downloaded song, and once it is gone what was
 // written beside it: its lyrics. A song in use by another program stays, and
-// its lyrics with it.
+// its lyrics with it; so do lyrics another song of that name is left with,
+// and those that are not what Cloudy wrote into the song.
 func removeDownload(path string) error {
+	lrc := download.LyricsPath(path)
+	written := ""
+	if download.Taggable(path) {
+		written = local.LyricsOf(path)
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	os.Remove(download.LyricsPath(path))
+	if beside, err := os.ReadFile(lrc); err != nil || written != "" && strings.TrimSpace(string(beside)) != written {
+		return nil
+	}
+	name := strings.TrimSuffix(filepath.Base(lrc), ".lrc")
+	others, _ := os.ReadDir(filepath.Dir(lrc))
+	for _, e := range others {
+		if ext := filepath.Ext(e.Name()); local.Playable(ext) && strings.EqualFold(strings.TrimSuffix(e.Name(), ext), name) {
+			return nil
+		}
+	}
+	os.Remove(lrc)
 	return nil
 }
 

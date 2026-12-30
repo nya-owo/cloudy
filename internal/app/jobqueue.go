@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"time"
 )
 
 // jobQueue holds jobs of one kind, the songs downloading or going up to the
@@ -21,7 +22,8 @@ type jobQueue[T any, K jobKey[T]] struct {
 	done     int64 // how much of the running job is done, of size
 	size     int64
 	cancel   context.CancelFunc
-	gen      int // bumped as a job starts or stops: a stale job's results are dropped
+	over     chan struct{} // closed as the job's goroutine is done, stopped or not
+	gen      int           // bumped as a job starts or stops: a stale job's results are dropped
 	failed   []failedJob[T]
 	restored bool // the queue left at the last quit was picked up
 }
@@ -109,6 +111,8 @@ func (q *jobQueue[T, K]) run(it T, post, progressPost func(func()), work func(ct
 	gen := q.gen
 	ctx, cancel := context.WithCancel(context.Background())
 	q.cancel = cancel
+	over := make(chan struct{})
+	q.over = over
 	go func() {
 		end := work(ctx, func(done, size int64) {
 			progressPost(func() {
@@ -117,12 +121,24 @@ func (q *jobQueue[T, K]) run(it T, post, progressPost func(func()), work func(ct
 				}
 			})
 		})
+		close(over)
 		post(func() {
 			if gen == q.gen {
 				end()
 			}
 		})
 	}()
+}
+
+// leave stops the job running as the app quits, and gives it a moment to
+// take away what it has half done. The queue as it is kept has it still.
+func (q *jobQueue[T, K]) leave() {
+	if q.stop() {
+		select {
+		case <-q.over:
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // finish takes the job that ran off the queue, as it ended.

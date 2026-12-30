@@ -277,6 +277,7 @@ func scanDownloadFolder(dir string, indexed []download.Item, artDir string, fres
 	for _, it := range indexed {
 		byPath[downloadPathKey(it.Path)] = it
 	}
+	download.DropParts(dir, time.Now().Add(-24*time.Hour))
 	paths, err := local.Paths(dir)
 	if err != nil {
 		return existingDownloads(slices.Clone(indexed)), err
@@ -611,6 +612,10 @@ func (a *app) pumpDownload() {
 		item, err := fetchDownload(ctx, tr, level, dir, layout, progress)
 		if err == nil {
 			item.Tagged = tagDownload(item)
+			if err = ctx.Err(); err != nil {
+				// Cancelled meanwhile: nobody will list it.
+				removeDownload(item.Path)
+			}
 		}
 		return func() { a.finishDownload(item, err) }
 	})

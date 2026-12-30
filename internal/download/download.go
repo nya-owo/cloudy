@@ -213,7 +213,7 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return File{}, err
 	}
-	tmp, err := os.CreateTemp(dir, ".Cloudy-*.part")
+	tmp, err := os.CreateTemp(dir, partName)
 	if err != nil {
 		return File{}, err
 	}
@@ -342,16 +342,38 @@ func LyricFileName(tr music.Track, part, ext string) string {
 // clean takes out the characters Windows, macOS and Linux refuse in a name,
 // and the control characters none of them want.
 func clean(name string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			return '-'
+	return strings.Map(cleanRune, name)
+}
+
+// cleanRune is r in a file's name: '-' for what Windows refuses there, a
+// colon above all, which it takes for a stream hidden behind the file.
+func cleanRune(r rune) rune {
+	switch r {
+	case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+		return '-'
+	}
+	if r < 0x20 || r == 0x7f {
+		return -1
+	}
+	return r
+}
+
+// partName is the name, for os.CreateTemp, of a song's file in the download
+// folder while it is fetched.
+const partName = ".Cloudy-*.part"
+
+// DropParts deletes from dir what downloads cut short, as by a power cut,
+// left there: files of theirs nothing was written to since before.
+func DropParts(dir string, before time.Time) {
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if ok, _ := filepath.Match(partName, f.Name()); !ok || !f.Type().IsRegular() {
+			continue
 		}
-		if r < 0x20 || r == 0x7f {
-			return -1
+		if info, err := f.Info(); err == nil && info.ModTime().Before(before) {
+			os.Remove(filepath.Join(dir, f.Name()))
 		}
-		return r
-	}, name)
+	}
 }
 
 // truncate keeps at most n runes, so a long title does not pass what a file

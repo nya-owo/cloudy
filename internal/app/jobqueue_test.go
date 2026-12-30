@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
 	"github.com/nya-owo/cloudy/internal/music"
@@ -277,4 +278,39 @@ func TestDownloadNoCopyright(t *testing.T) {
 			t.Fatal(dlFailed(a))
 		}
 	}
+}
+
+// Cancelled while its tags are written, a song leaves nothing in the folder;
+// quitting waits for that, and the song is downloaded again next time.
+func TestDownloadLeftWhileTagged(t *testing.T) {
+	a := queueDownloadApp(t)
+	path := filepath.Join(a.settings.DownloadFolder, "x.mp3")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fetchDownload = func(context.Context, music.Track, string, string, download.Layout, download.Progress) (download.Item, error) {
+		return download.Item{Track: qsong(1, "x"), Path: path}, os.WriteFile(path, []byte("ID3"), 0o644)
+	}
+	tagging, leaving := make(chan bool), make(chan bool)
+	old := tagDownload
+	defer func() { tagDownload = old }()
+	tagDownload = func(download.Item) bool {
+		close(tagging)
+		<-leaving
+		return true
+	}
+	a.startDownload(qsong(1, "x"))
+	<-tagging
+	time.AfterFunc(20*time.Millisecond, func() { close(leaving) })
+	a.dl.queue.leave()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("the song is left in the folder: %v", err)
+	}
+	next := queueDownloadApp(t)
+	next.settings.path = a.settings.path
+	next.restoreDownloadQueue()
+	if tr, ok := dlRunning(next); !ok || tr.ID != 1 {
+		t.Errorf("downloading %v, %v", tr, ok)
+	}
+	next.dl.queue.reset()
 }
