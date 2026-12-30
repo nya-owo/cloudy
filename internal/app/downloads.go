@@ -681,6 +681,9 @@ func (a *app) downloadProgressShown() bool {
 // next one queued.
 func (a *app) finishDownload(item download.Item, err error) {
 	tr := a.dl.queue.finish()
+	if err == nil {
+		a.dl.queue.went(tr)
+	}
 	switch {
 	case err == nil && !pathWithin(a.downloadFolder(), item.Path):
 		// The folder was changed meanwhile: the song is in the one before,
@@ -720,6 +723,13 @@ func (a *app) finishDownload(item download.Item, err error) {
 	case errors.Is(err, music.ErrUnavailable):
 		a.toast = "这首歌暂时不能下载"
 		a.dl.queue.fail(tr, "没有下载权限")
+	case networkFailed(err) && a.dl.queue.hold(tr, func() { a.post(a.pumpDownload) }):
+		if a.dl.queue.held == 1 {
+			a.toast = "网络不通，稍后接着下载"
+		}
+		a.saveDownloadQueue()
+		a.redraw()
+		return
 	default:
 		a.toast = "下载失败：" + err.Error()
 		a.dl.queue.fail(tr, err.Error())

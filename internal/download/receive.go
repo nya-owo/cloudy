@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -31,7 +32,14 @@ const (
 	maxOver = 2
 )
 
-var errStalled = errors.New("网络没有响应")
+var errStalled net.Error = stalled{}
+
+// stalled is the network's error, as a connection that timed out is.
+type stalled struct{}
+
+func (stalled) Error() string   { return "网络没有响应" }
+func (stalled) Timeout() bool   { return true }
+func (stalled) Temporary() bool { return true }
 
 // lasting is an error another try would only meet again.
 type lasting struct{ error }

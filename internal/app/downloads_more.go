@@ -276,6 +276,7 @@ func (a *app) saveDownloadQueue() {
 func (a *app) restoreDownloadQueue() {
 	q := &a.dl.queue
 	if q.restored {
+		a.pumpDownload() // the network, or the account, is back
 		return
 	}
 	left := a.downloadsLeft()

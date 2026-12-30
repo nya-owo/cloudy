@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
@@ -414,4 +417,106 @@ func TestJobQueuePending(t *testing.T) {
 	}
 	q.clear()
 	check("cleared")
+}
+
+// Without a network the songs waiting do not fail one after another, all of
+// them within a moment: they wait, longer each time, and go on by themselves
+// once it is back. One that fails for a reason of its own fails at once.
+func TestQueueWithoutNetwork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var q jobQueue[music.Track, songKey]
+		online := false
+		var began []time.Duration
+		start := time.Now()
+		done := 0
+		var pump func()
+		pump = func() {
+			tr, ok := q.next()
+			if !ok {
+				return
+			}
+			began = append(began, time.Since(start))
+			q.run(tr, func(f func()) { f() }, func(f func()) { f() }, func(context.Context, func(done, size int64)) func() {
+				return func() {
+					q.finish()
+					if online {
+						q.went(tr)
+						done++
+						pump()
+					} else if !q.hold(tr, pump) {
+						q.fail(tr, "offline")
+						pump()
+					}
+				}
+			})
+		}
+		for id := range int64(50) {
+			q.add(qsong(id+1, "x"))
+		}
+		pump()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(began) != 3 || began[1] != 10*time.Second || began[2] != 30*time.Second || len(q.failed) != 0 {
+			t.Fatalf("in a minute offline began %v, %d failed", began, len(q.failed))
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := len(began); n > 14 || len(q.failed) != 0 || q.count() != 50 {
+			t.Errorf("in an hour offline began %d, %d failed, %d wait", n, len(q.failed), q.count())
+		}
+		online = true
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if done != 50 || q.count() != 0 {
+			t.Errorf("back online: %d done, %d wait", done, q.count())
+		}
+
+		// One alone, which nothing reaches, fails in the end.
+		online, began, start = false, nil, time.Now()
+		q.add(qsong(99, "gone"))
+		pump()
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		if len(began) != holdTries || len(q.failed) != 1 || q.count() != 0 {
+			t.Errorf("alone it began %v, %d failed, %d wait", began, len(q.failed), q.count())
+		}
+	})
+}
+
+// What the network, or a plugin on its way back, failed is put off; what the
+// song itself did is not.
+func TestQueuePutsOffNetworkFailures(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		wait bool
+	}{
+		{&net.DNSError{Err: "no such host"}, true},
+		{&url.Error{Op: "Get", Err: errors.New("EOF")}, true},
+		{context.DeadlineExceeded, true},
+		{errors.New("TypeError: fetch failed"), true},
+		{music.ErrRestarting, true},
+		{music.ErrRateLimited, true},
+		{music.ErrNoSource, false},
+		{music.ErrUnavailable, false},
+		{errors.New("下载不完整"), false},
+	} {
+		a := queueDownloadApp(t)
+		a.startDownload(qsong(1, "a"))
+		a.startDownload(qsong(2, "b"))
+		a.dl.queue.stop() // it ends as follows
+		it := qsong(1, "a")
+		a.dl.queue.running = &it
+		a.finishDownload(download.Item{}, c.err)
+		held := len(a.dl.queue.failed) == 0
+		if held != c.wait || held && (a.dl.queue.running != nil || a.dl.queue.count() != 2) {
+			t.Errorf("%v: put off %v, want %v; %d queued", c.err, held, c.wait, a.dl.queue.count())
+		}
+		if held {
+			a.startDownload(qsong(3, "c")) // asked for now, it begins now
+			if tr, ok := dlRunning(a); !ok || tr.ID != 2 {
+				t.Errorf("%v: running %v, %v", c.err, tr, ok)
+			}
+		}
+		a.dl.queue.reset()
+	}
 }
