@@ -725,6 +725,9 @@ func Run() error {
 		// A window restored in full screen (by a run that ended in it) is
 		// known to be, so that F11 takes it out.
 		a.npFull = a.win.IsFullScreen()
+		turned := func() { a.post(func() { a.sawFullScreen(a.win.IsFullScreen()) }) }
+		a.win.OnEnterFullScreen(turned)
+		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
