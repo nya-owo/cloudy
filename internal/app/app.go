@@ -180,6 +180,11 @@ type app struct {
 	homeLoading       bool
 	homeGen           int       // counts loads of the home page, to drop what an old one gives
 	homeAt            time.Time // when what the home page shows was asked for
+	// homeShort says some of the home page did not come, and is asked for
+	// again at homeNext, homeTries times by now.
+	homeShort bool
+	homeTries int
+	homeNext  time.Time
 
 	playlists  map[music.Ref]*music.Playlist
 	loadingPl  map[music.Ref]bool
