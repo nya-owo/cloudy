@@ -60,6 +60,8 @@ type sweepLayout struct {
 	w, h   float32
 	rows   []sweepRow
 	words  [][]sweepSeg
+	runes  []int               // the rune each word begins at
+	pieces map[int][]heldPiece // of the words held (piecesOf)
 }
 
 // lineFont is what a line is set in.
@@ -104,9 +106,10 @@ func layoutSweep(words []lyrics.Word, font lineFont, width, spacing float32, cen
 	}
 
 	// Each word's ink, as runes, as the layout counts them.
-	l.words = make([][]sweepSeg, len(words))
+	l.words, l.runes = make([][]sweepSeg, len(words)), make([]int, len(words))
 	at := 0
 	for i, wd := range words {
+		l.runes[i] = at
 		from, to := at, at+utf8.RuneCountInString(wd.Text[:lyrics.Inked(wd.Text)])
 		at += utf8.RuneCountInString(wd.Text)
 		if to <= from {
@@ -261,9 +264,6 @@ var Fill [8]float
 var Feather float
 var Dim vec4
 var Bright vec4
-var SwellRow float
-var SwellX vec2
-var Swell float
 var Trail float
 var Rest float
 var Row float
@@ -293,9 +293,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		}
 		c.a *= mix(1.0, mix(Rest, 1.0, exp(-d/Trail)), t)
 	}
-	if abs(row-SwellRow) < 0.5 && pos.x >= SwellX.x && pos.x <= SwellX.y {
-		c.a = min(c.a+Swell*t, 1.0)
-	}
 	return vec4(c.rgb*c.a, c.a)
 }
 `)
@@ -323,25 +320,22 @@ func paintSweep(p *ui.Painter, l *sweepLayout, at ui.Point, row int, x float32, 
 			fill[k] += pad
 		}
 		sweepShader().Fill(p, box, shader.Options{Uniforms: map[string]any{
-			"Bounds":   bounds[:],
-			"Fill":     fill[:],
-			"Feather":  max(sp.feather, 0.5),
-			"Dim":      dim,
-			"Bright":   bright,
-			"SwellRow": float32(sp.swellRow),
-			"SwellX":   []float32{sp.swellX0 + pad, sp.swellX1 + pad},
-			"Swell":    sp.swell,
-			"Trail":    sp.trail,
-			"Rest":     sp.rest,
-			"Row":      float32(min(row, sweepRows-1)),
-			"RowFill":  x + pad,
-			"PrevEnd":  l.rowEnd(row-1) + pad,
-		}}, func() { p.Text(l.layout, at.X, at.Y, white) })
+			"Bounds":  bounds[:],
+			"Fill":    fill[:],
+			"Feather": max(sp.feather, 0.5),
+			"Dim":     dim,
+			"Bright":  bright,
+			"Trail":   sp.trail,
+			"Rest":    sp.rest,
+			"Row":     float32(min(row, sweepRows-1)),
+			"RowFill": x + pad,
+			"PrevEnd": l.rowEnd(row-1) + pad,
+		}}, func() { l.paintInk(p, at, &sp, white) })
 		return
 	}
 	if dim.A > 0 {
 		// None is no color, which would paint in the color of text.
-		p.Text(l.layout, at.X, at.Y, dim)
+		l.paintInk(p, at, &sp, dim)
 	}
 	if row < 0 {
 		return
@@ -364,7 +358,7 @@ func paintSweep(p *ui.Painter, l *sweepLayout, at ui.Point, row int, x float32, 
 			right = at.X + x
 		}
 		p.Clip(ui.Rect{X: at.X - l.key.size, Y: top, W: right - at.X + l.key.size, H: foot - top}, 0, func() {
-			p.Text(l.layout, at.X, at.Y, bright)
+			l.paintInk(p, at, &sp, bright)
 		})
 	}
 }
@@ -453,15 +447,12 @@ func (a *app) lyricNowOn(k *lyricClock, now time.Time, pl *player.Player) time.D
 }
 
 // sweepPaint is how a line swept is painted: dim past the singing and
-// bright up to it, and, with swell, that much more alpha over the ink of a
-// word held, from swellX0 to swellX1 across row swellRow, as far as it is
-// sung (wordHeld). On the CPU there is no swell.
+// bright up to it, the letters of its words held as they are posed.
 type sweepPaint struct {
-	dim, bright      s.Color
-	feather          float32 // the soft edge's width (sweepEdge)
-	swellRow         int
-	swellX0, swellX1 float32
-	swell            float32
+	dim, bright s.Color
+	feather     float32 // the soft edge's width (sweepEdge)
+	held        []heldPose
+	only        *heldPose // paints that piece of the line alone
 	// trail, if above 0, fades what is lit behind the singing to rest of
 	// its light, by half about every 0.7 trail across.
 	trail, rest float32
@@ -521,15 +512,17 @@ func (a *app) sweepRate() float32 {
 	return sweepFPS
 }
 
-// paintLineSung paints the line sung, l, in r, lit as far as it is sung.
-func (a *app) paintLineSung(p *ui.Painter, r ui.Rect, l lyrics.Line, st linesStyle) {
-	lay, row, x, _, i := a.sweepLaidIn(p, r, l, st)
+// paintLineSung paints the line sung, l, in r, lit as far as it is sung; the
+// line after begins at next, 0 for none.
+func (a *app) paintLineSung(p *ui.Painter, r ui.Rect, l lyrics.Line, next time.Duration, st linesStyle) {
+	lay, row, x, pos, i := a.sweepLaidIn(p, r, l, st)
 	// Centered, the layout is half its extra width further right.
 	at := ui.Point{X: r.X, Y: r.Y}
 	if st.center {
 		at.X -= 0.25
 	}
-	paintSweep(p, lay, at, row, x, sweepPaint{dim: white.Alpha(0.38), bright: white, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x))})
+	paintSweep(p, lay, at, row, x, sweepPaint{dim: white.Alpha(0.38), bright: white, feather: sweepEdge(st.size, lay.edgeRoom(i, row, x)),
+		held: lay.heldPoses(l, next, pos, st.size, a.heldMotion(p))})
 }
 
 // rowStart is how far across row k the line's words begin: 0 for none.
