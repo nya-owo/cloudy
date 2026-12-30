@@ -302,7 +302,7 @@ func FetchLyrics(t music.Track, of func(music.Track) (*music.Lyrics, error)) ([]
 	}
 	if t.LocalPath != "" {
 		if b, e := os.ReadFile(strings.TrimSuffix(t.LocalPath, filepath.Ext(t.LocalPath)) + ".lrc"); e == nil {
-			if lines := lyrics.FromText(string(b)); len(lines) > 0 {
+			if lines := lyrics.FromText(lyrics.Decode(b)); len(lines) > 0 {
 				return lines, nil
 			}
 		}
