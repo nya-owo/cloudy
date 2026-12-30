@@ -29,22 +29,13 @@ func TestQualityTier(t *testing.T) {
 		{"jymaster", 44100, 16, "超清母带"},
 		{"hires", 2822400, 1, "Hi-Res"}, // DSD
 	} {
-		got, ink := qualityTier(&player.Stream{Level: tc.level}, tc.rate, tc.bits)
+		got := qualityTier(&player.Stream{Level: tc.level}, tc.rate, tc.bits)
 		if got != tc.want {
 			t.Errorf("%s %d Hz %d bit: %q, want %q", tc.level, tc.rate, tc.bits, got, tc.want)
 		}
-		if got != "" && ink.A == 0 {
-			t.Errorf("%s: no color", got)
-		}
 	}
-	if got, _ := qualityTier(nil, 44100, 16); got != "" {
+	if got := qualityTier(nil, 44100, 16); got != "" {
 		t.Errorf("no stream: %q", got)
-	}
-	_, li := qualityTier(&player.Stream{Level: "lossless"}, 44100, 16)
-	_, hi := qualityTier(&player.Stream{Level: "hires"}, 0, 0)
-	_, mi := qualityTier(&player.Stream{Level: "jymaster"}, 0, 0)
-	if li == hi || hi == mi || li == mi {
-		t.Error("无损, Hi-Res and 超清母带 share a color")
 	}
 }
 

@@ -738,7 +738,7 @@ func (a *app) npControls(v *npView) []ui.Element {
 				ui.Text(func() string { ticks(); return clock(pl.Position()) }).Style(digits)
 			})
 			// An episode's speed, where a song shows its quality.
-			when(func() bool { return v.tr().IsEpisode() }, a.speedButton, a.qualityBadge)
+			when(func() bool { return v.tr().IsEpisode() }, a.speedButton, func() { a.qualityBadge(v.accent) })
 			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Justify(s.End)).Children(func() {
 				ui.Text(func() string {
 					ticks()
@@ -924,49 +924,43 @@ func (a *app) radioChip(name string) {
 }
 
 // qualityTier is the quality a stream plays at, as the badge under the
-// progress names it, and the badge's color: "" for one under lossless, or a
-// lossless one not yet decoded far enough to tell. NetEase serves a better
-// file than its level says: asked for Hi-Res, it answered "lossless" for
+// progress names it: "" for one under lossless, or a lossless one not yet
+// decoded far enough to tell. NetEase serves a better file than its level says: asked for Hi-Res, it answered "lossless" for
 // every song of a listener's cache, a third of them 24-bit or 96 kHz, where
 // its own lossless goes to 48 kHz/16-bit at most; and a FLAC of the
 // listener's own is "lossless" by its name. So the file decides too: past
 // 48 kHz or 16 bits, Hi-Res. 超清母带 only NetEase can say (1.4.1-test.11).
-func qualityTier(st *player.Stream, rate, bits int) (string, s.Color) {
-	if st == nil {
-		return "", s.Color{}
-	}
+func qualityTier(st *player.Stream, rate, bits int) string {
 	switch {
+	case st == nil:
+		return ""
 	case st.Level == "jymaster":
-		return "超清母带", s.Hex("#d8b4ff")
+		return "超清母带"
 	case st.Level == "hires" || bits == 1:
-		return "Hi-Res", s.Hex("#ffb86b")
+		return "Hi-Res"
 	case !music.Lossless(st.Level) || rate <= 0:
-		return "", s.Color{}
+		return ""
 	case bits >= 24 || rate > 48000:
-		return "Hi-Res", s.Hex("#ffb86b")
+		return "Hi-Res"
 	}
-	return "无损", s.Hex("#f5d58a")
+	return "无损"
 }
 
-// qualityBadge marks a lossless stream, Hi-Res or 超清母带, as it plays. It
-// is as tall as the row of times it sits in: taller, its top was cut off
-// as the row folded open again after Now Playing calmed (1.4.1-test.10).
-func (a *app) qualityBadge() {
-	type tier struct {
-		label string
-		ink   s.Color
-	}
-	by(func() tier {
+// qualityBadge names a lossless stream, Hi-Res or 超清母带, as it plays: words
+// alone, in the cover's color, the same for each. The row of times they sit in
+// is as tall: a taller badge's top was cut off as the row folded open again
+// after Now Playing calmed (1.4.1-test.10).
+func (a *app) qualityBadge(accent func() s.Color) {
+	by(func() string {
 		rate, bits := a.pl.SourceFormat()
-		label, ink := qualityTier(a.pl.Stream(), rate, bits)
-		return tier{label, ink}
-	}, func(t tier) {
-		if t.label == "" {
+		return qualityTier(a.pl.Stream(), rate, bits)
+	}, func(label string) {
+		if label == "" {
 			return
 		}
-		ui.Box().Style(s.Height(16), s.PaddingX(6), s.Radius(4), centered, s.BorderWidth(1), s.BorderColor(t.ink.Alpha(0.55))).
-			Label("音质：" + t.label).Children(func() {
-			ui.Text(t.label).Style(s.FontSize(9.5), s.FontWeight(800), s.LetterSpacing(0.6), s.TextColor(t.ink), s.SingleLine(true))
+		ui.Box().Style(s.Height(16), centered).Label("音质：" + label).Children(func() {
+			ui.Text(label).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true),
+				s.TextColor(func() s.Color { return accent().Mix(white, 0.5).Alpha(0.8) }))
 		})
 	})
 }
