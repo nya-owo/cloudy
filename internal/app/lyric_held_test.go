@@ -38,9 +38,10 @@ func TestHeldForce(t *testing.T) {
 		{"云", 1100 * time.Millisecond, true},
 		{"stay ", 2 * time.Second, true},
 		{"unbelievable", 1200 * time.Millisecond, false}, // only sung slowly
+		{"把心事说给", 1500 * time.Millisecond, false},        // timed by the phrase
 		{" ", 3 * time.Second, false},
 	} {
-		if got := heldForce(lyrics.Word{Text: c.text, End: c.held}) > 0; got != c.want {
+		if got := heldForce(c.text, c.held.Seconds()) > 0; got != c.want {
 			t.Errorf("%q held %v moves: %v, want %v", c.text, c.held, got, c.want)
 		}
 	}
@@ -64,7 +65,7 @@ func TestHeldPoses(t *testing.T) {
 	if n := up(at(0, 300*ms)); n != 0 {
 		t.Errorf("%d letters up before the word is sung", n)
 	}
-	early, late := at(0, 900*ms), at(0, 2600*ms)
+	early, late := at(0, 700*ms), at(0, 2600*ms)
 	if len(late) != 4 || up(early) != 1 || up(late) != 4 {
 		t.Errorf("%d letters up early and %d late, want 1 and 4", up(early), up(late))
 	}

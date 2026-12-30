@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -21,6 +20,8 @@ import (
 const (
 	heldLeast  = 1.0  // seconds a word is held, at the least, to move
 	heldLetter = 0.16 // and for each of its letters: less is only sung slowly
+	heldSign   = 0.5  // or characters, each a syllable or more
+	heldLead   = 0.16 // how far ahead of the singing a letter begins to rise
 	heldGrow   = 0.09
 	heldRise   = 0.055 // in sizes
 	heldSettle = 0.65  // seconds
@@ -33,6 +34,7 @@ const (
 type heldPiece struct {
 	from, to int
 	x, foot  float32
+	w        float32
 	before   float32
 }
 
@@ -44,12 +46,19 @@ type heldPose struct {
 	light         float32
 }
 
-// heldForce is how much word wd moves for how long it is held, up to 1; 0 for
-// one sung as any other.
-func heldForce(wd lyrics.Word) float32 {
-	text := wd.Text[:lyrics.Inked(wd.Text)]
-	held := (wd.End - wd.Start).Seconds()
-	if text == "" || held < max(heldLeast, heldLetter*float64(utf8.RuneCountInString(text))) {
+// heldForce is how much a word of text moves for the seconds it is held, up to
+// 1; 0 for one sung as any other.
+func heldForce(text string, held float64) float32 {
+	text = text[:lyrics.Inked(text)]
+	least := 0.0
+	for _, r := range text {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
+			least += heldSign
+		} else {
+			least += heldLetter
+		}
+	}
+	if text == "" || held < max(heldLeast, least) {
 		return 0
 	}
 	return 0.55 + 0.45*clamp01(float32(held-heldLeast)/2)
@@ -75,7 +84,6 @@ func (l *sweepLayout) piecesOf(i int, text string) []heldPiece {
 	apart := heldApart(text)
 	var ps []heldPiece
 	total := float32(0)
-	var widths []float32
 	for k := 0; k < len(runes); {
 		to := k + 1
 		for to < len(runes) && (!apart || unicode.Is(unicode.M, runes[to])) {
@@ -89,14 +97,13 @@ func (l *sweepLayout) piecesOf(i int, text string) []heldPiece {
 		}
 		// One wrapped is moved about its first row's middle.
 		b := boxes[0]
-		ps = append(ps, heldPiece{from: from, to: l.runes[i] + to, x: b.X + b.W/2, foot: b.Y + b.H*0.76})
-		widths = append(widths, b.W)
+		ps = append(ps, heldPiece{from: from, to: l.runes[i] + to, x: b.X + b.W/2, w: b.W, foot: b.Y + b.H*0.76})
 		total += b.W
 	}
 	at := float32(0)
 	for k := range ps {
 		ps[k].before = at / total
-		at += widths[k]
+		at += ps[k].w
 	}
 	if l.pieces == nil {
 		l.pieces = map[int][]heldPiece{}
@@ -106,16 +113,15 @@ func (l *sweepLayout) piecesOf(i int, text string) []heldPiece {
 }
 
 // heldEnv is how far a piece of a word held is up at t seconds into it, from
-// 0 to 1: up from when the singing comes to it, at begins, easing a little as
-// it goes on, and down again by gone.
-func heldEnv(t, held, begins, gone float64) float32 {
+// 0 to 1: up from begins, easing as it goes on, so that the one just sung is
+// the highest, and down again by gone, in settle.
+func heldEnv(t, held, begins, gone, settle float64) float32 {
 	if t <= begins || t >= gone {
 		return 0
 	}
-	rise := min(0.9, 0.6*held, max(0.35, held-begins))
+	rise := min(0.9, 0.6*held, max(0.4, held-begins))
 	up := smoothstep(0, 1, float32((t-begins)/rise))
-	ease := 1 - 0.3*smoothstep(0, 1, float32((t-begins-rise)/max(held, 0.1)))
-	settle := min(heldSettle, max(heldHurry, gone-held))
+	ease := 1 - 0.45*smoothstep(0, 1, float32((t-begins-rise)/max(held, 0.1)))
 	return up * ease * (1 - smoothstep(0, 1, float32((t-gone+settle)/settle)))
 }
 
@@ -133,38 +139,54 @@ func (lay *sweepLayout) heldPoses(l lyrics.Line, next, pos time.Duration, size, 
 			break
 		}
 		settle := time.Duration(heldSettle * float64(time.Second))
-		if pos >= wd.End+settle || i >= len(lay.words) || len(lay.words[i]) == 0 {
+		end := lyrics.SungEnd(l.Words, i)
+		if pos >= end+settle || i >= len(lay.words) || len(lay.words[i]) == 0 {
 			continue
 		}
-		force := heldForce(wd)
+		held, t := (end - wd.Start).Seconds(), (pos - wd.Start).Seconds()
+		force := heldForce(wd.Text, held)
 		if force == 0 {
 			continue
 		}
 		ps := lay.piecesOf(i, wd.Text)
-		held, t := (wd.End - wd.Start).Seconds(), (pos - wd.Start).Seconds()
+		if len(ps) == 0 {
+			continue
+		}
 		gone := held + heldSettle
 		if next > wd.Start {
 			gone = min(gone, (next - wd.Start).Seconds())
 		}
-		first := len(poses)
-		mean := float32(0)
-		for _, pc := range ps {
-			e := heldEnv(t, held, held*float64(pc.before), gone) * force
-			mean += e / float32(len(ps))
-			poses = append(poses, heldPose{piece: pc, light: e})
+		down := min(heldSettle, max(heldHurry, gone-held))
+		// With the next line close after, the last letters begin sooner, to be
+		// up before they have to settle.
+		pace := 1.0
+		if last, by := held*float64(ps[len(ps)-1].before), max(gone-down-0.5, 0); last > by {
+			pace = by / last
 		}
-		// The letters grow away from the word's middle, not into each other,
-		// on each of its rows.
+		first := len(poses)
+		for _, pc := range ps {
+			begins := max(held*float64(pc.before)*pace-heldLead, 0)
+			poses = append(poses, heldPose{piece: pc, light: heldEnv(t, held, begins, gone, down) * force})
+		}
+		// The letters make room for each other as they grow, and a little
+		// more, about the middle of what of the word is on their row.
 		for k := first; k < len(poses); k++ {
 			ps := &poses[k]
-			lo, hi := ps.piece.x, ps.piece.x
-			for _, o := range poses[first:] {
-				if o.piece.foot == ps.piece.foot {
-					lo, hi = min(lo, o.piece.x), max(hi, o.piece.x)
+			before, all := float32(0), float32(0)
+			for o := first; o < len(poses); o++ {
+				if poses[o].piece.foot != ps.piece.foot {
+					continue
+				}
+				room := poses[o].piece.w * poses[o].light * heldGrow * 1.3
+				all += room
+				if o < k {
+					before += room
+				} else if o == k {
+					before += room / 2
 				}
 			}
 			ps.scale = 1 + heldGrow*motion*ps.light
-			ps.dx = (ps.piece.x - (lo+hi)/2) * heldGrow * motion * mean
+			ps.dx = (before - all/2) * motion
 			ps.dy = -heldRise * size * motion * ps.light
 		}
 	}
