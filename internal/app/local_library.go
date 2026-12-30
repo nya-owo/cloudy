@@ -67,7 +67,8 @@ func (a *app) loadLibrary(scan bool) {
 	first := !a.lib.loaded
 	if first {
 		items, _ := a.libraryStore().Load()
-		a.setLibrary(existingDownloads(items))
+		// Those whose files are gone too, until the folders are read.
+		a.setLibrary(items)
 		a.lib.loaded = true
 		a.watchLibrary()
 	}

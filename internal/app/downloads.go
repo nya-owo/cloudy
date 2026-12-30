@@ -201,12 +201,48 @@ func (a *app) readDownloads(scan, fresh bool) {
 		a.scanDownloadsLater(dir, items, fresh)
 		return
 	}
-	items = existingDownloads(items)
 	sortDownloads(items)
 	a.dl.items = items
 	a.noteDownloads()
 	a.dl.loaded = true
-	a.fixDownloads()
+	a.dropGoneDownloads()
+}
+
+// dropGoneDownloads takes the songs whose files are gone off the list,
+// looking for each away from the window: there may be thousands, on a drive
+// that has to spin up first.
+func (a *app) dropGoneDownloads() {
+	gen, items := a.dl.scanGen, slices.Clone(a.dl.items)
+	run := func() map[string]time.Time {
+		gone := map[string]time.Time{}
+		for _, it := range items {
+			if _, err := os.Stat(it.Path); err != nil {
+				gone[downloadPathKey(it.Path)] = it.At
+			}
+		}
+		return gone
+	}
+	finish := func(gone map[string]time.Time) {
+		if gen != a.dl.scanGen {
+			return // the folder is read since, or being read
+		}
+		if len(gone) > 0 {
+			a.dl.items = slices.DeleteFunc(slices.Clone(a.dl.items), func(it download.Item) bool {
+				at, ok := gone[downloadPathKey(it.Path)]
+				return ok && at.Equal(it.At) // not one downloaded again since
+			})
+			a.noteDownloads()
+		}
+		a.fixDownloads()
+	}
+	if a.win == nil {
+		finish(run()) // no window to come back to (tests)
+		return
+	}
+	go func() {
+		gone := run()
+		a.post(func() { finish(gone) })
+	}()
 }
 
 // scanDownloadsLater reads the folder away from the window, which shows
@@ -215,8 +251,13 @@ func (a *app) readDownloads(scan, fresh bool) {
 func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool) {
 	a.dl.scanGen++
 	gen := a.dl.scanGen
-	known := existingDownloads(slices.Clone(indexed))
+	// Those whose files are gone too, until it is read.
+	known := slices.Clone(indexed)
 	sortDownloads(known)
+	was := make(map[string]time.Time, len(known))
+	for _, it := range known {
+		was[downloadPathKey(it.Path)] = it.At
+	}
 	a.dl.items, a.dl.loaded = known, true
 	a.noteDownloads()
 	count := &scanCount{}
@@ -242,7 +283,11 @@ func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool
 			have[downloadPathKey(it.Path)] = true
 		}
 		for _, it := range a.dl.items {
-			if !have[downloadPathKey(it.Path)] && pathWithin(dir, it.Path) {
+			key := downloadPathKey(it.Path)
+			if at, ok := was[key]; ok && at.Equal(it.At) {
+				continue // known then, so read or gone
+			}
+			if !have[key] && pathWithin(dir, it.Path) {
 				items = append(items, it)
 			}
 		}
@@ -417,17 +462,6 @@ func numberTrack(tr *music.Track, s local.Song) {
 	}
 }
 
-// existingDownloads keeps those of items whose file is still there.
-func existingDownloads(items []download.Item) []download.Item {
-	out := items[:0]
-	for _, it := range items {
-		if _, err := os.Stat(it.Path); err == nil {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
 func sortDownloads(items []download.Item) {
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].At.Equal(items[j].At) {
@@ -547,11 +581,14 @@ func (a *app) downloadedFile(ref music.Ref) string {
 
 // downloaded reports whether the song is already saved.
 func (a *app) downloaded(ref music.Ref) bool {
-	if path := a.downloadedFile(ref); path != "" {
-		if _, err := os.Stat(path); err == nil {
-			return true
-		}
+	path := a.downloadedFile(ref)
+	if path == "" {
+		return false
 	}
+	if _, err := os.Stat(path); err == nil {
+		return true
+	}
+	// Another file of it, as in another format.
 	for _, it := range a.dl.items {
 		if it.Track.Ref() == ref {
 			if _, err := os.Stat(it.Path); err == nil {
