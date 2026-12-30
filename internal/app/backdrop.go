@@ -159,7 +159,7 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		fog = fog && !waits
 		back, picture := a.settings.coverBack(), coverPictureOf(art)
 		melt := back != "" && picture.pic != nil
-		if melt && p.Accelerated() && !a.sceneReady(coverScene) {
+		if melt && p.Accelerated() && !a.sceneReadyFirst(coverScene) {
 			melt, waits = false, true
 		}
 		tint := cover

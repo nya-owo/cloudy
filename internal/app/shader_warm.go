@@ -52,12 +52,18 @@ func (sc *backdropScene) shaders() []func() *shader.Shader {
 	return all
 }
 
+// sceneKey is id as sceneWarm keeps it: a scene's, or the cover's backdrop's.
+func sceneKey(id string) string {
+	if id == coverScene {
+		return id
+	}
+	return backdropSceneOf(id).id
+}
+
 // sceneReady reports whether the scene of id can be drawn without waiting
 // for its shaders. One that can't is made ready, and the app redraws then.
 func (a *app) sceneReady(id string) bool {
-	if id != coverScene {
-		id = backdropSceneOf(id).id
-	}
+	id = sceneKey(id)
 	if a.win == nil || a.scenes.ready[id] {
 		return true
 	}
@@ -72,8 +78,9 @@ func (a *app) sceneReadyFirst(id string) bool {
 		return true
 	}
 	w := &a.scenes
-	if i := slices.Index(w.next, backdropSceneOf(id).id); i > 0 {
-		w.next = slices.Insert(slices.Delete(w.next, i, i+1), 0, backdropSceneOf(id).id)
+	id = sceneKey(id)
+	if i := slices.Index(w.next, id); i > 0 {
+		w.next = slices.Insert(slices.Delete(w.next, i, i+1), 0, id)
 	}
 	return false
 }
@@ -84,6 +91,7 @@ func (a *app) warmScenes() {
 	if a.win == nil {
 		return
 	}
+	a.warmScene(coverScene)
 	for i := range backdropScenes {
 		a.warmScene(backdropScenes[i].id)
 	}

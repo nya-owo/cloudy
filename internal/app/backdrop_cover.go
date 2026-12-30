@@ -188,7 +188,7 @@ func (s *settings) coverFlows() bool { return s.coverBack() == coverFlow }
 // coverBackReady is coverBack once its shader is, until when the backdrop is
 // painted in the cover's main color.
 func (a *app) coverBackReady() string {
-	if back := a.settings.coverBack(); back != "" && a.sceneReady(coverScene) {
+	if back := a.settings.coverBack(); back != "" && a.sceneReadyFirst(coverScene) {
 		return back
 	}
 	return ""
