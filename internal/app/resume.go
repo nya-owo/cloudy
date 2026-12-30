@@ -114,9 +114,13 @@ func (a *app) saveResume() {
 	if err != nil || string(b) == r.saved {
 		return
 	}
-	if store.Save(path, json.RawMessage(b), old) == nil {
-		r.saved = string(b)
-	}
+	was := r.saved
+	r.saved = string(b)
+	recordWrites.save(path, func() {
+		if store.Save(path, json.RawMessage(b), old) != nil {
+			a.notSaved(&r.saved, string(b), was)
+		}
+	})
 }
 
 // pruneSpots drops the places too old to go back to, and those beyond the

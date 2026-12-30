@@ -3,8 +3,6 @@ package app
 import (
 	"errors"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -93,17 +91,6 @@ func (a *app) clearHistory() {
 	a.saveHistory()
 }
 
-// historyWrites keeps the file to the latest list written: writes run off
-// the main thread, and one begun later never loses to one begun before.
-var (
-	historyWrites struct {
-		sync.Mutex
-		last    int64
-		pending sync.WaitGroup
-	}
-	historyGen atomic.Int64
-)
-
 // saveHistory writes the songs played, off the main thread.
 func (a *app) saveHistory() {
 	current, old := playedRecords(a.recent.played)
@@ -111,18 +98,7 @@ func (a *app) saveHistory() {
 	if err != nil {
 		return
 	}
-	gen := historyGen.Add(1)
-	historyWrites.pending.Go(func() {
-		w := &historyWrites
-		w.Lock()
-		defer w.Unlock()
-		if gen <= w.last {
-			return
-		}
-		if store.Save(path, current, old) == nil {
-			w.last = gen
-		}
-	})
+	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
 func (r *recentState) invalidate() {

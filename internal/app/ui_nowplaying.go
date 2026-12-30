@@ -1452,6 +1452,7 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	type row struct {
 		i    int
 		line lyrics.Line
+		next time.Duration // when the one after begins, 0 for none
 	}
 	scroll.Children(func() {
 		content = ui.Column().Style(s.Shrink(0), ui.LivePose(func() s.Transform { return s.Transform{Y: -g.lag.Get()} }))
@@ -1466,7 +1467,10 @@ func (a *app) timedLines(t timedLines) ui.Element {
 					lines := t.lines()
 					rows := make([]row, len(lines))
 					for i, l := range lines {
-						rows[i] = row{i, a.npLine(l)}
+						rows[i] = row{i: i, line: a.npLine(l)}
+						if i+1 < len(lines) {
+							rows[i].next = lines[i+1].At
+						}
 					}
 					return rows
 				}, func(r row) int { return r.i }, func(r row) {
@@ -1492,7 +1496,7 @@ func (a *app) timedLines(t timedLines) ui.Element {
 							})
 						}
 					}
-					line := a.timedLine(r.i, r.line, at.Get, st, func() (s.Transform, float32, float32) {
+					line := a.timedLine(r.i, r.line, r.next, at.Get, st, func() (s.Transform, float32, float32) {
 						st, l := st(), laid.Get()
 						if r.i >= len(l.mid) {
 							at, light := st.place(-1e4) // not laid out yet
@@ -1529,9 +1533,10 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	return scroll
 }
 
-// timedLine is line i of timed lines, l: at is where they are, and place
-// where it shows, how much of it, and how far it is held back.
-func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() linesStyle, place func() (s.Transform, float32, float32)) ui.Element {
+// timedLine is line i of timed lines, l, the one after beginning at next, 0
+// for none: at is where they are, and place where it shows, how much of it,
+// and how far it is held back.
+func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sungAt, style func() linesStyle, place func() (s.Transform, float32, float32)) ui.Element {
 	// Through a break the line before is sung: the dots stand
 	// for the one to come.
 	on := func() bool { at := at(); return at.cur == i && at.dots < 0 }
@@ -1596,6 +1601,25 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 	}
 	line.Children(func() {
 		var sung ui.Element
+		// The glow under the line sung, where it was laid out: over its
+		// letters, it tinted them. It is outside the text: in it, the depth
+		// blur clearing as the line came on cut the glow to the text's box, a
+		// hard-edged block for the first 0.3 s of each line (test.41). It
+		// comes in on the text's own curve: at once at its full light while
+		// the text was still coming in faint, it was ahead of the line. It
+		// waits for the text, made after it, whose size it goes by.
+		made := ui.NewSignal(false)
+		when(func() bool { return made.Get() && on() && a.settings.NpLight && !style().quiet }, func() {
+			in := ui.NewAnimated(0, npLineFade)
+			ui.Watch(func() bool { return true }, func(_, _ bool) { in.Set(1) })
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(10), s.Left(func() float32 {
+				if style().center {
+					return (line.Size().Get().Width - sung.Size().Get().Width) / 2
+				}
+				return 12
+			}), s.Width(func() float32 { return sung.Size().Get().Width }), s.Height(func() float32 { return sung.Size().Get().Height }),
+				ui.LiveOpacity(in.Get)).Children(func() { by(style, func(st linesStyle) { a.lineGlow(l, next, st) }) })
+		})
 		text := ui.Column().Style(s.Align(aligned), s.Gap(6), s.MaxWidth(s.Percent(100)), ui.LiveOpacity(alpha.Get), s.Blur(blur.Get))
 		text.Children(func() {
 			sung = ui.Box().Style(s.MaxWidth(s.Percent(100)))
@@ -1614,7 +1638,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 				}).Style(ui.Untrack(face)...).Style(s.TextColor(white), s.Opacity(func() float32 { return b2f(!on()) }))
 				sung.Draw(func(p *ui.Painter, r ui.Rect) {
 					if ui.Untrack(on) {
-						a.paintLineSung(p, r, l, ui.Untrack(style))
+						a.paintLineSung(p, r, l, next, ui.Untrack(style))
 					}
 				})
 				redrawn(sung, func() { on(); style() })
@@ -1634,23 +1658,7 @@ func (a *app) timedLine(i int, l lyrics.Line, at func() sungAt, style func() lin
 				}
 			})
 		})
-		// The glow over the line sung, where it was laid out, outside
-		// the text: in it, the depth blur clearing as the line came on
-		// cut the glow to the text's box, a hard-edged block for the
-		// first 0.3 s of each line (test.41). It comes in on the text's own
-		// curve: at once at its full light while the text was still coming in
-		// faint, it was ahead of the line.
-		when(func() bool { return on() && a.settings.NpLight && !style().quiet }, func() {
-			in := ui.NewAnimated(0, npLineFade)
-			ui.Watch(func() bool { return true }, func(_, _ bool) { in.Set(1) })
-			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(10), s.Left(func() float32 {
-				if style().center {
-					return (line.Size().Get().Width - sung.Size().Get().Width) / 2
-				}
-				return 12
-			}), s.Width(func() float32 { return sung.Size().Get().Width }), s.Height(func() float32 { return sung.Size().Get().Height }),
-				ui.LiveOpacity(in.Get)).Children(func() { by(style, func(st linesStyle) { a.lineGlow(l, st) }) })
-		})
+		made.Set(true)
 	})
 	return line
 }

@@ -67,7 +67,33 @@ func (a *app) pollPersonal(now time.Time) {
 		return
 	}
 	a.librarySync.pollAt = now
-	a.freshenPersonal()
+	a.freshenHome()
+	a.refreshLibrary(now)
+	if a.route.page == pagePlaylist && a.playlistStale(a.route.ref, now) {
+		a.loadPlaylist(a.route.ref, false)
+	}
+}
+
+// playlistWhole is how long the playlist showing is taken for as it came,
+// while the lists of the listener's say nothing else.
+const playlistWhole = 5 * time.Minute
+
+// playlistStale reports whether the playlist showing is worth asking for
+// again, which brings all of its songs: the lists of the listener's playlists
+// count others in it, or it came a while ago.
+func (a *app) playlistStale(ref music.Ref, now time.Time) bool {
+	pl := a.playlists[ref]
+	if pl == nil || now.Sub(a.playlistAt[ref]) >= playlistWhole {
+		return true
+	}
+	for _, lists := range [][]music.Playlist{a.mine, a.saved} {
+		for i := range lists {
+			if listRef(&lists[i]) == ref {
+				return lists[i].TrackCount != pl.TrackCount
+			}
+		}
+	}
+	return false
 }
 
 func (a *app) refreshLibrary(now time.Time) {

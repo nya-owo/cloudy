@@ -3,7 +3,6 @@
 package download
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -176,7 +175,7 @@ func (s Store) Save(items []Item) error {
 type Progress func(done, total int64)
 
 // client lets tests keep a download off the network.
-var client = &http.Client{Timeout: 2 * time.Hour}
+var client = &http.Client{Timeout: 2 * time.Hour, CheckRedirect: music.CheckRedirect}
 
 // File is a song just saved: where, at what quality, and how big.
 type File struct {
@@ -213,7 +212,7 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return File{}, err
 	}
-	tmp, err := os.CreateTemp(dir, ".Cloudy-*.part")
+	tmp, err := os.CreateTemp(dir, partName)
 	if err != nil {
 		return File{}, err
 	}
@@ -226,68 +225,9 @@ func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir s
 		}
 	}()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, st.URL, nil)
+	done, err := receive(ctx, st, tmp, progress)
 	if err != nil {
 		return File{}, err
-	}
-	for k, v := range st.Headers {
-		req.Header.Set(k, v)
-	}
-	// The progress is of the file, not of a compressed stream of it.
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
-	if err != nil {
-		return File{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return File{}, fmt.Errorf("下载请求失败（%d）", resp.StatusCode)
-	}
-	total := resp.ContentLength
-	if total <= 0 {
-		total = st.Size
-	}
-	var done int64
-	last := time.Now()
-	buf := make([]byte, 64<<10)
-	for {
-		var n int
-		var readErr error
-		if done == 0 {
-			// Enough to tell that it is no song Cloudy keeps, before all
-			// of it is fetched. A tag may say too little yet.
-			n, readErr = io.ReadAtLeast(resp.Body, buf, 512)
-			if readErr == io.ErrUnexpectedEOF {
-				readErr = io.EOF
-			}
-			if _, err := formatOf(bytes.NewReader(buf[:n])); err != nil && (readErr == nil || readErr == io.EOF) {
-				return File{}, err
-			}
-		} else {
-			n, readErr = resp.Body.Read(buf)
-		}
-		if n > 0 {
-			if _, err := tmp.Write(buf[:n]); err != nil {
-				return File{}, err
-			}
-			done += int64(n)
-			if progress != nil && time.Since(last) >= 100*time.Millisecond {
-				progress(done, total)
-				last = time.Now()
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return File{}, readErr
-		}
-	}
-	if progress != nil {
-		progress(done, total)
-	}
-	if total > 0 && done != total {
-		return File{}, fmt.Errorf("下载不完整")
 	}
 	// Named for what it is, which a source may have told wrong.
 	ext, err := formatOf(tmp)
@@ -342,16 +282,38 @@ func LyricFileName(tr music.Track, part, ext string) string {
 // clean takes out the characters Windows, macOS and Linux refuse in a name,
 // and the control characters none of them want.
 func clean(name string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			return '-'
+	return strings.Map(cleanRune, name)
+}
+
+// cleanRune is r in a file's name: '-' for what Windows refuses there, a
+// colon above all, which it takes for a stream hidden behind the file.
+func cleanRune(r rune) rune {
+	switch r {
+	case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+		return '-'
+	}
+	if r < 0x20 || r == 0x7f {
+		return -1
+	}
+	return r
+}
+
+// partName is the name, for os.CreateTemp, of a song's file in the download
+// folder while it is fetched.
+const partName = ".Cloudy-*.part"
+
+// DropParts deletes from dir what downloads cut short, as by a power cut,
+// left there: files of theirs nothing was written to since before.
+func DropParts(dir string, before time.Time) {
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if ok, _ := filepath.Match(partName, f.Name()); !ok || !f.Type().IsRegular() {
+			continue
 		}
-		if r < 0x20 || r == 0x7f {
-			return -1
+		if info, err := f.Info(); err == nil && info.ModTime().Before(before) {
+			os.Remove(filepath.Join(dir, f.Name()))
 		}
-		return r
-	}, name)
+	}
 }
 
 // truncate keeps at most n runes, so a long title does not pass what a file

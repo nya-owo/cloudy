@@ -207,7 +207,7 @@ func (a *app) addAllToQueue(tracks []music.Track) {
 	var add []music.Track
 	skipped := 0
 	for _, tr := range tracks {
-		if !tr.Unavailable && tr.LocalPath == "" && tr.EpisodeID == "" {
+		if !tr.Unavailable && tr.EpisodeID == "" {
 			add = append(add, tr)
 		} else {
 			skipped++
@@ -215,6 +215,8 @@ func (a *app) addAllToQueue(tracks []music.Track) {
 	}
 	added := a.pl.AddToQueue(add)
 	switch {
+	case len(add) == 0 && skipped > 0:
+		a.toast = "这些歌曲暂时不能播放"
 	case added == 0:
 		a.toast = "这些歌曲已经在播放队列里"
 	case skipped > 0:

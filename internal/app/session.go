@@ -46,13 +46,19 @@ func (a *app) saveSession() {
 			if err != nil {
 				return
 			}
-			if store.Path(path) != path {
-				if store.Save(path, store.Session{}, playbackSession{}) == nil {
-					a.savedSession = ""
+			was := a.savedSession
+			a.savedSession = ""
+			recordWrites.save(path, func() {
+				var err error
+				if store.Path(path) != path {
+					err = store.Save(path, store.Session{}, playbackSession{})
+				} else if err = os.Remove(path); os.IsNotExist(err) {
+					err = nil
 				}
-			} else if err := os.Remove(path); err == nil || os.IsNotExist(err) {
-				a.savedSession = ""
-			}
+				if err != nil {
+					a.notSaved(&a.savedSession, "", was)
+				}
+			})
 		}
 		return
 	}
@@ -110,9 +116,28 @@ func (a *app) saveSession() {
 	if err != nil || string(b) == a.savedSession {
 		return
 	}
-	if store.Save(path, json.RawMessage(b), old) == nil {
-		a.savedSession = string(b)
+	was := a.savedSession
+	a.savedSession = string(b)
+	recordWrites.save(path, func() {
+		if store.Save(path, json.RawMessage(b), old) != nil {
+			a.notSaved(&a.savedSession, string(b), was)
+		}
+	})
+}
+
+// notSaved takes back that a record was saved as tried, once writing it
+// failed: the next save tries again. Nothing on screen says so.
+func (a *app) notSaved(saved *string, tried, was string) {
+	back := func() {
+		if *saved == tried {
+			*saved = was
+		}
 	}
+	if a.win == nil {
+		back()
+		return
+	}
+	mygo.RunOnMain(back)
 }
 
 // sessionEvery is how long after playback changed, and how often as it

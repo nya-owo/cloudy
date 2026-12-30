@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,12 +10,16 @@ import (
 )
 
 // One data directory per running app. Only verified files change paths.
-// Saves share the lock when updating the migration marker.
 var active struct {
 	sync.RWMutex
 	dir string
 	Report
 }
+
+// markerLock is held while a save updates the migration marker. Path does
+// not wait for it: it is asked on the main thread, and the marker is
+// written to the disk meanwhile.
+var markerLock sync.Mutex
 
 // Use selects the files committed by Migrate, even after a partial failure.
 func Use(dir string, report Report) {
@@ -74,14 +79,16 @@ func Save(path string, current, old any) error {
 	if dest == path {
 		return nil
 	}
-	active.Lock()
-	defer active.Unlock()
-	rel, _ := filepath.Rel(active.dir, path)
-	name := filepath.ToSlash(rel)
+	markerLock.Lock()
+	defer markerLock.Unlock()
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
+	active.Lock()
+	marker := filepath.Join(Dir(active.dir), markerName)
+	rel, _ := filepath.Rel(active.dir, path)
+	name := filepath.ToSlash(rel)
 	// Our rollback copy is the new baseline for detecting edits by 1.5.
 	previous, exists := active.Files[name]
 	entry := previous
@@ -90,15 +97,21 @@ func Save(path string, current, old any) error {
 	}
 	entry.Size, entry.MTime = info.Size(), info.ModTime().UTC()
 	active.Files[name] = entry
-	if err := WriteJSON(filepath.Join(Dir(active.dir), markerName), active.Report); err != nil {
+	report, err := json.Marshal(active.Report)
+	active.Unlock()
+	if err == nil {
+		err = WriteJSON(marker, json.RawMessage(report))
+	}
+	if err != nil {
+		active.Lock()
+		defer active.Unlock()
 		if exists {
 			active.Files[name] = previous
 		} else {
 			delete(active.Files, name)
 		}
-		return err
 	}
-	return nil
+	return err
 }
 
 // Weeks lists migrated weeks by their original paths, including weeks

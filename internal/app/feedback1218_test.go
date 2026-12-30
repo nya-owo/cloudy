@@ -24,13 +24,47 @@ func TestAccountAtBootRetries(t *testing.T) {
 		}
 		return &music.Account{ID: "7"}, nil
 	}
-	if p := accountAtBoot(); p == nil || p.ID != "7" || calls != 3 {
-		t.Fatalf("profile %+v after %d calls", p, calls)
+	if p, err := accountAtBoot(); p == nil || p.ID != "7" || err != nil || calls != 3 {
+		t.Fatalf("profile %+v, %v after %d calls", p, err, calls)
 	}
 	calls = 0
 	accountOf = func() (*music.Account, error) { calls++; return nil, errors.New("offline") }
-	if p := accountAtBoot(); p != nil || calls != 5 {
-		t.Fatalf("offline: %+v after %d calls", p, calls)
+	if p, err := accountAtBoot(); p != nil || err == nil || calls != 5 {
+		t.Fatalf("offline: %+v, %v after %d calls", p, err, calls)
+	}
+	accountOf = func() (*music.Account, error) { return nil, music.ErrSignIn }
+	if p, err := accountAtBoot(); p != nil || err != nil {
+		t.Fatalf("signed out: %+v, %v", p, err)
+	}
+}
+
+// Opened with no network, the app goes on asking who is signed in, until the
+// source says or the listener signs in themselves.
+func TestAccountAskedLater(t *testing.T) {
+	old, oldRetries := accountOf, bootRetries
+	defer func() { accountOf, bootRetries = old, oldRetries }()
+	bootRetries.later = time.Millisecond
+	calls := 0
+	accountOf = func() (*music.Account, error) {
+		if calls++; calls < 6 {
+			return nil, errors.New("dial tcp: no network")
+		}
+		return &music.Account{ID: "7"}, nil
+	}
+	if p := accountLater(nil); p == nil || p.ID != "7" || calls != 6 {
+		t.Fatalf("profile %+v after %d calls", p, calls)
+	}
+	accountOf = func() (*music.Account, error) { calls++; return nil, nil }
+	calls = 0
+	if p := accountLater(nil); p != nil || calls != 1 {
+		t.Fatalf("signed out: %+v after %d calls", p, calls)
+	}
+	a := newTestApp()
+	ends := a.loginEnds()
+	a.nextLogin()
+	calls, bootRetries.later = 0, time.Hour
+	if p := accountLater(ends); p != nil || calls != 0 {
+		t.Fatalf("after another login: %+v after %d calls", p, calls)
 	}
 }
 

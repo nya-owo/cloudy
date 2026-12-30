@@ -113,6 +113,7 @@ func TestSourceSongsDownloadFromTheirMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.dl.items = []download.Item{{Track: kept, Path: path}}
+	a.noteDownloads()
 	if has(kept, "下载到本机") || !has(kept, "从本地删除") {
 		t.Error("a song downloaded offers to be downloaded again")
 	}

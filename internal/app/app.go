@@ -37,7 +37,7 @@ const (
 	pageCloud
 	pageStyle // the day's songs in the styles picked
 	pageLocal // the listener's own music, in the folders they chose
-	pageWeek  // 本周听歌排行, the songs played most in the last seven days
+	pageWeek  // 本周听歌排行, the songs played most this week
 	// pageHistoryDaily shows the past daily recommendations NetEase keeps.
 	pageHistoryDaily
 )
@@ -180,6 +180,11 @@ type app struct {
 	homeLoading       bool
 	homeGen           int       // counts loads of the home page, to drop what an old one gives
 	homeAt            time.Time // when what the home page shows was asked for
+	// homeShort says some of the home page did not come, and is asked for
+	// again at homeNext, homeTries times by now.
+	homeShort bool
+	homeTries int
+	homeNext  time.Time
 
 	playlists  map[music.Ref]*music.Playlist
 	loadingPl  map[music.Ref]bool
@@ -662,12 +667,14 @@ func Run() error {
 		})
 		a.win.OnHide(func() {
 			a.perf.event("window hidden")
+			a.endRecording()
 			a.syncDock()
 			a.privateWindowPaused()
 			a.releaseHidden(true)
 		})
 		// Shown or switched to the morning after, it shows the new day's.
 		a.win.OnFocus(func() {
+			a.redraw() // for typingKeys
 			a.readMaterial()
 			a.freshenPersonal()
 			a.syncListening(false)
@@ -675,6 +682,8 @@ func Run() error {
 			a.privateWindowFocused(time.Now())
 		})
 		a.win.OnBlur(func() {
+			a.endRecording()
+			a.redraw() // for typingKeys
 			a.privateWindowBlur(time.Now())
 			a.releaseAfter(blurDelay, eventWorth)
 		})
@@ -721,6 +730,9 @@ func Run() error {
 		// A window restored in full screen (by a run that ended in it) is
 		// known to be, so that F11 takes it out.
 		a.npFull = a.win.IsFullScreen()
+		turned := func() { a.post(func() { a.sawFullScreen(a.win.IsFullScreen()) }) }
+		a.win.OnEnterFullScreen(turned)
+		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
 		if shotHook != nil {
 			shotHook(a)
@@ -744,12 +756,14 @@ func Run() error {
 	})
 	a.followProgress()
 	keep := func() {
+		a.dl.queue.leave()
 		a.settings.Volume = a.volume
 		a.settings.save()
 		a.saveSession()
 		if write := a.transcriptWrite(); write != nil {
 			write()
 		}
+		recordWrites.finish(5 * time.Second)
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.stopAutomation()
