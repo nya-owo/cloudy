@@ -7,9 +7,10 @@ import (
 )
 
 // watchFolder calls changed, on a goroutine of its own, each time something
-// in dir or the folders below it is added, removed, renamed or written.
-// It returns what stops it, or nil when dir cannot be watched.
-func watchFolder(dir string, changed func()) (stop func()) {
+// in dir or the folders below it is added, removed, renamed or written, and
+// lost once, instead, if dir goes away and is watched no more. It returns
+// what stops it, or nil when dir cannot be watched.
+func watchFolder(dir string, changed, lost func()) (stop func()) {
 	path, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return nil
@@ -33,17 +34,26 @@ func watchFolder(dir string, changed func()) (stop func()) {
 	}
 	const mask = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME |
 		windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE
+	var mu sync.Mutex // quit is open until ended
+	ended := false
 	go func() {
 		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			ended = true
 			windows.CloseHandle(got)
 			windows.CloseHandle(quit)
 			windows.CloseHandle(h)
 		}()
 		// What changed is not read: the folders are read again.
 		buf := make([]byte, 16<<10)
-		for {
+		for watched := false; ; watched = true {
 			ov := windows.Overlapped{HEvent: got}
 			if err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, mask, nil, &ov, 0); err != nil {
+				// At first, its drive cannot say what changes in it.
+				if watched {
+					lost()
+				}
 				return
 			}
 			ev, err := windows.WaitForMultipleObjects([]windows.Handle{got, quit}, false, windows.INFINITE)
@@ -58,6 +68,11 @@ func watchFolder(dir string, changed func()) (stop func()) {
 			changed()
 		}
 	}()
-	var once sync.Once
-	return func() { once.Do(func() { windows.SetEvent(quit) }) }
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !ended {
+			windows.SetEvent(quit)
+		}
+	}
 }
