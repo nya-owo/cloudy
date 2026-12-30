@@ -140,6 +140,57 @@ func TestDeviceFailingAtOnce(t *testing.T) {
 	}
 }
 
+// Quitting while a song plays closes the output, and what exclusive mode set
+// of the device is put back before the process ends: one closed only as it
+// opens again is kept, and given back too.
+func TestReleaseWaitsForTheDevice(t *testing.T) {
+	setup(t)
+	open, put := openOutput, giveUp
+	var closed, back atomic.Bool
+	openOutput = func(time.Duration) (device, int, error) {
+		return &slowDevice{nullDevice: *newNullDevice(false), closed: &closed}, 512, nil
+	}
+	giveUp = func() { back.Store(closed.Load()) }
+	mu.Lock()
+	testMode = false
+	mu.Unlock()
+	defer func() {
+		mu.Lock()
+		testMode, released = true, false
+		mu.Unlock()
+		openOutput, giveUp = open, put
+	}()
+	p := NewSound(sampleRate, 1, make([]float32, 60*sampleRate)).NewPlayer()
+	defer p.Close()
+	p.Play()
+	for start := time.Now(); p.Position() == 0; time.Sleep(time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("nothing plays")
+		}
+	}
+	Release(10 * time.Second)
+	if !closed.Load() || !back.Load() {
+		t.Errorf("device closed %v, then given back %v", closed.Load(), back.Load())
+	}
+	// Nothing opens it again.
+	closed.Store(false)
+	time.Sleep(50 * time.Millisecond)
+	if _, open := OutputFormat(); open || inUse() {
+		t.Error("the output opened again")
+	}
+}
+
+// A slowDevice takes a moment to close.
+type slowDevice struct {
+	nullDevice
+	closed *atomic.Bool
+}
+
+func (d *slowDevice) close() {
+	time.Sleep(100 * time.Millisecond)
+	d.closed.Store(true)
+}
+
 // A briefDevice takes left buffers at once, and then fails with err, or
 // plays on in time where that is nil.
 type briefDevice struct {
