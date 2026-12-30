@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nya-owo/cloudy/internal/audio"
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
@@ -83,6 +84,8 @@ func TestPausedWaitingForTheRadio(t *testing.T) {
 // The volume is that of both songs while one goes into the other: turned to
 // nothing, neither is heard.
 func TestVolumeOfBothSongsCrossing(t *testing.T) {
+	audio.SetVolume(0) // no sound: the songs' own volumes are what is read
+	t.Cleanup(func() { audio.SetVolume(1) })
 	p, ch := gaplessPlayer(t)
 	p.SetVolume(0.5)
 	p.Normalize = func() bool { return true }
