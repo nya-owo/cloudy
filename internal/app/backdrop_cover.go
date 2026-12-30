@@ -96,11 +96,16 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	c = lay(c, p, vec2(-0.05, -0.05)+0.2*vec2(cos(2.0-t*0.24), sin(2.0-t*0.24)), 0.42, 1.0-t*0.22)
 	c *= Gain
 	l := dot(c, vec3(0.2126, 0.7152, 0.0722))
-	c = max(vec3(l)+(c-l)*1.22, vec3(0))
+	// Blurred, a cover's colors run to gray: the paler, the more they are
+	// brought back, and those strong already hardly.
+	hi := max(max(c.r, c.g), c.b)
+	sat := (hi - min(min(c.r, c.g), c.b)) / max(hi, 0.001)
+	c = max(vec3(l)+(c-l)*mix(2.3, 1.1, smoothstep(0.0, 0.6, sat)), vec3(0))
 	// No lighter than white reads over, whatever the cover, its lights kept
-	// apart rather than cut off.
+	// apart rather than cut off, and its shades deepened.
 	const most = 0.4
-	c *= most * (1.0 - exp(-l/most)) / max(l, 0.001)
+	to := most * (1.0 - exp(-l/most))
+	c *= to * mix(0.7, 1.08, smoothstep(0.08, 0.3, to)) / max(l, 0.001)
 	c = mix(c, Ground.rgb, 0.08)
 	c *= 1.0 - 0.3*smoothstep(0.15, 1.0, pos.y/size.y)
 	c += (hash(pos) - 0.5) * 0.008
