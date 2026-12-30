@@ -251,7 +251,7 @@ func TestUploadQueueRemove(t *testing.T) {
 		{Path: `C:\Music\c.mp3`, Title: "丙"}, {Path: `C:\Music\d.mp3`, Title: "丁"},
 	}, 0)
 	a.finishUpload(errors.New("x")) // 甲 fails, 乙 starts
-	a.removeUpload(uploadKey(`C:\Music\C.MP3`))
+	a.removeUpload(uploadKey(sameFile(`C:\Music\c.mp3`)))
 	if w := upWaiting(a); len(w) != 1 || w[0] != "丁" || a.toast != "已从上传列表移除：丙" {
 		t.Fatalf("waiting %v toast %q", w, a.toast)
 	}
