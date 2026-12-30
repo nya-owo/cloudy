@@ -1272,7 +1272,9 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 		}
 		// Only an unavailable song is skipped. A failed connection or
 		// cache must not send the listener through the whole queue.
-		if unplayable(err) && skipped+1 < len(p.order) {
+		// Nor does a song without an address while paused, as the one left at
+		// the last quit is when it is restored: played, it is asked for again.
+		if unplayable(err) && skipped+1 < len(p.order) && (p.playing || !errors.Is(err, music.ErrNoStream)) {
 			next := (p.at + direction + len(p.order)) % len(p.order)
 			if direction > 0 && next == 0 && p.feed != nil {
 				p.awaitFeed()

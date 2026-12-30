@@ -457,6 +457,8 @@ with.
 - **A plugin's tracks are its own.** Cloudy fills in `source` of every
   track a plugin answers, whatever it said, and drops any path: a plugin
   can't pass its songs off as another's, or have Cloudy open a file.
+- **Addresses are of the web**: `https://` or `http://`. Cloudy drops any other
+  from what a plugin answers, and from its settings' `link`.
 - **Pictures** say where their size goes with `{size}` in their URL
   (`?param={size}y{size}`); Cloudy fills it in for each place it shows them.
 - **`extra`** of a track or playlist is the plugin's own JSON, which Cloudy

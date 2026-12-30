@@ -298,6 +298,9 @@ func load(dir, dataDir string, official bool, h Host) (*Plugin, error) {
 	if m.Main == "" {
 		m.Main = "index.js"
 	}
+	for i := range m.Settings {
+		m.Settings[i].Link = webAddress(m.Settings[i].Link)
+	}
 	if m.Cloudy.API > 1 {
 		return nil, fmt.Errorf("unknown cloudy api %d", m.Cloudy.API)
 	}

@@ -48,6 +48,20 @@ func (p *Plugin) Info() music.Info {
 }
 func (p *Plugin) Ext() *music.Ext { return &p.ext }
 
+// webAddress is address if it is one of the web, and "" if it is anything
+// else: what a plugin gives is never a file of this machine or of another on
+// its network, which showing it, or opening it, would reach for.
+func webAddress(address string) string {
+	if strings.HasPrefix(address, "//") {
+		return "https:" + address
+	}
+	scheme, rest, _ := strings.Cut(address, "://")
+	if rest != "" && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http")) {
+		return address
+	}
+	return ""
+}
+
 // Albums may themselves contain tracks. Walk typed answers so plugin-owned
 // JSON in Extra stays opaque, even if it has fields named source or track.
 func stamp(id string, v reflect.Value) {
@@ -57,6 +71,9 @@ func stamp(id string, v reflect.Value) {
 			stamp(id, v.Elem())
 		}
 	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[music.Stream]() {
+			return // its address only goes to what fetches songs
+		}
 		if v.Type() == reflect.TypeFor[music.Track]() {
 			t := v.Addr().Interface().(*music.Track)
 			t.Source = id
@@ -66,7 +83,19 @@ func stamp(id string, v reflect.Value) {
 			}
 		}
 		for i := 0; i < v.NumField(); i++ {
-			stamp(id, v.Field(i))
+			// The addresses of an answer are of pages and pictures, and
+			// all named so.
+			f, name := v.Field(i), v.Type().Field(i).Name
+			switch {
+			case f.Kind() == reflect.String && strings.HasSuffix(name, "URL"):
+				f.SetString(webAddress(f.String()))
+			case name == "Pictures" && f.Type() == reflect.TypeFor[[]string]():
+				for j := range f.Len() {
+					f.Index(j).SetString(webAddress(f.Index(j).String()))
+				}
+			default:
+				stamp(id, f)
+			}
 		}
 	case reflect.Slice:
 		if v.Type().Elem().Kind() == reflect.Struct {

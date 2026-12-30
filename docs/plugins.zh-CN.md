@@ -344,6 +344,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 
 - **ID 一律是字符串**，是音源自己的 ID，离开这个音源没有意义。一首歌靠「音源 + ID」（`Ref`）区分：两个音源可能都有一首 ID 为 186016 的歌。不要用 JavaScript 数字表示 ID：网易云的 ID 会超过 2^53。
 - **插件返回的歌属于这个插件。** 不管插件怎么写，Cloudy 都会把它返回的每首歌的 `source` 改成这个插件，并去掉文件路径：插件不能冒充别的音源，也不能让 Cloudy 打开本地文件。
+- **地址只能是网址**，`https://` 或 `http://` 开头。插件返回的内容和设置项的 `link` 里，其他地址都会被 Cloudy 去掉。
 - **图片**在 URL 里用 `{size}` 标出尺寸的位置（如 `?param={size}y{size}`），Cloudy 会按显示的地方填进去。
 - **`extra`** 是歌曲或歌单上插件自己的 JSON，Cloudy 原样保存、原样还给插件。只有插件自己需要的东西（价格、版权、标记）放这里，不要另起字段。`stream`、`lyrics`、`like`、`played` 和 `download.stream` 会收到这首歌的 `extra`；`addToPlaylist` 和 `removeFromPlaylist` 收到的是 `extras`，按歌曲 ID 对应每首歌的 `extra`。它只是省去再查一次：歌曲可能没有 `extra`（从链接打开的，或者插件开始提供之前保存的），也可能是旧的，所以只有 `id` 时也要能完成调用。
 - **能播放不等于能保存。** Cloudy 只下载有 `download` 扩展的插件的歌，下载地址用 `download.stream` 的返回。没有这个扩展，插件的歌只能播放，不能下载。
