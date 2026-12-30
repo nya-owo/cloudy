@@ -19,18 +19,22 @@ const (
 
 // fake answers as a room would, and keeps what was sent to it.
 type fake struct {
-	clock    *clock
-	status   music.RoomState
-	snap     music.RoomSnapshot
-	syncErr  error
-	beat     music.RoomBeat
-	sent     []music.RoomReport
-	replaced [][]string
-	versions [][]music.RoomVersion
-	modes    []string
-	beats    []string
-	accepted []string
-	ended    []string
+	clock   *clock
+	status  music.RoomState
+	snap    music.RoomSnapshot
+	syncErr error
+	// sendErr and replaceErr fail Send and Replace; the room has what was
+	// sent all the same with takes.
+	sendErr, replaceErr error
+	takes               bool
+	beat                music.RoomBeat
+	sent                []music.RoomReport
+	replaced            [][]string
+	versions            [][]music.RoomVersion
+	modes               []string
+	beats               []string
+	accepted            []string
+	ended               []string
 }
 
 func (f *fake) Status(context.Context) (music.RoomState, error) { return f.status, nil }
@@ -68,13 +72,19 @@ func (f *fake) Heartbeat(_ context.Context, _ string, song string, _ bool, _ int
 	return b, nil
 }
 func (f *fake) Send(_ context.Context, _ string, r music.RoomReport) error {
+	if f.sendErr != nil && !f.takes {
+		return f.sendErr
+	}
 	f.sent = append(f.sent, r)
 	// The room takes it at once, by its clock.
 	f.snap.Command = &music.RoomCommand{User: me, Type: r.Type, Progress: r.Progress, Playing: r.Playing,
 		Former: r.Former, Song: r.Song, ClientSeq: r.Seq, ServerSeq: f.clock.server().UnixMilli()}
-	return nil
+	return f.sendErr
 }
 func (f *fake) Replace(_ context.Context, _ string, list music.RoomList) error {
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
 	f.replaced = append(f.replaced, list.Display)
 	f.versions = append(f.versions, list.Versions)
 	f.modes = append(f.modes, list.Mode)
@@ -500,5 +510,119 @@ func TestLeaveExpired(t *testing.T) {
 	}
 	if _, in := s.Room(); in {
 		t.Fatal("still in room")
+	}
+}
+
+// What the room could not be told is told at the next poll, as the listener
+// left it: unless it had arrived, or the other member did something since.
+func TestUntoldChangeIsRepaid(t *testing.T) {
+	queue := []string{"1", "2", "3"}
+	start := func() (*Session, *fake, *clock) {
+		s, f, c := newSession()
+		if _, err := s.Create(Local{Song: "1", Playing: true, Queue: queue}); err != nil {
+			t.Fatal(err)
+		}
+		c.advance(time.Second)
+		if f, err := s.Poll(Local{Song: "1", Playing: true}); f != nil || err != nil {
+			t.Fatal(f, err)
+		}
+		f.sent, f.replaced = nil, nil
+		return s, f, c
+	}
+	lost := errors.New("timeout")
+	next := Local{Song: "2", Playing: true, Position: 5 * time.Second, Queue: queue}
+
+	s, f, c := start()
+	f.sendErr = lost
+	for _, song := range []string{"3", "2"} { // the last is what counts
+		l := next
+		l.Song = song
+		if s.Changed(l, false) == nil {
+			t.Fatal("told")
+		}
+	}
+	f.sendErr = nil
+	c.advance(2 * time.Second)
+	if got, err := s.Poll(next); got != nil || err != nil {
+		t.Fatal(got, err)
+	}
+	if len(f.sent) != 1 || f.sent[0].Type != music.RoomGoto || f.sent[0].Song != "2" || f.sent[0].Progress != 7000 {
+		t.Fatalf("told %+v, want song 2 at 7 s once", f.sent)
+	}
+	c.advance(time.Second)
+	if got, err := s.Poll(next); got != nil || err != nil || len(f.sent) != 1 {
+		t.Fatalf("told again: %+v %v %+v", got, err, f.sent)
+	}
+
+	// Only the answer was lost: the room has it, and it is not followed here.
+	s, f, c = start()
+	f.sendErr, f.takes = lost, true
+	s.Changed(next, false)
+	f.sendErr = nil
+	c.advance(time.Second)
+	if got, err := s.Poll(next); got != nil || err != nil || len(f.sent) != 1 {
+		t.Fatalf("arrived: %+v %v, sent %+v", got, err, f.sent)
+	}
+
+	// The other member went to another song: theirs stays.
+	s, f, c = start()
+	f.sendErr = lost
+	s.Changed(next, false)
+	f.sendErr = nil
+	c.advance(time.Second)
+	remote(f, c, music.RoomGoto, "3", true, 0, 9)
+	if got, err := s.Poll(next); err != nil || got == nil || got.Song != "3" || len(f.sent) != 0 {
+		t.Fatalf("the other's: %+v %v, sent %+v", got, err, f.sent)
+	}
+
+	// They only changed the list: the song goes on in theirs.
+	s, f, c = start()
+	f.sendErr = lost
+	s.Changed(next, false)
+	f.sendErr = nil
+	f.snap.List = &music.RoomList{Display: []string{"3", "2", "1"}, Mode: music.RoomOrderLoop}
+	if got, err := s.Poll(next); err != nil || got == nil || got.Command || len(got.Queue) != 3 || len(f.sent) != 1 || len(f.replaced) != 0 {
+		t.Fatalf("their list: %+v %v, sent %+v, lists %v", got, err, f.sent, f.replaced)
+	}
+
+	// A list that did not go is told too, the song the same.
+	s, f, c = start()
+	f.replaceErr = lost
+	more := Local{Song: "1", Playing: true, Position: time.Second, Queue: append([]string{"9"}, queue...)}
+	s.Changed(more, false)
+	f.replaceErr = nil
+	c.advance(time.Second)
+	if got, err := s.Poll(more); got != nil || err != nil || len(f.replaced) != 1 || len(f.replaced[0]) != 4 || len(f.sent) != 0 {
+		t.Fatalf("the list: %+v %v, lists %v, sent %+v", got, err, f.replaced, f.sent)
+	}
+
+	// The room found gone while telling it leaves the session in none.
+	s, f, _ = start()
+	f.sendErr = music.ErrRoomEnded
+	if err := s.Changed(next, false); !errors.Is(err, ErrEnded) {
+		t.Fatal(err)
+	}
+	if _, ok := s.Room(); ok {
+		t.Fatal("still in the room")
+	}
+}
+
+// Asked again, the room is handed over whole once more.
+func TestAgain(t *testing.T) {
+	s, f, c := newSession()
+	remote(f, c, music.RoomGoto, "2", true, 0, 1)
+	f.snap.List = &music.RoomList{Display: []string{"1", "2"}, Mode: music.RoomOrderLoop}
+	if _, err := s.Join(link(room, other)); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false} {
+		if got, err := s.Poll(Local{}); err != nil || (got != nil) != want {
+			t.Fatalf("poll %d: %+v %v", i, got, err)
+		}
+	}
+	s.Again()
+	c.advance(4 * time.Second)
+	if got, err := s.Poll(Local{}); err != nil || got == nil || len(got.Queue) != 2 || got.Song != "2" || got.Position != 4*time.Second {
+		t.Fatalf("again: %+v %v", got, err)
 	}
 }

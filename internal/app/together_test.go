@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -512,5 +513,89 @@ func TestFriendsUseSystemFlag(t *testing.T) {
 	})
 	if len(got) != 2 || got[0].ID != "1" || got[1].ID != "alice" {
 		t.Fatal(got)
+	}
+}
+
+// A room found gone while telling it something is left here too.
+func TestTogetherRoomFoundGone(t *testing.T) {
+	a := togetherTestApp(1)
+	a.togetherPolled(a.together.gen, nil, nil, together.Room{}, false, false)
+	if a.together.in {
+		t.Fatal("still in a room that is gone")
+	}
+}
+
+// The room's songs not loaded, what plays here is not told to the room, and
+// a load that comes late, or after a song the listener picked, is not played.
+func TestTogetherListStillToLoad(t *testing.T) {
+	a := togetherTestApp(2)
+	tg := &a.together
+	details := roomDetails
+	defer func() { roomDetails = details }()
+	asked := make(chan bool, 4)
+	roomDetails = func(string, []string) ([]music.Track, error) { asked <- true; return nil, nil }
+	theirs := &together.Follow{Queue: []string{"7", "8"}, Mode: music.RoomOrderLoop, Command: true, Song: "8", Playing: false, Position: 20 * time.Second}
+	songs := known(privateSong("7", "七"), privateSong("8", "八"))
+	loaded := func(follow int, err error) {
+		var tracks []music.Track
+		if err == nil {
+			tracks = []music.Track{songs["7"], songs["8"]}
+		}
+		a.togetherLoaded(tg.gen, follow, theirs, map[string]music.Track{}, tracks, err, false, time.Now())
+	}
+
+	a.togetherFollow(tg.gen, theirs, false)
+	wait(t, asked, "the room's songs")
+	loaded(tg.follows, errors.New("timeout"))
+	if !tg.behind || tg.missed != 1 {
+		t.Fatalf("behind %v, missed %d", tg.behind, tg.missed)
+	}
+	a.pl.Hold(40 * time.Second) // a seek of the old song
+	a.togetherNoteLocal()
+	if got := reports(a); len(got) != 0 {
+		t.Fatalf("the room was told %+v of a song it does not play", got)
+	}
+	if l := a.togetherForPoll(); l.Song != "8" {
+		t.Fatalf("beats for %q, want the room's song 8", l.Song)
+	}
+
+	// Another command came meanwhile: this load is behind it.
+	a.togetherFollow(tg.gen, &together.Follow{Command: true, Song: "7", Position: time.Second}, false)
+	loaded(1, nil)
+	if roomSong(a.pl.Current()) != "1" || !tg.behind {
+		t.Fatalf("a load gone past was played: %v", a.pl.Current().Name)
+	}
+	loaded(tg.follows, nil)
+	if roomSong(a.pl.Current()) != "8" || tg.behind || a.pl.Position() != 20*time.Second {
+		t.Fatalf("not in step: %v at %v", a.pl.Current().Name, a.pl.Position())
+	}
+
+	// A song the listener picks while a list loads is the room's.
+	reports(a)
+	theirs.Queue = []string{"5", "6"}
+	a.togetherFollow(tg.gen, theirs, false)
+	wait(t, asked, "the room's songs")
+	follow := tg.follows
+	a.pl.Jump(0)
+	a.togetherNoteLocal()
+	if got := reports(a); len(got) != 1 || got[0].l.Song != "7" {
+		t.Fatalf("told %+v, want song 7", got)
+	}
+	loaded(follow, nil)
+	if roomSong(a.pl.Current()) != "7" {
+		t.Fatal("the room's list replaced what the listener picked")
+	}
+}
+
+// While the room is slow, the last of what the listener did is what waits.
+func TestTogetherKeepsTheLastReport(t *testing.T) {
+	a := togetherTestApp(1)
+	a.together.sent = make(chan togetherReport, 1)
+	for i := 1; i <= 20; i++ {
+		a.pl.Hold(time.Duration(10+i*5) * time.Second)
+		a.togetherNoteLocal()
+	}
+	if got := reports(a); len(got) != 1 || !got[0].seek || got[0].l.Position != 110*time.Second {
+		t.Fatalf("waiting: %+v, want the seek to 110 s", got)
 	}
 }
