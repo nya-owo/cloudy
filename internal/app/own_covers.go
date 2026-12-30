@@ -130,6 +130,19 @@ func (a *app) saveOwnCovers() {
 	recordWrites.save(path, func() { store.Save(path, current, old) })
 }
 
+// dropOwnCover deletes picture, which no cover is any more, once the files
+// that named it are written: one that could not be names it still, and a
+// crash before that leaves it there.
+func (a *app) dropOwnCover(picture string) {
+	covers := a.ownCoversFile()
+	recordWrites.save(picture, func() {
+		b, err := os.ReadFile(store.Path(covers))
+		if err == nil && !bytes.Contains(b, []byte(filepath.Base(picture))) {
+			os.Remove(picture)
+		}
+	})
+}
+
 // applyOwnCovers gives the songs of items the covers chosen for them.
 func (a *app) applyOwnCovers(items []download.Item) {
 	m := a.ownCoverMap()
@@ -236,7 +249,7 @@ func (a *app) setOwnCover(key, songPath string, b []byte, ext string) error {
 	a.saveOwnCovers()
 	a.ownCoversChanged(songPath)
 	if had {
-		os.Remove(was.Path) // nothing names it now
+		a.dropOwnCover(was.Path)
 	}
 	return nil
 }
@@ -261,7 +274,7 @@ func (a *app) resetOwnCover(key, songPath string) {
 		}
 	}
 	a.ownCoversChanged(songPath)
-	os.Remove(oc.Path)
+	a.dropOwnCover(oc.Path)
 	a.toast = "已恢复原封面"
 }
 
@@ -283,10 +296,10 @@ func (a *app) ownCoversChanged(songPath string) {
 	if songPath != "" {
 		a.applyOwnCovers(a.dl.items)
 		a.noteDownloads()
-		a.saveDownloads()
+		a.saveDownloads(nil)
 		if len(a.lib.items) > 0 {
 			a.setLibrary(a.lib.items)
-			a.libraryStore().Save(a.lib.items)
+			a.saveSongIndex(a.libraryStore(), a.lib.items, nil)
 		}
 		a.recoverSong(songPath)
 	}
@@ -294,7 +307,7 @@ func (a *app) ownCoversChanged(songPath string) {
 }
 
 // recoverSong gives the song at path its cover of now wherever else it is
-// kept: queued, playing, and among the songs played.
+// kept: queued, playing, among the songs played and in the listening ledger.
 func (a *app) recoverSong(path string) {
 	cover, key := a.songCoverNow(path), downloadPathKey(path)
 	of := func(t *music.Track) bool {
@@ -320,6 +333,17 @@ func (a *app) recoverSong(path string) {
 	if changed {
 		a.recent.invalidate()
 		a.saveHistory()
+	}
+	l, weeks := a.ledger(), map[int64]bool{}
+	for i := range l.plays {
+		if e := &l.plays[i]; of(&e.Track.Track) {
+			e.Track.Album.ImageURL = cover
+			weeks[weekStartOf(e.at()).Unix()] = true
+		}
+	}
+	if len(weeks) > 0 {
+		l.gen++
+		a.saveLedgerWeeks(weeks, nil)
 	}
 }
 

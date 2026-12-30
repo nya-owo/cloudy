@@ -79,11 +79,8 @@ func (a *app) deleteDownload() {
 	}
 	a.dl.items = keep
 	a.noteDownloads()
-	if err := a.saveDownloads(); err != nil {
-		a.toast = "已删除文件，但下载记录没有保存"
-	} else {
-		a.toast = "已从本地删除：" + d.track.Name
-	}
+	a.toast = "已从本地删除：" + d.track.Name
+	a.saveDownloads(func() { a.toast = "已删除文件，但下载记录没有保存" })
 	d.open = false
 	a.redraw()
 }
@@ -115,13 +112,12 @@ func (a *app) deleteDownloadItems(items []download.Item) {
 		})
 		a.noteDownloads()
 		n := len(removed)
-		if err := a.saveDownloads(); err != nil {
-			a.toast = fmt.Sprintf("已删除 %d 首，但下载记录没有保存", n)
-		} else if n < all {
+		if n < all {
 			a.toast = fmt.Sprintf("已删除 %d 首，%d 首未删除", n, all-n)
 		} else {
 			a.toast = fmt.Sprintf("已从本地删除 %d 首", n)
 		}
+		a.saveDownloads(func() { a.toast = fmt.Sprintf("已删除 %d 首，但下载记录没有保存", n) })
 		a.redraw()
 	}
 	a.batch = batchSelection{}

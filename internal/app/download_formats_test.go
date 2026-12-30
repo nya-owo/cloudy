@@ -70,9 +70,7 @@ func TestDownloadedOGGStaysTheSourcesSong(t *testing.T) {
 		t.Errorf("lyrics beside it: %q", b)
 	}
 	a.dl.items = []download.Item{item}
-	if err := a.saveDownloads(); err != nil {
-		t.Fatal(err)
-	}
+	a.saveDownloads(func() { t.Fatal("the index is not kept") })
 
 	tagDownload = func(_ context.Context, it download.Item) bool { t.Errorf("tagged again: %s", it.Path); return false }
 	for range 2 {

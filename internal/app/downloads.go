@@ -189,6 +189,7 @@ func (a *app) readDownloads(scan, fresh bool) {
 		}
 	}
 	a.dl.err = ""
+	recordWrites.finish(5 * time.Second) // the index is read as it was saved last
 	store := a.downloadStore()
 	_, statErr := os.Stat(store.Path)
 	missing := os.IsNotExist(statErr)
@@ -282,9 +283,7 @@ func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool
 		a.dl.items = items
 		a.noteDownloads()
 		a.fixDownloads()
-		if err := a.saveDownloads(); err != nil {
-			a.dl.err = "无法保存下载记录"
-		}
+		a.saveDownloads(func() { a.dl.err = "无法保存下载记录" })
 	}
 	a.dl.scanning = gen
 	if a.win == nil {
@@ -503,9 +502,27 @@ func pathWithin(dir, path string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// saveDownloads keeps the index, and says whether it could.
-func (a *app) saveDownloads() error {
-	return a.downloadStore().Save(a.dl.items)
+// saveDownloads keeps the index, away from the window: thousands of songs
+// take a tenth of a second, at each that arrives. failed says so if it
+// cannot be kept, and may be nil.
+func (a *app) saveDownloads(failed func()) {
+	a.saveSongIndex(a.downloadStore(), a.dl.items, failed)
+}
+
+func (a *app) saveSongIndex(index download.Store, items []download.Item, failed func()) {
+	items = slices.Clone(items) // the covers of a.dl.items change in place
+	recordWrites.save(index.Path, func() {
+		if index.Save(items) == nil || failed == nil {
+			return
+		}
+		if a.win == nil {
+			failed() // tests
+			return
+		}
+		// Without waiting for the main thread, which waits for this as the
+		// app quits.
+		go a.post(failed)
+	})
 }
 
 // downloadTracks are the downloaded songs as the player queues them: each
@@ -719,11 +736,8 @@ func (a *app) finishDownload(item download.Item, err error) {
 		a.noteDownloads()
 		sortDownloads(a.dl.items)
 		a.dl.loaded = true
-		if saveErr := a.saveDownloads(); saveErr != nil {
-			a.toast = "已下载：" + item.Track.Name + "，但下载记录没有保存"
-		} else {
-			a.toast = "已下载：" + item.Track.Name
-		}
+		a.toast = "已下载：" + item.Track.Name
+		a.saveDownloads(func() { a.toast = "已下载：" + item.Track.Name + "，但下载记录没有保存" })
 	case errors.Is(err, context.Canceled):
 		a.toast = "已取消下载"
 	case errors.Is(err, music.ErrNoCopyright):

@@ -232,7 +232,7 @@ func (a *app) fixDownloads() {
 					}
 				}
 				a.noteDownloads() // the player plays it from the file at once
-				a.saveDownloads()
+				a.saveDownloads(nil)
 			})
 		}
 	}()

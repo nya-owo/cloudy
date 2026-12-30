@@ -303,6 +303,38 @@ func TestLibraryFolderAway(t *testing.T) {
 	count("folder removed", a, 1)
 }
 
+// A drive taken out while its songs are read keeps them all: those read
+// after that are not taken for deleted.
+func TestLibraryFolderLostWhileRead(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "player", "testdata", "seek.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := filepath.Join(t.TempDir(), "drive")
+	os.MkdirAll(drive, 0o755)
+	for _, name := range []string{"a.mp3", "b.mp3"} {
+		if err := os.WriteFile(filepath.Join(drive, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, _, err := scanLibrary([]string{drive}, nil, false, t.TempDir(), nil)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("%d songs, %v", len(items), err)
+	}
+	pulled := false
+	left, away, err := scanLibrary([]string{drive}, items, false, t.TempDir(), func(int, int) {
+		if !pulled {
+			pulled = true
+			if err := os.Rename(drive, drive+" away"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if len(left) != 2 || len(away) != 1 || err == nil {
+		t.Errorf("%d songs left, away %v, %v", len(left), away, err)
+	}
+}
+
 // Folders added to the library: one in another is in it already, one that
 // holds others takes their place, and a whole disk is refused.
 func TestLibraryFolders(t *testing.T) {
