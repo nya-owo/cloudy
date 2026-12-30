@@ -27,6 +27,7 @@ import (
 	"github.com/nya-owo/cloudy/internal/audio"
 	"github.com/nya-owo/cloudy/internal/beat"
 	"github.com/nya-owo/cloudy/internal/diag"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // A download fetches a song as it plays: readers wait for the bytes they
@@ -249,6 +250,9 @@ const (
 	maxTotalResumes = 6
 )
 
+// streamClient fetches songs.
+var streamClient = &http.Client{CheckRedirect: music.CheckRedirect}
+
 // isTLSError reports whether err is a TLS handshake or certificate failure
 // where retrying an HTTP-only CDN node over plain HTTP can recover playback.
 func isTLSError(err error) bool {
@@ -367,9 +371,10 @@ func (d *download) fetch(ctx context.Context, f *fetcher, from int64) {
 			req.Header.Set("Range", "bytes="+strconv.FormatInt(at, 10)+"-")
 			want = http.StatusPartialContent
 		}
-		res, err := http.DefaultClient.Do(req)
+		res, err := streamClient.Do(req)
 		if err != nil {
-			if !httpFallback && at == 0 && strings.HasPrefix(reqURL, "https://") && ctx.Err() == nil && isTLSError(err) {
+			// Not with what may say who the listener is.
+			if !httpFallback && at == 0 && strings.HasPrefix(reqURL, "https://") && ctx.Err() == nil && isTLSError(err) && !music.Private(d.headers) {
 				httpFallback = true
 				d.mu.Lock()
 				d.url = strings.Replace(d.url, "https://", "http://", 1)

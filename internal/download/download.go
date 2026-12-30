@@ -176,7 +176,7 @@ func (s Store) Save(items []Item) error {
 type Progress func(done, total int64)
 
 // client lets tests keep a download off the network.
-var client = &http.Client{Timeout: 2 * time.Hour}
+var client = &http.Client{Timeout: 2 * time.Hour, CheckRedirect: music.CheckRedirect}
 
 // File is a song just saved: where, at what quality, and how big.
 type File struct {

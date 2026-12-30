@@ -136,6 +136,11 @@ request. Only the listener writes settings, so a plugin can't widen its own
 permission. The install dialog says 「你在“服务器地址”里填写的地址」 in place
 of a host. Ask for this rather than for `*`.
 
+The headers of a song's `stream`, `requestHeaders` among them, go to the host
+of its URL and its subdomains. When that server redirects to another host, as
+one that keeps its songs with a storage service does, only `User-Agent` and
+`Referer` go along: answer the final URL yourself if it needs a token too.
+
 ### Signing in
 
 A plugin that exports `signIn` has an account on its page in 设置 › 插件: who

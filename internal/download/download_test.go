@@ -195,3 +195,10 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Fatalf("index = %s", b)
 	}
 }
+
+// A download sent on to another host leaves the source's token behind.
+func TestFetchTokenStaysWithItsServer(t *testing.T) {
+	if client.CheckRedirect == nil {
+		t.Fatal("redirects take every header along")
+	}
+}
