@@ -277,20 +277,7 @@ func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool
 		if err != nil {
 			a.dl.err, a.dl.away = "无法读取下载文件夹", true
 		}
-		// What finished downloading while the folder was read stays.
-		have := make(map[string]bool, len(items))
-		for _, it := range items {
-			have[downloadPathKey(it.Path)] = true
-		}
-		for _, it := range a.dl.items {
-			key := downloadPathKey(it.Path)
-			if at, ok := was[key]; ok && at.Equal(it.At) {
-				continue // known then, so read or gone
-			}
-			if !have[key] && pathWithin(dir, it.Path) {
-				items = append(items, it)
-			}
-		}
+		items = withArrived(dir, items, a.dl.items, was)
 		sortDownloads(items)
 		a.dl.items = items
 		a.noteDownloads()
@@ -309,6 +296,29 @@ func (a *app) scanDownloadsLater(dir string, indexed []download.Item, fresh bool
 		items, err := run()
 		a.post(func() { finish(items, err) })
 	}()
+}
+
+// withArrived is read, the songs found in dir, with those of now that finished
+// downloading since it began to be read, was holding when each known then was
+// saved. They stay as they were noted: read before it had its tags, such a
+// song is any file.
+func withArrived(dir string, read, now []download.Item, was map[string]time.Time) []download.Item {
+	have := make(map[string]int, len(read))
+	for i, it := range read {
+		have[downloadPathKey(it.Path)] = i
+	}
+	for _, it := range now {
+		key := downloadPathKey(it.Path)
+		if at, ok := was[key]; ok && at.Equal(it.At) {
+			continue // known then, so read or gone
+		}
+		if i, ok := have[key]; ok {
+			read[i] = it
+		} else if pathWithin(dir, it.Path) {
+			read = append(read, it)
+		}
+	}
+	return read
 }
 
 // scanningDownloads reports whether the folder is being read, and how many
@@ -558,45 +568,40 @@ func (a *app) noteDownloadsAtStart() {
 	}()
 }
 
-// downloadFiles is the file of each song of a source in items, by the
-// song, the first of each.
-func downloadFiles(items []download.Item) map[music.Ref]string {
-	files := make(map[music.Ref]string, len(items))
+// downloadFiles are the files of each song of a source in items, by the
+// song: more than one where it is there in two formats.
+func downloadFiles(items []download.Item) map[music.Ref][]string {
+	files := make(map[music.Ref][]string, len(items))
 	for _, it := range items {
-		if ref := it.Track.Ref(); it.Track.Source != music.Local && files[ref] == "" {
-			files[ref] = it.Path
+		if ref := it.Track.Ref(); it.Track.Source != music.Local && it.Path != "" {
+			files[ref] = append(files[ref], it.Path)
 		}
 	}
 	return files
 }
 
+// downloadedFiles are where the song ref was downloaded to. It is safe on any
+// goroutine.
+func (a *app) downloadedFiles(ref music.Ref) []string {
+	files, _ := a.dl.files.Load().(map[music.Ref][]string)
+	return files[ref]
+}
+
 // downloadedFile is where the song ref was downloaded to, or "". It is
 // safe on any goroutine.
 func (a *app) downloadedFile(ref music.Ref) string {
-	if files, ok := a.dl.files.Load().(map[music.Ref]string); ok {
-		return files[ref]
+	if files := a.downloadedFiles(ref); len(files) > 0 {
+		return files[0]
 	}
 	return ""
 }
 
 // downloaded reports whether the song is already saved.
 func (a *app) downloaded(ref music.Ref) bool {
-	path := a.downloadedFile(ref)
-	if path == "" {
-		return false
-	}
-	if _, err := os.Stat(path); err == nil {
-		return true
-	}
-	// Another file of it, as in another format.
-	for _, it := range a.dl.items {
-		if it.Track.Ref() == ref {
-			if _, err := os.Stat(it.Path); err == nil {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(a.downloadedFiles(ref), func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
 }
 
 // startDownload adds a song to what is downloaded, or says why it cannot.
@@ -653,8 +658,12 @@ func (a *app) pumpDownload() {
 		q.failAll("无法创建下载文件夹")
 		return
 	}
+	// The index first: the song is added to what it knows, and one left in the
+	// queue at the last quit can be done before anything else reads it.
 	if a.dl.away {
 		a.readDownloads(true, false)
+	} else {
+		a.loadDownloads(false)
 	}
 	tr, _ := q.next()
 	level, layout := a.downloadLevel(tr.Source), a.downloadLayout()
@@ -664,7 +673,7 @@ func (a *app) pumpDownload() {
 			item.Tagged = tagDownload(item)
 			if err = ctx.Err(); err != nil {
 				// Cancelled meanwhile: nobody will list it.
-				removeDownload(item.Path)
+				songFolders{}.remove(item.Path)
 			}
 		}
 		return func() { a.finishDownload(item, err) }

@@ -35,7 +35,7 @@ type downloadState struct {
 	scanned           *scanCount
 	// files is the file of each song in items, by the song, for the player,
 	// which reads it off the window's goroutine; noteDownloads keeps it.
-	files atomic.Value // map[music.Ref]string
+	files atomic.Value // map[music.Ref][]string
 	// rev counts the changes to items; tracks are they as the player
 	// queues them, made once for tracksRev, not each frame.
 	rev, tracksRev int

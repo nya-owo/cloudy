@@ -8,13 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nya-owo/cloudy/internal/music"
 	"github.com/nya-owo/cloudy/internal/store"
@@ -316,14 +317,29 @@ func DropParts(dir string, before time.Time) {
 	}
 }
 
+// nameBytes is how long a name may be in UTF-8, of which a Chinese letter
+// takes three: Linux refuses more than 255 bytes, and the format, and the
+// " (2)" of a second song by that name, come after it. Windows counts
+// letters.
+var nameBytes = func() int {
+	if runtime.GOOS == "windows" {
+		return math.MaxInt
+	}
+	return 240
+}()
+
 // truncate keeps at most n runes, so a long title does not pass what a file
 // system takes.
 func truncate(name string, n int) string {
-	if utf8.RuneCountInString(name) <= n {
+	kept := []rune(name)
+	kept = kept[:min(n, len(kept))]
+	for len(string(kept)) > nameBytes {
+		kept = kept[:len(kept)-1]
+	}
+	if len(string(kept)) == len(name) {
 		return name
 	}
-	runes := []rune(name)
-	return strings.TrimRight(string(runes[:n]), " .")
+	return strings.TrimRight(string(kept), " .")
 }
 
 // uniquePath keeps a second song of the same name from writing over the

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nya-owo/cloudy/internal/music"
 )
@@ -200,5 +202,26 @@ func TestStoreRoundTrip(t *testing.T) {
 func TestFetchTokenStaysWithItsServer(t *testing.T) {
 	if client.CheckRedirect == nil {
 		t.Fatal("redirects take every header along")
+	}
+}
+
+// A name goes by the bytes Linux counts, whole letters kept; cut only where
+// it has to be.
+func TestLongNameFitsBytes(t *testing.T) {
+	old := nameBytes
+	defer func() { nameBytes = old }()
+	nameBytes = 240
+	long := strings.Repeat("长", 108)
+	if got := truncate(long, 120); got != strings.Repeat("长", 80) {
+		t.Errorf("%d bytes kept of a long name", len(got))
+	}
+	for _, name := range []string{"晴天", strings.Repeat("a", 120), strings.Repeat("长", 80)} {
+		if got := truncate(name, 120); got != name {
+			t.Errorf("%q cut to %q", name, got)
+		}
+	}
+	nameBytes = math.MaxInt
+	if got := truncate(long, 120); got != long {
+		t.Errorf("cut to %d letters on Windows", utf8.RuneCountInString(got))
 	}
 }

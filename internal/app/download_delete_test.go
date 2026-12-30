@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nya-owo/cloudy/internal/download"
 )
@@ -90,7 +91,7 @@ func TestLyricsBesideKept(t *testing.T) {
 	os.WriteFile(lrc, []byte(mine), 0o644)
 	writeLyricsBeside(mp3, theirs)
 	is("the listener's own", mine)
-	if err := removeDownload(mp3); err != nil {
+	if err := (songFolders{}).remove(mp3); err != nil {
 		t.Fatal(err)
 	}
 	is("the song deleted, the listener's own", mine)
@@ -98,8 +99,71 @@ func TestLyricsBesideKept(t *testing.T) {
 	os.WriteFile(lrc, []byte(theirs), 0o644)
 	mp3 = put("歌手 - 歌名.mp3")
 	ogg := put("歌手 - 歌名.OGG")
-	removeDownload(mp3)
+	(songFolders{}).remove(mp3)
 	is("another of its name left", theirs)
-	removeDownload(ogg)
+	(songFolders{}).remove(ogg)
 	is("the last of its name deleted", "")
+}
+
+// In a format Cloudy writes no tags in, lyrics that were there before the
+// song, or came long after it, are the listener's.
+func TestLyricsBesideUntaggedSong(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		at   time.Duration // the lyrics written, after the song
+		gone bool
+	}{{"with the song", 3 * time.Second, true}, {"before it", -time.Hour, false}, {"days after it", 48 * time.Hour, false}} {
+		path := filepath.Join(t.TempDir(), "歌手 - 歌名.m4a")
+		lrc := download.LyricsPath(path)
+		song := time.Now().Add(-96 * time.Hour)
+		for file, at := range map[string]time.Time{path: song, lrc: song.Add(c.at)} {
+			if err := os.WriteFile(file, []byte("[00:01.00]一句"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(file, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := (songFolders{}).remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(lrc); os.IsNotExist(err) != c.gone {
+			t.Errorf("lyrics written %s: deleted %v, want %v", c.name, !c.gone, c.gone)
+		}
+	}
+}
+
+// Many songs of one folder deleted together: it is read once, and lyrics
+// left with a song in another format stay until that one goes too.
+func TestDeleteManyReadsFolderOnce(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("[00:01.00]一句"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	folders := songFolders{}
+	put("a.lrc")
+	put("b.lrc")
+	for _, name := range []string{"a.ogg", "b.ogg", "b.M4A"} {
+		put(name)
+	}
+	there := func(name string, want bool) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != want {
+			t.Errorf("%s there: %v, want %v", name, err == nil, want)
+		}
+	}
+	folders.remove(filepath.Join(dir, "a.ogg"))
+	there("a.lrc", false)
+	put("late.ogg") // unseen by what follows: not read again
+	folders.remove(filepath.Join(dir, "b.ogg"))
+	there("b.lrc", true)
+	folders.remove(filepath.Join(dir, "b.M4A"))
+	there("b.lrc", false)
+	if len(folders) != 1 || folders[dir]["late"] != nil {
+		t.Errorf("folder read again: %v", folders)
+	}
 }
