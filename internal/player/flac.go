@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"sync"
@@ -128,9 +129,15 @@ func (s *flacStream) Len() int64 {
 }
 
 // parse parses the frame r is at: its header, then its samples, taking
-// what the header leaves to the stream info from there.
-func (s *flacStream) parse(r io.Reader) (*frame.Frame, error) {
-	f, err := frame.New(r)
+// what the header leaves to the stream info from there. The decoder may
+// panic on bytes that only passed the header's checksum: an error here.
+func (s *flacStream) parse(r io.Reader) (f *frame.Frame, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			f, err = nil, fmt.Errorf("player: damaged FLAC frame: %v", v)
+		}
+	}()
+	f, err = frame.New(r)
 	if err != nil {
 		return nil, err
 	}
@@ -266,14 +273,8 @@ func (s *flacStream) frameAfter(off, end int64) (int64, int64, bool) {
 }
 
 // frameAt returns the frame of sound the frame of FLAC at off starts with,
-// if a whole one is there. The decoder may panic on bytes that only
-// passed the header's checksum.
+// if a whole one is there.
 func (s *flacStream) frameAt(off int64) (at int64, ok bool) {
-	defer func() {
-		if recover() != nil {
-			ok = false
-		}
-	}()
 	f, err := s.parse(bufio.NewReaderSize(&downloadReader{d: s.dl, pos: off}, 16<<10))
 	if err != nil || f.Channels.Count() != int(s.info.NChannels) {
 		return 0, false

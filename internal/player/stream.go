@@ -1320,6 +1320,7 @@ type mp3Stream struct {
 	spf     int64       // the frames of sound in each
 	pos     int64       // the frame decoded next
 	skip    int         // bytes of decoded audio to drop after a seek
+	mute    int64       // frames of silence before what is decoded next: damaged sound
 	buf     []byte
 	spec    *spectrum
 	drop    func() // lets the download go, as the stream closes
@@ -1329,7 +1330,7 @@ type mp3Stream struct {
 func openMP3Stream(dl *download, durationMs int64) (*mp3Stream, error) {
 	start := id3Size(dl)
 	dr := &downloadReader{d: dl, pos: start}
-	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(dr, 64<<10))
+	dec, err := newMP3Decoder(dr)
 	if err != nil {
 		return nil, err
 	}
@@ -1339,6 +1340,46 @@ func openMP3Stream(dl *download, durationMs int64) (*mp3Stream, error) {
 	s.toc = vbrTOC(dl, start)
 	s.spec = dl.spectrum(s.rate, s.frames)
 	return s, nil
+}
+
+// errMP3Damaged is a frame go-mp3 cannot decode and panics on, reading past
+// one of its tables: one of damaged bytes, or of short blocks mixed with long
+// ones at a low rate.
+var errMP3Damaged = errors.New("player: damaged MP3 frame")
+
+func newMP3Decoder(r io.Reader) (dec *gomp3.Decoder, err error) {
+	defer func() {
+		if recover() != nil {
+			dec, err = nil, errMP3Damaged
+		}
+	}()
+	return gomp3.NewDecoder(bufio.NewReaderSize(r, 64<<10))
+}
+
+// decode fills b with sound. After errMP3Damaged, the decoder is of no use.
+func (s *mp3Stream) decode(b []byte) (n int, err error) {
+	defer func() {
+		if recover() != nil {
+			n, err = 0, errMP3Damaged
+		}
+	}()
+	return io.ReadFull(s.dec, b)
+}
+
+// passDamage goes on past a frame that cannot be decoded, with silence in
+// its place, so that what comes after is heard when it should be. A seek
+// starts decoding preroll before where it goes, which is past the frame too.
+func (s *mp3Stream) passDamage() error {
+	from := s.pos
+	to := from + 2*preroll
+	if s.frames > 0 && to >= s.frames {
+		return io.EOF
+	}
+	if err := s.SetPosition(to); err != nil {
+		return err
+	}
+	s.pos, s.mute = from, to-from
+	return nil
 }
 
 // id3Size returns the byte offset past any ID3v2 tags at the start of the
@@ -1375,13 +1416,33 @@ func (s *mp3Stream) Channels() int   { return 2 }
 func (s *mp3Stream) Len() int64      { return s.frames }
 
 func (s *mp3Stream) Read(dst []float32) (int, error) {
+	for {
+		if s.mute > 0 {
+			n := int(min(s.mute, int64(len(dst)/2)))
+			clear(dst[:2*n])
+			s.spec.feed(s.pos, dst[:2*n])
+			s.mute -= int64(n)
+			s.pos += int64(n)
+			return 2 * n, nil
+		}
+		n, err := s.read(dst)
+		if err != errMP3Damaged {
+			return n, err
+		}
+		if err := s.passDamage(); err != nil {
+			return 0, err
+		}
+	}
+}
+
+func (s *mp3Stream) read(dst []float32) (int, error) {
 	n := len(dst) / 2 * 4
 	if cap(s.buf) < n {
 		s.buf = make([]byte, n)
 	}
 	b := s.buf[:n]
 	for s.skip > 0 {
-		got, err := io.ReadFull(s.dec, b[:min(n, s.skip)])
+		got, err := s.decode(b[:min(n, s.skip)])
 		s.skip -= got
 		if err != nil {
 			s.skip = 0
@@ -1391,7 +1452,10 @@ func (s *mp3Stream) Read(dst []float32) (int, error) {
 			return 0, err
 		}
 	}
-	got, err := io.ReadFull(s.dec, b)
+	got, err := s.decode(b)
+	if err == errMP3Damaged {
+		return 0, err
+	}
 	got -= got % 4
 	samples := got / 2
 	for i := range samples {
@@ -1444,12 +1508,12 @@ func (s *mp3Stream) SetPosition(frame int64) error {
 		}
 	}
 	dr := &downloadReader{d: s.dl, pos: off}
-	dec, err := gomp3.NewDecoder(bufio.NewReaderSize(dr, 64<<10))
+	dec, err := newMP3Decoder(dr)
 	if err != nil {
 		return err
 	}
 	dr.rebuffer = s.dl.parent == nil
-	s.dec, s.pos = dec, frame
+	s.dec, s.pos, s.mute = dec, frame, 0
 	// Drop what comes before frame: the preroll, or near the start, all
 	// of it from there.
 	s.skip = int(skip) * 4
