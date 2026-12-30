@@ -105,12 +105,24 @@ func run() {
 	// schedules as audio, where it can.
 	runtime.LockOSThread()
 	audioThread()
+	// How many openings in a row took sound for less than settled, and why
+	// the last did not go on. What they took counts as played: a device
+	// that opens and fails at once, opened again and again, ran through the
+	// song in silence.
+	brief, failure := 0, error(nil)
 	for {
 		for !active() {
 			<-wake
 		}
 		lat := outputLatency()
-		dev, n, err := openOutput(lat.ahead())
+		var dev device
+		n, err := 0, failure
+		if brief < 2 {
+			dev, n, err = openOutput(lat.ahead())
+		} else {
+			brief = 1 // tried once more after the wait
+		}
+		opened := time.Now()
 		rate := sampleRate
 		var hold int64
 		if err != nil {
@@ -141,9 +153,15 @@ func run() {
 			if !ok {
 				break
 			}
-			if err := dev.write(buf); err != nil {
+			if werr := dev.write(buf); werr != nil {
 				// Lost, or a null device trying the real one again.
+				if err == nil && !errors.Is(werr, errMoved) {
+					brief, failure = brief+1, werr
+				}
 				break
+			}
+			if err == nil && brief > 0 && time.Since(opened) > settled {
+				brief = 0
 			}
 			if cd, ok := dev.(clocked); ok {
 				setClock(cd.played())
@@ -159,6 +177,13 @@ func run() {
 		setOpenFormat(Format{}, false)
 	}
 }
+
+// settled is how long a device plays before it counts as one that works.
+const settled = time.Second
+
+// errMoved is of an output that moves on to another device or rate, rather
+// than failed.
+var errMoved = errors.New("audio: the output moved")
 
 var errUnsupported = errors.New("audio: no audio output on this platform")
 
