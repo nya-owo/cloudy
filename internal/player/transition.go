@@ -685,6 +685,13 @@ func (p *Player) smartEnd(at int) bool {
 		sung = sungUntil(p.lyrics)
 	}
 	t, ok := planTransition(e.v, start, known, sung, nextOnAlbum(p.track, &next), p.Position())
+	if m, mp3 := n.s.(*mp3Stream); n.ready() && mp3 && t.skip > 0 && n.info != nil && n.info.Path != "" {
+		// The listener's own, with bytes that are no frame before its first,
+		// is only sought by guess: it starts at 0, where its words fit it.
+		if _, exact := m.frameOf(int64(t.skip.Seconds() * float64(m.rate))); !exact {
+			t.skip = 0
+		}
+	}
 	// Not in yet, the next starts as soon as it is, over what is left of
 	// the end. Set up before the song ending starts to slide to the next
 	// one's tempo, if it does.

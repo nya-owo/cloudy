@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -210,6 +212,35 @@ func TestSmartSkipsTheLead(t *testing.T) {
 		if p.startAt != 0 {
 			t.Fatal("the song after it would start there too")
 		}
+	}
+}
+
+// The listener's own MP3 with bytes that are no frame before its first is only
+// sought by guess, seconds off at a variable bit rate: it starts at 0, where
+// its words fit it.
+func TestSmartStartsAGuessedMP3AtZero(t *testing.T) {
+	b, err := os.ReadFile("testdata/vbr.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "own.mp3")
+	if err := os.WriteFile(path, append(make([]byte, 100), b...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, s, err := openLocal(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := smartPlayer(t, songEnd{quiet: time.Second, end: time.Second, length: 60 * time.Second}, true)
+	p.pre.s.Close()
+	p.pre.s, p.pre.info = s, info
+	p.pre.start, p.pre.startOK = songStart{lead: 1150 * time.Millisecond}, true
+	at(p, 900*time.Millisecond)
+	if p.Current().ID != "2" {
+		t.Fatal("did not go on")
+	}
+	if pos := p.Position(); pos > 500*time.Millisecond {
+		t.Errorf("starts at %v", pos)
 	}
 }
 
