@@ -630,6 +630,7 @@ type tail struct {
 	fade   fader
 	out    *audio.Player
 	s      stream
+	gain   float64 // the track's own, beside the listener's volume
 	closed bool
 }
 
@@ -663,13 +664,14 @@ func (p *Player) crossTo(at int, d, in time.Duration) {
 	a, dk := p.armed, p.deck
 	out, s := p.out, p.stream
 	level, gain := p.fade.detach()
+	own := p.trackGain()
 	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
 	p.fadeInNext = in
 	p.crossNext = &crossing{with: out, frame: dk.frame(a.at), join: a.join, stems: a.in}
 	p.loadAttempt(at, 0, true, 0, 1, 0)
 	// Two songs together may pass full scale where neither does alone.
 	audio.SetSoftClip(true)
-	t := &tail{out: out, s: s}
+	t := &tail{out: out, s: s, gain: own}
 	t.fade.gain = gain
 	t.fade.attach(out, level)
 	p.tail = t
@@ -716,7 +718,7 @@ func (p *Player) skipFades(at int) bool {
 func (p *Player) leave() *tail {
 	p.cutTail()
 	level, gain := p.fade.detach()
-	t := &tail{out: p.out, s: p.stream}
+	t := &tail{out: p.out, s: p.stream, gain: p.trackGain()}
 	t.fade.gain = gain
 	t.fade.attach(t.out, level)
 	p.out, p.stream, p.deck, p.armed = nil, nil, nil, nil
