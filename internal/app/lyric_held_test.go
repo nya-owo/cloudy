@@ -92,8 +92,9 @@ func TestHeldJoined(t *testing.T) {
 	}
 }
 
-// heldShot is the line at pos, with its glow at level.
-func heldShot(l lyrics.Line, pos time.Duration, level float64, motion int) *image.RGBA {
+// heldShot is the line at pos, with its glow at level, the next one at next,
+// 0 for none.
+func heldShot(l lyrics.Line, next, pos time.Duration, level float64, motion int) *image.RGBA {
 	a := &app{settings: settings{GlowLevel: level}, glowColor: style.RGB(255, 236, 222), sweepPosFixed: pos, motion: motion}
 	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
 	tt := ui.NewTester(func() {
@@ -101,9 +102,9 @@ func heldShot(l lyrics.Line, pos time.Duration, level float64, motion int) *imag
 		ui.Current().Root().Style(style.Background(style.RGB(58, 30, 50)))
 		ui.Box().Style(style.Position(style.Absolute), style.Left(24), style.Top(20), style.Width(420), style.Height(60)).Children(func() {
 			if level > 0 {
-				a.lineGlow(l, 0, st)
+				a.lineGlow(l, next, st)
 			}
-			ui.Box().Style(fills).Draw(func(p *ui.Painter, r ui.Rect) { a.paintLineSung(p, r, l, 0, st) })
+			ui.Box().Style(fills).Draw(func(p *ui.Painter, r ui.Rect) { a.paintLineSung(p, r, l, next, st) })
 		})
 	}, 460, 96)
 	return tt.Image()
@@ -117,10 +118,10 @@ func TestHeldAtRestIsTheLine(t *testing.T) {
 		return heldLine(lyrics.Word{Text: "把心事", End: 600 * time.Millisecond}, lyrics.Word{Text: "stay", Start: 600 * time.Millisecond, End: end})
 	}
 	// Both sung long ago: one held, one not.
-	if !bytes.Equal(heldShot(word(3*time.Second), 6*time.Second, 0, motionFull).Pix, heldShot(word(1100*time.Millisecond), 6*time.Second, 0, motionFull).Pix) {
+	if !bytes.Equal(heldShot(word(3*time.Second), 0, 6*time.Second, 0, motionFull).Pix, heldShot(word(1100*time.Millisecond), 0, 6*time.Second, 0, motionFull).Pix) {
 		t.Error("a word held is not back where the line has it")
 	}
-	if bytes.Equal(heldShot(word(3*time.Second), 2800*time.Millisecond, 0, motionFull).Pix, heldShot(word(3*time.Second), 2800*time.Millisecond, 0, motionOff).Pix) {
+	if bytes.Equal(heldShot(word(3*time.Second), 0, 2800*time.Millisecond, 0, motionFull).Pix, heldShot(word(3*time.Second), 0, 2800*time.Millisecond, 0, motionOff).Pix) {
 		t.Error("a word held does not move")
 	}
 }
@@ -141,7 +142,7 @@ func TestHeldFrames(t *testing.T) {
 	} {
 		sheet := image.NewRGBA(image.Rect(0, 0, 460, 96*8))
 		for i := range 8 {
-			img := heldShot(l, time.Duration(500+i*450)*ms, 0.5, motionFull)
+			img := heldShot(l, 0, time.Duration(500+i*450)*ms, 0.5, motionFull)
 			copy(sheet.Pix[i*96*sheet.Stride:], img.Pix)
 		}
 		f, err := os.Create(filepath.Join(dir, fmt.Sprintf("held-%s.png", name)))
@@ -150,5 +151,30 @@ func TestHeldFrames(t *testing.T) {
 		}
 		png.Encode(f, sheet)
 		f.Close()
+	}
+}
+
+// A letter is lit by where the line has it, not by where it is moved to: far
+// along a line, that was tens of pixels off, and a word lit ahead of the
+// singing went dim again as it settled.
+func TestHeldLitInPlace(t *testing.T) {
+	sweepShaderAlways = true
+	defer func() { sweepShaderAlways = false }()
+	ms := time.Millisecond
+	l := heldLine(lyrics.Word{Text: "And we could ", End: 600 * ms}, lyrics.Word{Text: "stay", Start: 600 * ms, End: 3200 * ms})
+	lit := func(pos time.Duration, motion int) int {
+		n, img := 0, heldShot(l, 3500*ms, pos, 0, motion)
+		for i := 0; i < len(img.Pix); i += 4 {
+			if min(img.Pix[i], img.Pix[i+1], img.Pix[i+2]) > 200 {
+				n++
+			}
+		}
+		return n
+	}
+	for _, pos := range []time.Duration{1600 * ms, 2600 * ms, 3000 * ms} {
+		// Larger, the letters are of a few more pixels.
+		if n, still := lit(pos, motionFull), lit(pos, motionOff); n < still || n > still+still/20 {
+			t.Errorf("%d pixels lit at %v, want about the %d of the word at rest", n, pos, still)
+		}
 	}
 }
