@@ -1307,18 +1307,24 @@ func (a *app) timedLines(t timedLines) ui.Element {
 		}
 		return at
 	}))
-	// Looked at again as the next line begins, or the dots before it.
-	tick = ticking(func() time.Duration {
+	// Looked at again as the next line begins, or the dots before it. Whether
+	// one comes is told with when: the song plays on between two readings, and
+	// the last line may begin there.
+	due := func() (time.Duration, bool) {
 		lines, pos := t.lines(), t.pos()
 		cur := lyrics.Index(lines, pos)
+		if cur+1 >= len(lines) || !pl.Playing() {
+			return 0, false
+		}
 		next := lines[cur+1].At - pos
 		if t.dots {
 			if i, from, _ := interludeAfterLine(lines, cur); i >= 0 && pos < from {
 				next = from - pos
 			}
 		}
-		return next + 20*time.Millisecond
-	}, func() bool { return pl.Playing() && lyrics.Index(t.lines(), t.pos())+1 < len(t.lines()) })
+		return next + 20*time.Millisecond, true
+	}
+	tick = ticking(func() time.Duration { d, _ := due(); return d }, func() bool { _, on := due(); return on })
 
 	g := newLyricGlide()
 	var column, content ui.Element
