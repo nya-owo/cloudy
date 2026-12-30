@@ -146,7 +146,10 @@ var sessionAfter = func(d time.Duration, fn func()) {
 }
 
 // restoreSession picks up playback where it was left, paused, once the
-// listener's session is back: the songs they may play depend on it.
+// listener's session is back: the songs they may play depend on it. What
+// they play by then plays on: a song opened with Cloudy with the queue kept
+// around it, as one opened later has (playDropped), and a queue of their
+// choice in place of the one kept.
 func (a *app) restoreSession() {
 	if a.restored {
 		return
@@ -189,7 +192,11 @@ func (a *app) restoreSession() {
 		}
 	}
 	a.savedSession = string(b)
-	if !a.pl.Restore(s) {
+	if a.pl.Current() != nil {
+		if s.Radio != "" || a.openedGen != a.pl.RadioGeneration() || !a.pl.RestoreAround(s) {
+			return
+		}
+	} else if !a.pl.Restore(s) {
 		return
 	}
 	a.loadResume()

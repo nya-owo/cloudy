@@ -370,6 +370,7 @@ type app struct {
 	// The covers the listener chose for their playlists and songs.
 	ownCovers ownCovers
 	opened    *openedFiles // the songs opened with Cloudy, coming in
+	openedGen int          // the queue they began (RadioGeneration), nothing playing before
 
 	restored     bool        // playback picked up where it was left
 	savedSession string      // the session as last kept

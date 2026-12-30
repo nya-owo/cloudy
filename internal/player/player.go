@@ -1506,6 +1506,61 @@ func (p *Player) Session() (Session, bool) {
 // Restore picks up a session where it was left, paused, and loads its
 // track to play at once when asked. An invalid session leaves the player alone.
 func (p *Player) Restore(s Session) bool {
+	if !s.valid() {
+		return false
+	}
+	p.endRadio()
+	p.queue, p.order = s.Queue, s.Order
+	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
+	p.normalizeMode()
+	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
+	return true
+}
+
+// RestoreAround puts a session's queue back around the one playing, which
+// plays on: it is then as if that had been put after the session's track
+// (PlayNext) and skipped to. An invalid session leaves the player alone.
+func (p *Player) RestoreAround(s Session) bool {
+	if !s.valid() || p.track == nil || p.radio != "" {
+		return false
+	}
+	mine := make(map[music.Ref]bool, len(p.queue))
+	for _, t := range p.queue {
+		mine[t.Ref()] = true
+	}
+	var queue []music.Track
+	index := make([]int, len(s.Queue)) // in queue, -1 for one that plays with these
+	for i, t := range s.Queue {
+		index[i] = -1
+		if !mine[t.Ref()] {
+			index[i] = len(queue)
+			queue = append(queue, t)
+		}
+	}
+	first := len(queue)
+	queue = append(queue, p.queue...)
+	var order []int
+	at := 0
+	for i, k := range s.Order {
+		if index[k] >= 0 {
+			order = append(order, index[k])
+		}
+		if i == s.At {
+			at = len(order) + p.at
+			for _, k := range p.order {
+				order = append(order, first+k)
+			}
+		}
+	}
+	p.queue, p.order, p.at = queue, order, at
+	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
+	p.normalizeMode()
+	p.sync()
+	return true
+}
+
+// valid says the order has each track of the queue once, and At is in it.
+func (s *Session) valid() bool {
 	n := len(s.Queue)
 	if n == 0 || len(s.Order) != n || s.At < 0 || s.At >= n {
 		return false
@@ -1517,11 +1572,6 @@ func (p *Player) Restore(s Session) bool {
 		}
 		seen[i] = true
 	}
-	p.endRadio()
-	p.queue, p.order = s.Queue, s.Order
-	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
-	p.normalizeMode()
-	p.loadSkipping(s.At, 0, false, time.Duration(s.Position)*time.Millisecond, 1)
 	return true
 }
 
