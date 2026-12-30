@@ -697,6 +697,10 @@ func (p *Player) AudioOpener() func(context.Context) (Audio, error) {
 	}
 }
 
+// Loads changes whenever a track is loaded, also the same one again, as
+// after its download broke: AudioOpener then opens another download.
+func (p *Player) Loads() int { return p.gen }
+
 // PlayOrder returns the queue's indices in play order, and where the
 // current track is among them, -1 for none.
 func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
@@ -1483,8 +1487,8 @@ func (p *Player) openContext(ctx context.Context, t music.Track, level string) (
 // openFailure is what kept dl's song from opening, the decoder saying err:
 // the download's own failure if it had one. A copy the source vouched for
 // with a checksum that will not open is a bad one, and another host's is
-// asked for; a format this system cannot play is no fault of the copy, and
-// is skipped as before.
+// asked for, also when it ends before its sound; a format this system cannot
+// play is no fault of the copy, and is skipped as before.
 func openFailure(dl *download, err error) error {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
@@ -1492,7 +1496,7 @@ func openFailure(dl *download, err error) error {
 		return dl.err
 	}
 	var unsupported *UnsupportedError
-	if dl.checksum != "" && !errors.As(err, &unsupported) {
+	if dl.checksum != "" && (!errors.As(err, &unsupported) || unsupported.CutShort) {
 		if u, e := url.Parse(dl.url); e == nil {
 			return &corruptStream{host: u.Hostname()}
 		}
