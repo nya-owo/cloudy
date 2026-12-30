@@ -143,6 +143,7 @@ type app struct {
 	naming         nameDialog         // the name of a playlist asked for
 	deleting       deleteDialog       // whether to delete a playlist, asked
 	signingOut     bool               // whether to sign out, asked
+	signOutBusy    bool               // the source is signing out
 	liked          map[music.Ref]bool // the songs the listener likes
 	likeEdits      map[music.Ref]*likeEdit
 	likeNext       time.Time                // earliest next individual song request

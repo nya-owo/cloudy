@@ -76,6 +76,7 @@ func (a *app) loginEnds() <-chan struct{} {
 // signedIn shows what is personal to prof, or to nobody.
 func (a *app) signedIn(prof *music.Account) {
 	a.nextLogin()
+	a.signOutBusy = false
 	a.privKnown, a.privAsked = nil, nil
 	a.recent.invalidate()
 	a.resetPrivateMessages()
@@ -233,13 +234,46 @@ func (a *app) closeLoginSoon(gen int) {
 	}()
 }
 
+// signOut signs out of the account's source, then of Cloudy (signedOut): in
+// that order, so that what is loaded next is nobody's. The source takes as
+// long as its server does, so it is not waited for on the main thread.
 func (a *app) signOut() {
+	if a.signOutBusy {
+		return
+	}
+	a.signOutBusy = true
 	a.login.gen++
-	// First, so that what signedIn(nil) loads is nobody's.
-	if src, err := sources.Of(accountRef("")); err == nil {
-		src.SignOut(context.Background())
+	gen := a.accountGen
+	src, err := sources.Of(accountRef(""))
+	go func() {
+		slow := time.AfterFunc(time.Second, func() {
+			a.post(func() {
+				if a.signOutBusy && gen == a.accountGen {
+					a.say("account", "正在退出登录…")
+				}
+			})
+		})
+		if err == nil {
+			ctx, cancel := sourceContext()
+			src.SignOut(ctx)
+			cancel()
+		}
+		slow.Stop()
+		a.post(func() { a.signedOut(gen) })
+	}()
+}
+
+// signedOut signs out of Cloudy the account of gen, which its source has
+// signed out, unless another took its place since.
+func (a *app) signedOut(gen int) {
+	if gen != a.accountGen {
+		return
 	}
 	a.signedIn(nil)
+	if a.login.open && a.login.pick == accountSource() && !a.signsInAsPlugin(accountSource()) {
+		// The login window is on the source left, and shows its way in.
+		a.openLogin()
+	}
 }
 
 // askSignOut asks before signing out: next to the listener's own page in the
