@@ -22,8 +22,11 @@ func RenameRetrying(from, to string) error {
 }
 
 // heldOpen is whether a rename or a read failed only for another handle on the
-// file: access denied or a sharing violation, on Windows.
+// file: access denied, a sharing violation or a lock on it, on Windows.
 func heldOpen(err error) bool {
-	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
-	return runtime.GOOS == "windows" && (errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation))
+	const (
+		sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+		lockViolation    = syscall.Errno(33) // ERROR_LOCK_VIOLATION
+	)
+	return runtime.GOOS == "windows" && (errors.Is(err, fs.ErrPermission) || errors.Is(err, sharingViolation) || errors.Is(err, lockViolation))
 }

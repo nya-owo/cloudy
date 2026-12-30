@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,4 +123,30 @@ func TestPlaysBrokenReadFromCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	isHalf(t, store.Path(history)+".bad", half)
+}
+
+// Settings that cannot be read as Cloudy starts, as when another program
+// holds the file, stay as they are: the run goes on with the copy, and does
+// not write.
+func TestSettingsUnreadAreNotWritten(t *testing.T) {
+	path := savedSettings(t)
+	dest := store.Path(path)
+	// A directory in its place is there, and is not read, on any system.
+	if err := errors.Join(os.Rename(dest, dest+".away"), os.Mkdir(dest, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettingsFrom(path)
+	if err := errors.Join(os.Remove(dest), os.Rename(dest+".away", dest)); err != nil {
+		t.Fatal(err)
+	}
+	if s.Volume != 0.37 || !s.unread {
+		t.Fatalf("volume %v, unread %v", s.Volume, s.unread)
+	}
+	s.Volume = 0.9
+	if err := s.save(); !errors.Is(err, store.ErrUnread) {
+		t.Fatalf("saved: %v", err)
+	}
+	if s := loadSettingsFrom(path); s.Volume != 0.37 || s.unread {
+		t.Fatalf("the next run: volume %v, unread %v", s.Volume, s.unread)
+	}
 }
