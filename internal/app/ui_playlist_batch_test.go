@@ -570,3 +570,20 @@ func TestMixedSourceBatch(t *testing.T) {
 		t.Fatalf("queue %+v", q)
 	}
 }
+
+// A file of the listener's own goes into the queue, and what cannot is said.
+func TestQueueLocalSongs(t *testing.T) {
+	a := newTestApp()
+	file := fixtureTrack(-5, music.Track{LocalPath: `C:\5.mp3`})
+	gray := fixtureSong(6)
+	gray.Unavailable = true
+	for _, step := range []struct {
+		song music.Track
+		said string
+	}{{file, "已加入 1 首到播放队列"}, {file, "这些歌曲已经在播放队列里"}, {gray, "这些歌曲暂时不能播放"}} {
+		a.addAllToQueue([]music.Track{step.song})
+		if a.toast != step.said || len(a.pl.Queue()) != 1 {
+			t.Fatalf("%q, not %q, with %d queued", a.toast, step.said, len(a.pl.Queue()))
+		}
+	}
+}
