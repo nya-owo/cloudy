@@ -18,12 +18,14 @@ import (
 type downloadState struct {
 	items     []download.Item
 	loaded    bool
+	away      bool // the folder could not be read: again once it can
 	err       string
 	queue     jobQueue[music.Track, songKey]
-	fixed     bool   // the downloads without tags were looked at
-	artDir    string // where covers found in the folder are kept
-	index     string // where the index of downloaded songs is kept
-	pathDraft string // the folder path being typed in the settings
+	left      *leftDownloads // the queue left at the last quit, until it is picked up
+	fixed     bool           // the downloads without tags were looked at
+	artDir    string         // where covers found in the folder are kept
+	index     string         // where the index of downloaded songs is kept
+	pathDraft string         // the folder path being typed in the settings
 	view      queueWindow
 	deletion  downloadDelete
 	confirm   downloadConfirm
