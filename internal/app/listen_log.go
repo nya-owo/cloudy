@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -167,10 +167,13 @@ func readLedger(uid int64) ([]listenEntry, int64) {
 	var meta struct {
 		Since int64 `json:"since"`
 	}
-	if b, err := os.ReadFile(store.Path(filepath.Join(dir, "meta.json"))); err == nil {
-		if err := json.Unmarshal(b, &meta); err != nil || meta.Since < 0 {
-			meta.Since = 0
-		}
+	metaPath := filepath.Join(dir, "meta.json")
+	err = store.ReadJSON(store.Path(metaPath), &meta)
+	if errors.Is(err, store.ErrCorrupt) {
+		err = store.ReadJSON(metaPath, &meta) // the same, for an older Cloudy
+	}
+	if err != nil || meta.Since < 0 {
+		meta.Since = 0
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "week-*.json"))
 	// The rollback copy may have been removed by an older Cloudy.
@@ -905,17 +908,19 @@ func weekRecords(week []listenEntry) ([]store.ListenEntry, []listenEntry) {
 
 func readWeek(path string) []listenEntry {
 	var week []listenEntry
-	if store.Path(path) == path {
-		if store.ReadJSON(path, &week) != nil {
-			return nil
+	if dest := store.Path(path); dest != path {
+		var current []store.ListenEntry
+		err := store.ReadJSON(dest, &current)
+		if !errors.Is(err, store.ErrCorrupt) {
+			for _, e := range current {
+				week = append(week, listenEntry{legacy.Saved(e.Track), e.At, e.Secs, e.Dev, e.DevID, e.Src, e.Told})
+			}
+			return week
 		}
-		return week
+		// The copy for an older Cloudy has the plays of NetEase still.
 	}
-	var current []store.ListenEntry
-	if store.ReadJSON(store.Path(path), &current) == nil {
-		for _, e := range current {
-			week = append(week, listenEntry{legacy.Saved(e.Track), e.At, e.Secs, e.Dev, e.DevID, e.Src, e.Told})
-		}
+	if store.ReadJSON(path, &week) != nil {
+		return nil
 	}
 	return week
 }

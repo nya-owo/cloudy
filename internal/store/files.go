@@ -61,6 +61,9 @@ func Path(path string) string {
 func Save(path string, current, old any) error {
 	dest := Path(path)
 	if dest != path {
+		if err := Keep(dest); err != nil {
+			return err // nor the older copy, which lacks as much
+		}
 		if err := WriteJSON(dest, current); err != nil {
 			return errors.Join(err, WriteJSON(path, old))
 		}

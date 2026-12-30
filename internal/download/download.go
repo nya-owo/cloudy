@@ -83,7 +83,8 @@ type Store struct {
 
 // Load returns the songs the index lists; a missing index is no songs.
 func (s Store) Load() ([]Item, error) {
-	b, err := os.ReadFile(store.Path(s.Path))
+	var b json.RawMessage
+	err := store.ReadJSON(store.Path(s.Path), &b)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}

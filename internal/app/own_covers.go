@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -83,8 +84,13 @@ func (a *app) ownCoverMap() map[string]ownCover {
 		oc.loaded = true
 		oc.m = map[string]ownCover{}
 		if path := a.ownCoversFile(); path != "" {
-			store.ReadJSON(store.Path(path), &oc.m)
-			if store.Path(path) != path {
+			dest := store.Path(path)
+			if errors.Is(store.ReadJSON(dest, &oc.m), store.ErrCorrupt) && dest != path {
+				// The copy for an older Cloudy has the same covers.
+				dest, oc.m = path, map[string]ownCover{}
+				store.ReadJSON(path, &oc.m)
+			}
+			if dest != path {
 				for key, cover := range oc.m {
 					if text, ok := strings.CutPrefix(key, "playlist:"); ok {
 						if ref, err := music.ParseKey(text); err == nil {

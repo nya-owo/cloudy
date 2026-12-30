@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -66,8 +65,8 @@ func (a *app) loadResume() {
 	if err != nil {
 		return
 	}
-	b, err := os.ReadFile(store.Path(path))
-	if err != nil {
+	var b json.RawMessage
+	if store.ReadJSON(store.Path(path), &b) != nil {
 		return
 	}
 	if store.Path(path) == path {

@@ -159,8 +159,8 @@ func (a *app) restoreSession() {
 	if err != nil {
 		return
 	}
-	b, err := os.ReadFile(store.Path(path))
-	if err != nil {
+	var b json.RawMessage
+	if store.ReadJSON(store.Path(path), &b) != nil {
 		return
 	}
 	var s player.Session

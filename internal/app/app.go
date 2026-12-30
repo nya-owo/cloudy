@@ -543,6 +543,9 @@ func Run() error {
 	mygo.App.WhenReady(func() {
 		catchCrashes() // App.Run had them written to the framework's log
 		a.settings = loadSettings()
+		if a.settings.unread {
+			a.toast = "设置文件暂时读不出来，这次改的设置不会保存，重新打开 Cloudy 再试"
+		}
 		if isolatedProfile {
 			a.settings.GlobalKeys = false
 			a.settings.UpdateChecks = false

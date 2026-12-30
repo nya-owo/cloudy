@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -168,17 +169,19 @@ func canSaveTrack(path func() (string, error)) bool {
 
 func readPlayed(path string) []playedSong {
 	var songs []playedSong
-	if store.Path(path) == path {
-		if store.ReadJSON(path, &songs) != nil {
-			return nil
+	if dest := store.Path(path); dest != path {
+		var records []store.HistoryEntry
+		err := store.ReadJSON(dest, &records)
+		if !errors.Is(err, store.ErrCorrupt) {
+			for _, e := range records {
+				songs = append(songs, playedSong{legacy.Saved(e.Track), e.At})
+			}
+			return songs
 		}
-		return songs
+		// The copy for an older Cloudy has the songs of NetEase still.
 	}
-	var records []store.HistoryEntry
-	if store.ReadJSON(store.Path(path), &records) == nil {
-		for _, e := range records {
-			songs = append(songs, playedSong{legacy.Saved(e.Track), e.At})
-		}
+	if store.ReadJSON(path, &songs) != nil {
+		return nil
 	}
 	return songs
 }

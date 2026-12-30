@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -509,6 +510,9 @@ type settings struct {
 	pathErr error  // startup could not locate the profile, unlike deliberately unsaved defaults
 	// loaded is whether they came from a file: the app ran here before.
 	loaded bool
+	// unread is that the file is there and could not be read: these are not
+	// all of the listener's, and are not saved.
+	unread bool
 	// opaque is the desktop asking for opaque surfaces (Windows's
 	// transparency effects off): the glass the app draws itself, the player
 	// bar's, the panes' and the lenses', is solid then. It is not saved:
@@ -721,44 +725,62 @@ func loadSettings() settings {
 	return s
 }
 
-// loadSettingsFrom reads the settings at path, or returns the defaults. A
-// file that does not parse is moved aside to settings.json.bad first, so
-// the next save, of the defaults, does not lose what it held for good.
+// loadSettingsFrom reads the settings at path, or returns the defaults. Of a
+// file that does not parse, a copy goes to settings.json.bad before the next
+// save, and where it is only one setting that is not what it should be, the
+// others are kept. One that cannot be read is left as it is: that run's
+// settings are not saved (store.Keep).
 func loadSettingsFrom(path string) settings {
+	s, err := readSettings(path, store.Path(path))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return s
+	}
+	if store.Path(path) != path {
+		// The copy for an older Cloudy lacks only what it has no words for.
+		if old, oldErr := readSettings(path, path); oldErr == nil {
+			s = old
+		}
+	}
+	s.unread = !errors.Is(err, store.ErrCorrupt)
+	return s
+}
+
+// readSettings reads the settings of path from file: path itself, or its
+// file of now.
+func readSettings(path, file string) (settings, error) {
 	s := defaultSettings()
-	dest := store.Path(path)
-	if b, err := os.ReadFile(dest); err == nil {
-		var loadErr error
-		if dest == path {
-			loadErr = json.Unmarshal(b, &s)
-		} else {
-			v := settingsRecord{settings: &s}
-			loadErr = json.Unmarshal(b, &v)
-			s.LyricShift, s.SceneSong, s.SceneArtist = v.LyricShift, v.SceneSong, v.SceneArtist
-			s.SidebarPlaylistOrder = make(map[int64][]int64)
-			s.otherOrders = v.SidebarPlaylistOrder
-			for user, lists := range v.SidebarPlaylistOrder {
-				if user.Source == music.NetEase {
-					uid := neteaseNum(user.ID)
-					s.SidebarPlaylistOrder[uid] = nil
-					for _, list := range lists {
-						if list.Source == music.NetEase {
-							s.SidebarPlaylistOrder[uid] = append(s.SidebarPlaylistOrder[uid], neteaseNum(list.ID))
-						}
+	var err error
+	if file == path {
+		err = store.ReadJSON(file, &s)
+	} else {
+		v := settingsRecord{settings: &s}
+		err = store.ReadJSON(file, &v)
+		s.LyricShift, s.SceneSong, s.SceneArtist = v.LyricShift, v.SceneSong, v.SceneArtist
+		s.SidebarPlaylistOrder = make(map[int64][]int64)
+		s.otherOrders = v.SidebarPlaylistOrder
+		for user, lists := range v.SidebarPlaylistOrder {
+			if user.Source == music.NetEase {
+				uid := neteaseNum(user.ID)
+				s.SidebarPlaylistOrder[uid] = nil
+				for _, list := range lists {
+					if list.Source == music.NetEase {
+						s.SidebarPlaylistOrder[uid] = append(s.SidebarPlaylistOrder[uid], neteaseNum(list.ID))
 					}
 				}
 			}
 		}
-		if err := loadErr; err != nil {
-			log.Println("settings:", err)
-			os.Rename(dest, dest+".bad")
-			s = defaultSettings()
-		} else {
-			s.loaded = true
-		}
 	}
-	s.path = path
-	return s
+	// JSON is checked whole before any of it is read: an error of another
+	// kind is of one value, and the rest was read.
+	var syntax *json.SyntaxError
+	if errors.Is(err, store.ErrCorrupt) && !errors.As(err, &syntax) {
+		err = nil
+	}
+	if err != nil {
+		s = defaultSettings()
+	}
+	s.path, s.loaded = path, err == nil
+	return s, err
 }
 
 // save keeps the settings where they were loaded from; defaults that were
@@ -792,7 +814,11 @@ func (s settings) save() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(path, b, 0o600); err != nil {
+	err = store.Keep(path)
+	if err == nil {
+		err = writeFileAtomic(path, b, 0o600)
+	}
+	if err != nil {
 		log.Println("settings:", err)
 		return err
 	}

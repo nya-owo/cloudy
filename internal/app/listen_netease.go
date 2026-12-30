@@ -1,9 +1,7 @@
 package app
 
 import (
-	"encoding/json"
 	"log"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -131,7 +129,7 @@ func netWeeksFile(uid int64) (string, error) {
 func readNetWeeks(uid int64) map[int64]netWeek {
 	weeks := map[int64]netWeek{}
 	if path, err := netWeeksFile(uid); err == nil {
-		if b, err := os.ReadFile(store.Path(path)); err == nil && json.Unmarshal(b, &weeks) != nil {
+		if store.ReadJSON(store.Path(path), &weeks) != nil || weeks == nil {
 			weeks = map[int64]netWeek{}
 		}
 	}
