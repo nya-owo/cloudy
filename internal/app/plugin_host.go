@@ -198,6 +198,10 @@ type pluginManager struct {
 	onEvent    func(string, string, json.RawMessage)
 	snapshot   atomic.Value
 	stop       chan struct{}
+	// writes are the settings waiting to be kept; writing says the first is
+	// with its plugin.
+	writes  []pluginWrite
+	writing bool
 	// mainSettled says the main source was settled with the plugins known;
 	// mainSwitching, that its account is being read, after a switch.
 	mainSettled, mainSwitching bool
