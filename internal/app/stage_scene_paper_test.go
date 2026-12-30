@@ -63,3 +63,18 @@ func TestScenePaperMadeOnce(t *testing.T) {
 		t.Errorf("%d pixels of scraps are kept, counted as %d", size, sp.tornSize)
 	}
 }
+
+// A scrap all but faded out is not there, rather than white for a frame.
+func TestScenePaperFadedOutIsNotWhite(t *testing.T) {
+	var sp sceneSprites
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(black)).Draw(func(p *ui.Painter, r ui.Rect) {
+			g := &sceneG{p: p, W: float64(r.W), H: float64(r.H), a: 0.005, sp: &sp}
+			g.in(simT(200, 150), func() { g.torn(300, 200, 0, black.Alpha(0.21)) })
+		})
+	}, 400, 300)
+	tt.Frame()
+	if c := tt.Image().RGBAAt(200, 150); c.R > 8 {
+		t.Errorf("drawn as %v on black", c)
+	}
+}
