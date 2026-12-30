@@ -34,6 +34,23 @@ func watchFolder(dir string, changed, lost func()) (stop func()) {
 	}
 	const mask = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME |
 		windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE
+	// What changed is not read: the folders are read again. Windows writes
+	// here while the goroutine waits, so neither may be on its stack, which
+	// moves: they are made out here for that.
+	buf, ov := make([]byte, 16<<10), new(windows.Overlapped)
+	watch := func() error {
+		*ov = windows.Overlapped{HEvent: got}
+		return windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, mask, nil, ov, 0)
+	}
+	// Changes count from the first call, so it comes before the return: the
+	// caller reads the folder next.
+	if watch() != nil {
+		// Its drive cannot say what changes in it.
+		windows.CloseHandle(got)
+		windows.CloseHandle(quit)
+		windows.CloseHandle(h)
+		return nil
+	}
 	var mu sync.Mutex // quit is open until ended
 	ended := false
 	go func() {
@@ -45,27 +62,21 @@ func watchFolder(dir string, changed, lost func()) (stop func()) {
 			windows.CloseHandle(quit)
 			windows.CloseHandle(h)
 		}()
-		// What changed is not read: the folders are read again.
-		buf := make([]byte, 16<<10)
-		for watched := false; ; watched = true {
-			ov := windows.Overlapped{HEvent: got}
-			if err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), true, mask, nil, &ov, 0); err != nil {
-				// At first, its drive cannot say what changes in it.
-				if watched {
-					lost()
-				}
-				return
-			}
+		for {
 			ev, err := windows.WaitForMultipleObjects([]windows.Handle{got, quit}, false, windows.INFINITE)
 			if err != nil || ev != windows.WAIT_OBJECT_0 {
 				// Stopped: the read is cancelled, and waited for, before
 				// its buffer and handle go.
-				windows.CancelIoEx(h, &ov)
+				windows.CancelIoEx(h, ov)
 				var n uint32
-				windows.GetOverlappedResult(h, &ov, &n, true)
+				windows.GetOverlappedResult(h, ov, &n, true)
 				return
 			}
 			changed()
+			if watch() != nil {
+				lost()
+				return
+			}
 		}
 	}()
 	return func() {
