@@ -95,7 +95,7 @@ func (a *app) signedIn(prof *music.Account) {
 		mainAccountID.Store(nil)
 	}
 	a.togetherSignedIn(prof)
-	a.mineSidebar = mineSidebar{}
+	a.mineSidebar = mineSidebar{view: a.mineSidebar.view} // built once, with the window
 	a.loadMemberships(prof)
 	// Playback picks up where it was left, once the session that lets
 	// the listener play their songs is back.
@@ -106,7 +106,7 @@ func (a *app) signedIn(prof *music.Account) {
 	a.likeEdits, a.redCounts, a.playlistAt = nil, nil, nil
 	a.orderEdits = nil
 	a.likeRevision++
-	a.likeBatches = 0
+	a.likeBatches = nil
 	a.librarySync = librarySync{}
 	a.style = styleState{}
 	a.radar = radarState{open: a.radar.open}
