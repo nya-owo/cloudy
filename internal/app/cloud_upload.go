@@ -226,9 +226,13 @@ func (a *app) finishUpload(err error) {
 	a.redraw()
 }
 
-// uploadReason is why an upload failed, short enough for its row.
+// uploadReason is why an upload failed, short enough for its row: what the
+// source said of it, without the kind of error it is.
 func uploadReason(err error) string {
-	msg := err.Error()
+	msg := refusal(err)
+	if msg == "" {
+		msg = err.Error()
+	}
 	msg = strings.TrimPrefix(msg, "netease: ")
 	if r := []rune(msg); len(r) > 60 {
 		msg = string(r[:60]) + "…"

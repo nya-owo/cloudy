@@ -342,6 +342,19 @@ func TestImportedUploadQueuePausedLater(t *testing.T) {
 	}
 }
 
+// A failure the source explained shows its words alone, not our English for
+// its kind.
+func TestUploadReason(t *testing.T) {
+	for want, err := range map[string]error{
+		"无效的网易云 ID": music.Fail(music.ErrUnavailable, "无效的网易云 ID"),
+		"上传文件失败":    errors.New("netease: 上传文件失败"),
+	} {
+		if got := uploadReason(err); got != want {
+			t.Errorf("uploadReason(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
 // The picker and dropped files accept the same audio types regardless of case.
 func TestCloudUploadExtensions(t *testing.T) {
 	for _, ext := range []string{"MP3", "flac", "m4a", "ogg", "wav", "ape", "aac", "wma"} {
