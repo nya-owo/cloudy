@@ -631,7 +631,7 @@ func (a *app) minePlaylistCard(pl *music.Playlist, mine bool) {
 	})
 	switch {
 	case mine && !pl.Fixed:
-		a.contextMenu(card, false, func() [][]menuAction { return a.playlistMenu(pl) }, a.playlistDetailsHead(ref, pl))
+		a.contextMenu(card, false, func() [][]menuAction { return a.playlistMenu(pl, false) }, a.playlistDetailsHead(ref, pl))
 	case !mine:
 		a.contextMenu(card, false, func() [][]menuAction {
 			return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(ref, *pl) }}, a.shareAction(pl)}}

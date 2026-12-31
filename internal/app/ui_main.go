@@ -488,6 +488,8 @@ func (a *app) escape() func() {
 		return func() { a.setNpFull(false) }
 	case a.nowPlaying:
 		return func() { a.nowPlaying = false }
+	case a.naming.inSide:
+		return a.leaveNaming
 	case a.batch.order && !a.songDrag.moving():
 		return a.cancelBatch
 	case a.pageCommentsOut() && !a.batch.on:

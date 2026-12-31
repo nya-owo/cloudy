@@ -142,6 +142,7 @@ type app struct {
 	accountShut    time.Time   // when a press outside put the account menu away
 	dm             privateMessagesState
 	naming         nameDialog         // the name of a playlist asked for
+	nameInput      ui.Element         // the field of the sidebar it is written in
 	deleting       deleteDialog       // whether to delete a playlist, asked
 	signingOut     bool               // whether to sign out, asked
 	signOutBusy    bool               // the source is signing out

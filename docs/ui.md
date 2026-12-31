@@ -137,6 +137,13 @@ picture to a page, of what it sets, and calm rows after it.
     own, and turns red under the pointer (`danger`).
   - a menu: `menuAction` rows through `a.menuBelow` / `a.openMenu`; a song's
     menu is `songMenuLabeled`.
+  - **Rule** (2026-12-31, the owner): a new playlist is named where it will
+    be, in a row of the sidebar's list (`nameRow`), and one renamed from
+    there on its own row; asked for from elsewhere (a song, 本周, Ctrl+N), in
+    a small dialog with what goes in it (`playlistNameDialog`).
+  - a text field is a `ui.TextInputBase` in the app's own shape (a capsule 40
+    high in a dialog, the row itself in a list), with a soft accent ring
+    while it has the focus; never the framework's own look.
   - a state change to tell the listener: `a.say(what, msg)`, a toast that
     replaces the last one about the same thing.
   - what a control does: its tooltip, not a grey line under it.
