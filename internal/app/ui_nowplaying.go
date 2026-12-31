@@ -1097,7 +1097,7 @@ func (a *app) lyricStyle(pane ui.Rect, h float32, tall bool) linesStyle {
 		// Tall, the flat lyrics have the width of the view under the cover:
 		// set from the left, they left its right half empty. The perspective
 		// ones keep to their arc, which turns about their left ends.
-		center: tall && !set.LyricPerspective, foot: h * 0.5, right: 8}
+		center: tall && !set.LyricPerspective, foot: h * 0.5, right: barLane}
 	if set.LyricPerspective {
 		st.tilt = 2 * clamp01(float32(set.LyricTilt))
 		if a.motion != motionOff {
@@ -1858,6 +1858,7 @@ func (a *app) queuePane() {
 	a.queueRows(queueLook{
 		text: white, head: white.Alpha(0.5), artist: white.Alpha(0.55), time: white.Alpha(0.4),
 		on: white.Alpha(0.12), hover: white.Alpha(0.08), pill: white.Alpha(0.1), dark: a.nowPlaying,
+		bar: func(list ui.Element) { barBeside(list, barLane) },
 	}, 58, 42)
 }
 

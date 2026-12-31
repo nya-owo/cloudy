@@ -229,7 +229,7 @@ func (a *app) historyPage() {
 				if h.scroll == nil {
 					h.scroll = ui.NewScrollState()
 				}
-				ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(44), s.Gap(8)).TrackScroll(h.scroll).Children(func() {
+				ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(36+barLane), s.Gap(8)).TrackScroll(h.scroll).Children(func() {
 					each(func() []string { return h.days }, func(_ int, day *string) {
 						by(func() bool { return *day == h.date }, func(on bool) {
 							pick := func() { a.pickHistoryDay(*day) }

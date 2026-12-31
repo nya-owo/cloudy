@@ -273,6 +273,7 @@ func (a *app) deskFontList(l *live) {
 			key := func(it deskFontItem) string { return it.heading + "/" + it.id + "/" + it.label }
 			list := ui.List(items, key, func(it deskFontItem, _ ui.ListRow) { a.deskFontRowOf(l, it, lamp) })
 			list.RowHeight(deskFontRow).Style(s.Grow(1), s.Padding(4))
+			slimBar(list.Element, 0, 6, 6)
 			ui.Watch(query.Get, func(_, _ string) { list.ScrollTo(0, s.Start) })
 		}, func() {
 			ui.Text("没有找到匹配的字体").Style(s.FontSize(12), s.TextColor(nWhite(0.45)), s.Margin(20, 16))

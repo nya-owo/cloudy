@@ -15,7 +15,8 @@ import (
 type queueLook struct {
 	text, head, artist, time s.Color
 	on, hover, pill          s.Color
-	dark                     bool // its menus go over dark
+	dark                     bool                  // its menus go over dark
+	bar                      func(list ui.Element) // where the bar of its list runs
 }
 
 // A queued is the queue as its rows read it: once for all of them, each time
@@ -143,6 +144,7 @@ func (a *app) queueRows(look queueLook, rowH, coverSize float32) {
 		pl.Reorder(songs, ui.Untrack(func() int { return rows.index(to) }))
 	})
 	list.Style(s.Grow(1), s.MinHeight(0), s.Padding(8, 0, 40, 0), s.Gap(2)).EstimatedRowHeight(rowH)
+	look.bar(list.Element)
 	rows.moving(func(anim ui.Animation) { list.MoveAnimation(anim) })
 	shown := false
 	ui.Watch(func() int { return queue().at }, func(at, _ int) {
@@ -247,6 +249,7 @@ func (a *app) queueButton(color s.Color, size float32) {
 			a.queueRows(queueLook{
 				text: ink.text, head: ink.muted, artist: ink.muted, time: ink.faint,
 				on: pal.accent.Alpha(0.12), hover: ink.hover, pill: ink.hover,
+				bar: func(list ui.Element) { slimBar(list, 8, 0, 12) },
 			}, 52, 38)
 		})
 	})
@@ -263,7 +266,7 @@ func (a *app) queueEmpty(ink paneInk) {
 				nothing()
 				ui.Text("从你的歌单开始播放").Style(s.FontSize(12), s.TextColor(ink.faint))
 			})
-			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 0, 12, 0)).Children(func() {
+			slimBar(ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 0, 12, 0)), 8, 0, 12).Children(func() {
 				a.eachOwnList(func(pl *music.Playlist, name string) {
 					ref := listRef(pl)
 					b := ui.ButtonBase().FocusRing(false).Label("播放歌单 "+name).OnClick(func() { a.loadPlaylist(ref, true) }).

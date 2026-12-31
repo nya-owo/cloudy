@@ -207,7 +207,7 @@ func (a *app) loginColumn(ink paneInk, list []loginSource) {
 		p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + 20, W: 1, H: r.H - 40}, line, 0)
 	}).Children(func() {
 		ui.Text(a.accountsTitle()).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.muted), style.Margin(0, 0, 8, 8))
-		ui.ScrollView().Key("login-source-list").Style(style.Grow(1), style.MinHeight(0), style.Gap(2)).Children(func() {
+		barBeside(ui.ScrollView().Key("login-source-list").Style(style.Grow(1), style.MinHeight(0), style.Gap(2)), 12).Children(func() {
 			a.loginLens(ink, list)
 			next := make(map[string]int, len(list))
 			for i, s := range list {

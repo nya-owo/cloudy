@@ -237,7 +237,7 @@ func (a *app) settingsSidebar() {
 				iconButton(iconX, 11, ink.muted, "清除搜索").Style(square(22)).OnClick(func() { v.query = "" })
 			})
 		})
-		ui.ScrollView().Style(style.Grow(1)).Style(style.MinHeight(0)).Style(style.Gap(2)).Style(style.Margin(0, -6, 0, -6)).Style(style.Padding(0, 6)).Children(func() {
+		barBeside(ui.ScrollView().Style(style.Grow(1)).Style(style.MinHeight(0)).Style(style.Gap(2)).Style(style.Margin(0, 0, 0, -6)).Style(style.Padding(0, 0, 0, 6)), 12).Children(func() {
 			by(func() [4]string {
 				name := "-"
 				if a.profile != nil {

@@ -472,7 +472,7 @@ func (a *app) menuPage(sub *menuAction, winH float32, ink paneInk) {
 			ui.DynamicOn(m.query.Get, func(q string) { a.menuGroups(matching(groups, q), slot, ink) })
 		}
 		if menuRows(groups) > room {
-			ui.ScrollView().Style(s.MaxHeight(room), s.Gap(1)).Children(list)
+			slimBar(ui.ScrollView().Style(s.MaxHeight(room), s.Gap(1)), 6, 6, 6).Children(list)
 		} else {
 			list()
 		}

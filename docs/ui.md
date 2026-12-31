@@ -157,6 +157,12 @@ picture to a page, of what it sets, and calm rows after it.
   - a color: `a.colorPicker`, for the accent and for desktop lyrics.
   - a state change to tell the listener: `a.say(what, msg)`, a toast that
     replaces the last one about the same thing.
+  - **Rule** (2026-12-31, the owner): a scroll bar never lies over what it
+    scrolls. A bar takes `barLane` (12) at its edge, over the content, so
+    whatever scrolls keeps that clear: `barBeside` runs it in the margin of
+    what holds the list, the rows where they were, and `slimBar` is the
+    thinner one of small panes (menus, the queue), clear of their round
+    corners (`scroll_lane.go`, `TestScrollBarsKeepOffRows`).
   - what a control does: its tooltip, not a grey line under it.
   - a list loaded a page at a time ends in `a.pageFoot`; an empty or failed
     page in `a.empty` / `a.centered`.
