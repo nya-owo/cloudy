@@ -720,9 +720,14 @@ var navPillInk = s.LightDark(pal.accent.Alpha(0.12), pal.accent.Alpha(0.16))
 
 // navPill is that pill, which slides from the page chosen before.
 func (a *app) navPill() {
-	pill := ui.Box().PassThrough(true).Style(fills, s.Radius(8), s.Background(navPillInk))
+	a.navSlides(ui.Box().PassThrough(true).Style(fills, s.Radius(8), s.Background(navPillInk)), navPillMatch{})
+}
+
+// navSlides has pill, behind the row chosen in a list, come from the row
+// chosen before, whose pill had the same match.
+func (a *app) navSlides(pill ui.Element, match any) {
 	if a.motion == motionFull {
-		pill.Style(ui.Animate(&ui.Transition{Animation: navMotion(a.motion), Position: true, Size: true, Match: navPillMatch{}}))
+		pill.Style(ui.Animate(&ui.Transition{Animation: navMotion(a.motion), Position: true, Size: true, Match: match}))
 	}
 }
 
