@@ -150,11 +150,21 @@ func (a *app) deskSample(look deskLook) {
 		return
 	}
 	ui.Column().Style(style.Padding(9, 22), style.Gap(2), style.Align(style.Center)).Children(func() {
-		ui.Row().Children(func() {
-			edged(sampleSung, size, 700, look.sung, look.edge)
-			edged(sampleRest, size, 700, rest, look.edge)
+		ui.Row().Style(style.Gap(14), style.Align(style.Center)).Children(func() {
+			ui.Row().Children(func() {
+				edged(sampleSung, size, 700, look.sung, look.edge)
+				edged(sampleRest, size, 700, rest, look.edge)
+			})
+			if s.DeskSplit {
+				edged("Turn the evening wind down", 12, 500, look.second, look.edge)
+			}
 		})
-		edged("Turn the evening wind down", 12, 500, look.second, look.edge)
+		if !s.DeskSplit {
+			edged("Turn the evening wind down", 12, 500, look.second, look.edge)
+		}
+		if s.DeskNextTrans {
+			edged("And the street lamps sing first", 11, 500, look.second, look.edge)
+		}
 	})
 }
 
@@ -162,7 +172,7 @@ func (a *app) deskSample(look deskLook) {
 func (a *app) lyricPicture(k *settingsKit) {
 	ink, s, sv := k.ink, &a.settings, &a.settingsView
 	by(func() string {
-		return fmt.Sprint(s.DeskStyle, s.DeskScale, s.DeskWords, s.DeskVertical, s.TaskbarLyricsSide, s.TaskbarLyricsSpot, a.pal.dark, a.pal.accent)
+		return fmt.Sprint(s.DeskStyle, s.DeskScale, s.DeskWords, s.DeskVertical, s.DeskSplit, s.DeskNextTrans, s.TaskbarLyricsSide, s.TaskbarLyricsSpot, a.pal.dark, a.pal.accent)
 	}, func(string) {
 		windows := runtime.GOOS == "windows"
 		place := func(at lyricPlace, label string, radius float32) ui.Element {
@@ -372,6 +382,8 @@ func (a *app) deskLyricRows(k *settingsKit) {
 	all := []onOff{
 		{"desk-lock", "锁定", "锁定桌面歌词", "鼠标穿过歌词，不挡住下面的内容", &s.DeskLock, a.applyDeskLyrics},
 		{"desk-vertical", "竖排", "竖排桌面歌词", "歌词竖着排列，一字一行，翻译在左侧", &vertical, func() { a.setDeskVertical(vertical) }},
+		{"desk-split", "左右分离", "桌面歌词左右分离", "横排时译文显示在原文右侧，长句各自收好；竖排不受影响", &s.DeskSplit, a.fitDeskSize},
+		{"desk-next-trans", "有译文时预告下一句", "桌面歌词有译文时也预告下一句", "左右分离时自动预告；上下排列时打开它，有翻译也预告下一句", &s.DeskNextTrans, a.fitDeskSize},
 		{"desk-words", "整行亮起", "桌面歌词整行亮起", "打开后当前这一句整句一起亮起；关闭时唱到哪里亮到哪里（逐字）", &whole, func() { s.DeskWords = !whole }},
 		{"desk-hide-stopped", "停止播放时隐藏", "停止播放时隐藏桌面歌词", "暂停或停止后自动隐藏，继续播放时再出现", &s.DeskHideStopped, nil},
 	}

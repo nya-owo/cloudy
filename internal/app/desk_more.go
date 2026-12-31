@@ -293,12 +293,20 @@ func (a *app) deskMoreView() {
 				}
 			}
 			nGroup("外语歌词", func() {
-				a.deskToggle("意译", note("中文翻译，显示在原文下方（竖排在左侧）", "翻译", func(l lyrics.Line) bool { return l.Translation != "" }), &st.DeskTrans, true)
+				a.deskToggle("意译", note("中文翻译，显示在原文下方，左右分离时在右侧（竖排在左侧）", "翻译", func(l lyrics.Line) bool { return l.Translation != "" }), &st.DeskTrans, true)
 				nRule()
 				a.deskToggle("音译", note("按读音标在原文上方（竖排在右侧），可与意译同时显示", "音译", func(l lyrics.Line) bool { return l.Roman != "" }), &st.DeskRoman, true)
+				ui.Show(from(l, func() bool { return !st.DeskVertical && st.DeskTrans }), func() {
+					nRule()
+					a.deskToggle("左右分离", says("横排时译文显示在原文右侧，长句各自收好"), &st.DeskSplit, true)
+				})
 			})
 			nGroup("显示", func() {
-				a.deskToggle("下一句", says("没有翻译时在下方预告下一句"), &st.DeskNext, false)
+				a.deskToggle("下一句", says("没有翻译时在下方预告下一句；左右分离时译文下方也预告"), &st.DeskNext, false)
+				ui.Show(from(l, func() bool { return st.DeskNext && !st.DeskVertical && !st.DeskSplit }), func() {
+					nRule()
+					a.deskToggle("有译文时也预告下一句", says("译文在下方时，下一句显示在译文下面"), &st.DeskNextTrans, true)
+				})
 				nRule()
 				a.deskToggleNot("整行亮起", says("当前这一句整句一起亮起；关闭时唱到哪里亮到哪里"), &st.DeskWords)
 				nRule()

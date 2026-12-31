@@ -102,6 +102,7 @@ func (a *app) applyDeskLyrics() {
 		a.desk.vertical = s.DeskVertical
 		// What the window lays out, the characters fly to: none yet.
 		a.deskStood, a.deskLineAt, a.desk.bodyAt = nil, ui.Rect{}, ui.Rect{}
+		a.desk.swap = deskSwap{} // nothing of a window before goes on showing
 		a.deskWin = a.floatWindow(" 桌面歌词", x, y, w, h, ui.View(a.deskView), func() {
 			s.DeskLyrics = false
 			a.applyDeskLyrics()

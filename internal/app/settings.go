@@ -265,11 +265,15 @@ type settings struct {
 	DeskHideStopped bool `json:"deskHideStopped,omitempty"`
 	// DeskTrans shows a line's translation under it on the desktop, and
 	// DeskRoman how it reads in Latin letters (音译), both at once if both
-	// are on.
-	// DeskNext shows the line that follows when neither is shown.
-	DeskTrans bool `json:"deskTrans"`
-	DeskRoman bool `json:"deskRoman,omitempty"`
-	DeskNext  bool `json:"deskNext"`
+	// are on. DeskSplit puts the translation to the right of the line
+	// instead, lying.
+	// DeskNext shows the line that follows when neither is shown;
+	// DeskNextTrans shows it under the translation too (#783).
+	DeskTrans     bool `json:"deskTrans"`
+	DeskRoman     bool `json:"deskRoman,omitempty"`
+	DeskNext      bool `json:"deskNext"`
+	DeskSplit     bool `json:"deskSplit,omitempty"`
+	DeskNextTrans bool `json:"deskNextTrans,omitempty"`
 	// DeskColor is the color the desktop lyrics light in: "" for the
 	// cover's, "accent" for the app's, else one of deskColors.
 	DeskColor string `json:"deskColor,omitempty"`

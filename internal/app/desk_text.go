@@ -41,7 +41,12 @@ func (a *app) deskShape(m deskMain) *ui.TextLayout {
 // deskShapeUnder lays out a line that is not the one sung, cut short with an
 // ellipsis if it is longer than the room.
 func (a *app) deskShapeUnder(text string, size float32) *ui.TextLayout {
-	return ui.ShapeText(text, s.Of(a.deskFont(size, 700), s.SingleLine(true), s.Ellipsis("…")), deskRoom)
+	return a.deskShapeUnderRoom(text, size, deskRoom)
+}
+
+// deskShapeUnderRoom is deskShapeUnder for a line that has room to fit in.
+func (a *app) deskShapeUnderRoom(text string, size, room float32) *ui.TextLayout {
+	return ui.ShapeText(text, s.Of(a.deskFont(size, 700), s.SingleLine(true), s.Ellipsis("…")), room)
 }
 
 // A deskSung is how far along a line the singing is, -1 before its first

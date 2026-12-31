@@ -72,6 +72,17 @@ type deskMain struct {
 	// reading is how the line reads (音译), over it lying, to its right
 	// standing.
 	reading string
+	// room is how wide the line may be lying: deskRoom, or narrower with
+	// its translation beside it (DeskSplit, #783).
+	room float32
+}
+
+// roomWidth is how wide m may be lying.
+func (m deskMain) roomWidth() float32 {
+	if m.room > 0 {
+		return m.room
+	}
+	return deskRoom
 }
 
 const (
@@ -83,21 +94,22 @@ const (
 	deskShrink = 0.72
 )
 
-// deskLines returns the line the desktop lyrics show large, and the one
-// under it, if any: what follows it, or says it in Chinese.
-func (a *app) deskLines() (main deskMain, next string) {
+// deskLines returns the line the desktop lyrics show large, its translation
+// if it shows, and the line under it, if any: what follows it, or says it
+// in Chinese.
+func (a *app) deskLines() (main deskMain, trans, next string) {
 	scale := float32(1)
 	if a.settings.DeskScale > 0 {
 		scale = float32(a.settings.DeskScale)
 	}
 	tr := a.pl.Current()
 	if tr == nil {
-		return deskMain{text: mygo.App.Name(), size: 30 * scale}, ""
+		return deskMain{text: mygo.App.Name(), size: 30 * scale}, "", ""
 	}
 	lines, _ := a.shownLyrics()
 	cur := lyrics.Index(lines, a.lyricPos())
 	if len(lines) == 0 || cur < 0 {
-		return deskMain{text: tr.Name, size: 30 * scale}, ""
+		return deskMain{text: tr.Name, size: 30 * scale}, "", ""
 	}
 	l := &lines[cur]
 	s := &a.settings
@@ -107,18 +119,20 @@ func (a *app) deskLines() (main deskMain, next string) {
 		// sung: it lights whole, as in Now Playing (npLine).
 		main.words = nil
 	}
-	var subs []string
 	if s.DeskTrans && l.Translation != "" {
-		subs = append(subs, l.Translation)
+		trans = l.Translation
 	}
 	if s.DeskRoman && l.Roman != "" {
 		main.reading = l.Roman
 	}
-	if len(subs) == 0 && s.DeskNext && cur+1 < len(lines) {
-		subs = append(subs, lines[cur+1].Text)
+	nextShows := trans == ""
+	if !nextShows && !s.DeskVertical {
+		// Lying, there is room under the line: the translation moved
+		// beside it, or the listener asked for the next line anyway (#783).
+		nextShows = s.DeskNextTrans || s.DeskSplit
 	}
-	if len(subs) > 0 {
-		next = subs[0]
+	if s.DeskNext && cur+1 < len(lines) && nextShows {
+		next = lines[cur+1].Text
 	}
 	if s.DeskVertical {
 		// Standing, too tall for its column, it slides up it as it is sung.
@@ -127,10 +141,36 @@ func (a *app) deskLines() (main deskMain, next string) {
 			tall += p.h
 		}
 		main.scroll = tall > a.deskStandRoom()
-		return main, next
+		return main, trans, next
+	}
+	if s.DeskSplit && trans != "" {
+		// Lying with its translation beside it, the line has the room left
+		// of it, and slides if it does not fit that (#783).
+		main.room = a.deskSplitMainRoom(trans, scale)
+		main.scroll = a.deskShape(main).Width > main.room
+		return main, trans, next
 	}
 	main.size, main.scroll = a.deskFit(main)
-	return main, next
+	return main, trans, next
+}
+
+// deskSplitGap is between the line and its translation when they lie side by
+// side (#783).
+const deskSplitGap = 18
+
+// deskSplitTransRoom is the most room a translation takes beside the line:
+// enough for a few words of Chinese, and the line keeps the rest.
+const deskSplitTransRoom = deskRoom * 0.42
+
+// deskSplitMainRoom is how wide the line may be with trans lying to its
+// right: the room less the translation's, and less the gap between them.
+func (a *app) deskSplitMainRoom(trans string, scale float32) float32 {
+	if trans == "" {
+		return deskRoom
+	}
+	size := a.deskNextSizeRoom(trans, 19*scale, deskSplitTransRoom)
+	ink := a.deskShapeUnderRoom(trans, size, deskSplitTransRoom)
+	return max(deskRoom*0.4, deskRoom-deskSplitGap-ink.Width)
 }
 
 // deskReadingSize is the size of the line's reading, of its size as
@@ -150,14 +190,19 @@ func (a *app) deskFit(m deskMain) (float32, bool) {
 // large as it is, or smaller, down to deskShrink of that, to fit. Longer
 // still, it ends in an ellipsis.
 func (a *app) deskNextSize(text string, size float32) float32 {
-	if text == "" {
+	return a.deskNextSizeRoom(text, size, deskRoom)
+}
+
+// deskNextSizeRoom is deskNextSize for a line that has room to fit in.
+func (a *app) deskNextSizeRoom(text string, size, room float32) float32 {
+	if text == "" || room <= 0 {
 		return size
 	}
 	w := ui.ShapeText(text, a.deskFont(size, 700), 0).Width
-	if w <= deskRoom {
+	if w <= room {
 		return size
 	}
-	return max(size*deskRoom/w*0.98, size*deskShrink)
+	return max(size*room/w*0.98, size*deskShrink)
 }
 
 // deskFlyShown says how much of the lyrics' window's text shows while they
@@ -196,7 +241,7 @@ func (a *app) startDeskFly(opening bool, desk mygo.Rectangle) bool {
 		from.W == 0 || a.deskFly.win != nil || a.morph.win != nil {
 		return false
 	}
-	main, _ := a.deskLines()
+	main, trans, _ := a.deskLines()
 	if strings.TrimSpace(main.text) == "" {
 		return false
 	}
@@ -215,12 +260,26 @@ func (a *app) startDeskFly(opening bool, desk mygo.Rectangle) bool {
 	at := a.deskLineAt
 	if opening || at.W == 0 {
 		ink := a.deskShape(main)
-		w, h := min(ink.Width, deskRoom), ink.Height
+		w, h := min(ink.Width, main.roomWidth()), ink.Height
 		pad := float32(0)
 		if a.deskLookOf(a.settings.DeskStyle).pill.A > 0 {
 			pad = 10
 		}
-		at = ui.Rect{X: (deskW - w) / 2, Y: a.deskBodyTop() + pad, W: w, H: h}
+		x := (deskW - w) / 2
+		if a.settings.DeskSplit && trans != "" {
+			// The line is the left of the pair, not the middle of the
+			// window: where the pair lines up, less the translation.
+			scale := float32(1)
+			if a.settings.DeskScale > 0 {
+				scale = float32(a.settings.DeskScale)
+			}
+			size := a.deskNextSizeRoom(trans, 19*scale, deskSplitTransRoom)
+			tr := a.deskShapeUnderRoom(trans, size, deskSplitTransRoom)
+			k := a.deskAlign()
+			by := float32(deskSideRoom) + float32(deskW-2*deskSideRoom)*k + pad*(1-2*k)
+			x = by - k*(w+deskSplitGap+tr.Width)
+		}
+		at = ui.Rect{X: x, Y: a.deskBodyTop() + pad, W: w, H: h}
 	}
 	line := ui.Rect{X: float32(desk.X) + at.X, Y: float32(desk.Y) + at.Y, W: at.W, H: at.H}
 	// Room for a character turned or swelling where it lands.
@@ -405,7 +464,7 @@ func (a *app) paintDeskRipple(p winPainter, f *deskFlight, gone, total time.Dura
 // for the edge. Spaces go with the character before them, and what the
 // lyrics' window cuts off is left out.
 func deskGlyphs(ink *ui.TextLayout, m deskMain) []ui.Rect {
-	limit := min(ink.Width, deskRoom)
+	limit := min(ink.Width, m.roomWidth())
 	runes := []rune(m.shaped())
 	var out []ui.Rect
 	for at := 0; at < len(runes); {

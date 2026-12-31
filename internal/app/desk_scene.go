@@ -85,7 +85,7 @@ func (a *app) layDesk(now time.Time) time.Duration {
 		scale = float32(st.DeskScale)
 	}
 	look := a.deskLookOf(st.DeskStyle)
-	main, next := a.deskLines()
+	main, trans, next := a.deskLines()
 	slide := func(sung, run, room float32) float32 {
 		off, moving := a.slideTo(&a.deskSlider, now, main.text, sung-room*deskScrollLead, run, room)
 		if moving || !a.desk.gpuKnown {
@@ -111,7 +111,7 @@ func (a *app) layDesk(now time.Time) time.Duration {
 		if look.pill.A > 0 {
 			padX, padY = 10, 16
 		}
-		t := a.deskStand(main, next, pos, look, 19*scale, slide)
+		t := a.deskStand(main, trans, next, pos, look, 19*scale, slide)
 		sc.body = ui.Rect{X: (deskVW-t.w)/2 - padX, Y: top, W: t.w + 2*padX, H: t.h + 2*padY}
 		t.move((deskVW-t.w)/2, top+padY)
 		// Where each character of the line sung stands, for those flying to
@@ -126,7 +126,7 @@ func (a *app) layDesk(now time.Time) time.Duration {
 		// a longer line grows away from it, not past it (#173).
 		k := a.deskAlign()
 		by := deskSideRoom + (deskW-2*deskSideRoom)*k + padX*(1-2*k)
-		t := a.deskLie(main, next, pos, look, scale, k, slide)
+		t := a.deskLie(main, trans, next, pos, look, scale, k, slide)
 		sc.body = ui.Rect{X: by - k*t.w - padX, Y: top, W: t.w + 2*padX, H: t.h + 2*padY}
 		t.move(by, top+padY)
 		sc.now = t
@@ -137,7 +137,7 @@ func (a *app) layDesk(now time.Time) time.Duration {
 		}
 		// The line changing: the new one rising in as the one before goes
 		// up and out, over it (#173).
-		in, out, swapping := a.deskSwapping(now, main, next, a.deskFly.win != nil || sc.shown < 1)
+		in, out, swapping := a.deskSwapping(now, main, trans, next, a.deskFly.win != nil || sc.shown < 1)
 		if swapping {
 			soon(0)
 		}
@@ -147,7 +147,7 @@ func (a *app) layDesk(now time.Time) time.Duration {
 			// Lit whole, as it was by its end, and held as far as it had
 			// slid when the next line came: it leaves from where it was
 			// rather than jumping back to its start, cut short (#357).
-			sc.was = a.deskLie(sw.old, sw.oldNext, sw.old.end+time.Minute, look, scale, k,
+			sc.was = a.deskLie(sw.old, sw.oldTrans, sw.oldNext, sw.old.end+time.Minute, look, scale, k,
 				func(_, run, _ float32) float32 { return min(max(sw.oldOff, 0), run) })
 			sc.was.move(by, top+padY)
 		} else {
@@ -167,10 +167,11 @@ func (a *app) layDesk(now time.Time) time.Duration {
 }
 
 // deskLie lays the line m out lying, sung at pos, with how it reads over it
-// and next under it, at the size the listener set (scale), from 0 down. The
-// lines line up at 0 across, k of each to its left. slide returns how far a
-// line too long for the room has slid, given how far along it the singing is.
-func (a *app) deskLie(m deskMain, next string, pos time.Duration, look deskLook, scale, k float32, slide func(sung, run, room float32) float32) deskText {
+// and its translation beside it or next under it, at the size the listener
+// set (scale), from 0 down. The lines line up at 0 across, k of each to its
+// left. slide returns how far a line too long for the room has slid, given
+// how far along it the singing is.
+func (a *app) deskLie(m deskMain, trans, next string, pos time.Duration, look deskLook, scale, k float32, slide func(sung, run, room float32) float32) deskText {
 	t := deskText{look: look, main: m, ink: a.deskShape(m)}
 	row := func(w, h float32) ui.Rect {
 		if t.h > 0 {
@@ -190,7 +191,27 @@ func (a *app) deskLie(m deskMain, next string, pos time.Duration, look deskLook,
 		t.by = append(t.by, deskUnder{ink: ink, x: r.X, y: r.Y, size: size})
 	}
 	under(m.reading, deskReadingSize*scale)
-	t.at = row(min(t.ink.Width, deskRoom), t.ink.Height)
+	if a.settings.DeskSplit && !a.settings.DeskVertical && trans != "" {
+		// The line and its translation side by side, across the window
+		// (#783): the line keeps the room left of the translation, and the
+		// translation is centred against it.
+		size := a.deskNextSizeRoom(trans, 19*scale, deskSplitTransRoom)
+		ink := a.deskShapeUnderRoom(trans, size, deskSplitTransRoom)
+		mainW := min(t.ink.Width, a.deskSplitMainRoom(trans, scale))
+		group := mainW + deskSplitGap + ink.Width
+		if t.h > 0 {
+			t.h += deskLineGap
+		}
+		top := t.h
+		t.at = ui.Rect{X: -k * group, Y: top, W: mainW, H: t.ink.Height}
+		t.by = append(t.by, deskUnder{ink: ink, x: t.at.X + mainW + deskSplitGap, y: top + (t.ink.Height-ink.Height)/2, size: size})
+		t.w = max(t.w, group)
+		t.h = max(t.h, top+max(t.ink.Height, ink.Height))
+		t.main.room = mainW
+	} else {
+		t.at = row(min(t.ink.Width, deskRoom), t.ink.Height)
+		under(trans, 19*scale)
+	}
 	under(next, 19*scale)
 	sung := deskSung{}
 	switch {
@@ -203,20 +224,20 @@ func (a *app) deskLie(m deskMain, next string, pos time.Duration, look deskLook,
 		t.sung = &sung
 	}
 	if m.scroll {
-		t.run = max(0, t.ink.Width-deskRoom)
-		t.off = slide(sung.at, t.run, deskRoom)
+		t.run = max(0, t.ink.Width-t.at.W)
+		t.off = slide(sung.at, t.run, t.at.W)
 	}
 	return t
 }
 
 // deskStand lays the line m out standing, sung at pos: character under
-// character, on the right, in columns from the right if it is long, with next
-// or its translation, at nextSize, to its left, and how it reads to its right.
-// Too tall for its column, it slides up it as it is sung, at its own size: as
-// the line lying slides across, the word sung kept a little above the middle.
-// Standing, a long line was made smaller and set in more columns (1.3.10
-// test.2), where the listener wanted it to scroll.
-func (a *app) deskStand(m deskMain, next string, pos time.Duration, look deskLook, nextSize float32, slide func(sung, run, room float32) float32) deskText {
+// character, on the right, in columns from the right if it is long, with its
+// translation or next, at nextSize, to its left, and how it reads to its
+// right. Too tall for its column, it slides up it as it is sung, at its own
+// size: as the line lying slides across, the word sung kept a little above
+// the middle. Standing, a long line was made smaller and set in more columns
+// (1.3.10 test.2), where the listener wanted it to scroll.
+func (a *app) deskStand(m deskMain, trans, next string, pos time.Duration, look deskLook, nextSize float32, slide func(sung, run, room float32) float32) deskText {
 	t := deskText{look: look, main: m, lit: -1}
 	room := a.deskStandRoom()
 	stand := func(chars []rune, size float32, weight int) (stood []deskStood, at ui.Rect) {
@@ -246,6 +267,7 @@ func (a *app) deskStand(m deskMain, next string, pos time.Duration, look deskLoo
 			t.standBy = append(t.standBy, stood...)
 		}
 	}
+	by(trans, nextSize)
 	by(next, nextSize)
 	var chars []rune
 	chars, t.colors = a.deskChars(m, look, pos)
