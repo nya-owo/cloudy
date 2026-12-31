@@ -203,7 +203,7 @@ func (a *app) recommendedPlaylists() {
 		case k.note != "":
 			ui.Row().Style(s.Gap(14), s.Padding(18, 0), s.Align(s.Center)).Children(func() {
 				ui.Text(k.note).Style(s.FontSize(13), s.TextColor(pal.muted))
-				ui.Button("重新加载").OnClick(func() {
+				a.retryButton("重新加载", func() {
 					a.filteredPlaylists[k.filter] = nil
 					a.loadPlaylistFilter(k.filter)
 				})

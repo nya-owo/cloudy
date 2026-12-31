@@ -268,7 +268,7 @@ func (a *app) historyNothing(msg string, retry func()) {
 		width := now(func() float32 { return a.wc.Size().Get().Width - 2*pagePad })
 		ui.Text(msg).Style(s.FontSize(13), s.TextColor(pal.muted), s.TextAlign(s.Center), s.Width(width))
 		if retry != nil {
-			ui.Button("重试").OnClick(retry)
+			a.retryButton("重试", retry).Style(s.AlignSelf(s.Center))
 		}
 	})
 }

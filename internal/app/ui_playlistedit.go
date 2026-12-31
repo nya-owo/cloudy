@@ -603,8 +603,7 @@ func (a *app) playlistNameDialog() {
 				ui.Row().Style(s.Padding(0, 28), s.Gap(18), s.Align(s.Center)).Children(func() {
 					a.nameCover(d, ink)
 					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(6)).Children(func() {
-						ui.Row().Style(s.Height(40), s.PaddingX(16), s.Radius(999), s.Align(s.Center), s.Background(ink.hover), s.BorderWidth(1), s.BorderColor(ink.line),
-							s.FocusWithin(s.Shadow(s.BoxShadow{Spread: 3, Color: pal.accent.Alpha(0.25)}), s.BorderColor(pal.accent.Alpha(0.6)))).Children(func() {
+						fieldPill(ink).Children(func() {
 							a.nameField(d).Style(s.FontSize(15))
 						})
 						when(func() bool { return songs != "" || d.err() != "" }, func() {

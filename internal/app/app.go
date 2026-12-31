@@ -292,6 +292,7 @@ type app struct {
 	npScrub          scrubState
 	glowColor        s.Color       // the color of Now Playing's glow, from the cover's
 	menu             paneMenu      // the menu open, if one is (ui_pane.go)
+	asking           asking        // what a job asks before it goes on (ask.go)
 	menuPressed      bool          // a right click has its menu already
 	barBox           ui.Element    // the player bar, which Now Playing grows from
 	barSpot, npSpot  flightSpot    // what stays as it grows, in the bar and in the view

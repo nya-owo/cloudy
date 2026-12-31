@@ -119,7 +119,9 @@ picture to a page, of what it sets, and calm rows after it.
     (`headFitting.bareGap`);
   - comments: `drawComments`, the one drawer, over Now Playing and the pages;
   - a dialog's buttons: `dialogFooter` with `primaryButton` (accent),
-    `dangerButton` (red) or plain `ui.Button`;
+    `dangerButton` (red) or `settingButton` for the plain one;
+  - something to try again: `a.retryButton`, the arrow and the words in a
+    `settingButton`, on every page and at the end of a list;
   - a choice among a few: `a.segmented` / `segmentedControl`, or
     `segmentedIcons` for icons (the capsule turns to a liquid lens as it
     slides). **Rule** (2026-11-28): there is one segmented control. Its
@@ -143,7 +145,16 @@ picture to a page, of what it sets, and calm rows after it.
     a small dialog with what goes in it (`playlistNameDialog`).
   - a text field is a `ui.TextInputBase` in the app's own shape (a capsule 40
     high in a dialog, the row itself in a list), with a soft accent ring
-    while it has the focus; never the framework's own look.
+    while it has the focus; never the framework's own look. `fieldPill` is
+    the capsule, `fieldBox` the same with corners of its own, for several
+    lines.
+  - a question that has to be answered: `a.confirm` from a goroutine, which
+    waits, or `a.askNow`; a dialog of ours, never the system's message box.
+    What loses something is a `dangerButton`.
+  - the menu of a text field or of words that select comes from the
+    framework through `a.textMenu` and is drawn as our own menus are; never
+    the system's.
+  - a color: `a.colorPicker`, for the accent and for desktop lyrics.
   - a state change to tell the listener: `a.say(what, msg)`, a toast that
     replaces the last one about the same thing.
   - what a control does: its tooltip, not a grey line under it.

@@ -470,7 +470,10 @@ func (a *app) cookieLogin(panel ui.Element) {
 	panel.Style(s.Align(s.Stretch))
 	ui.Text("Cookie 登录").Style(s.FontSize(20), s.FontWeight(700), s.TextAlign(s.Center))
 	ui.Text("在浏览器登录 music.163.com，从开发者工具复制 Cookie 里的 MUSIC_U，粘贴到下面").Style(s.FontSize(12.5), s.TextColor(p.muted), s.LineHeight(1.45), s.TextAlign(s.Center), s.Margin(0, 0, 12, 0))
-	ui.TextInput(a.typed(func() *string { return &l.cookieText })).Password(true).Placeholder("MUSIC_U=… 或整段 Cookie").OnSubmit(a.importCookie).Key("cookie").Label("Cookie").Style(s.FontSize(13)).AutoFocus().Disabled(now(func() bool { return l.cookieBusy }))
+	fieldPill(a.inkOn(false)).Style(s.Shrink(0)).Children(func() {
+		ui.TextInputBase(a.typed(func() *string { return &l.cookieText })).Password(true).Placeholder("MUSIC_U=… 或整段 Cookie").OnSubmit(a.importCookie).
+			Key("cookie").Label("Cookie").Style(s.Grow(1), s.MinWidth(0), s.FontSize(14)).AutoFocus().Disabled(now(func() bool { return l.cookieBusy }))
+	})
 	when(func() bool { return l.cookieErr != "" }, func() {
 		ui.Text(now(func() string { return l.cookieErr })).Style(s.FontSize(12), s.TextColor(dangerColor), s.LineHeight(1.4), s.Margin(4, 0, 0, 0))
 	})

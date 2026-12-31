@@ -105,7 +105,7 @@ func (a *app) nameRow(overPlus func() bool) ui.Element {
 		s.FocusWithin(s.Shadow(s.BoxShadow{Spread: 3, Color: pal.accent.Alpha(0.25)}), s.BorderColor(pal.accent.Alpha(0.6))), turnColors)
 	row.OnShortcut(0, ui.KeyEscape, a.leaveNaming)
 	row.OnPressOutside(func() {
-		if idle() && !overPlus() {
+		if idle() && !overPlus() && !a.menu.open {
 			a.leaveNaming()
 		}
 	})

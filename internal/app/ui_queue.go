@@ -236,13 +236,7 @@ func (a *app) queueButton(color s.Color, size float32) {
 	// It grows out of its button, up and to the left, and goes back into it.
 	a.pop(popSpec{key: "queue", open: func() bool { return *open }, anchor: b, anchorR: 14, above: true, align: s.End, gap: 12, width: 400, radius: 20,
 		height: func() float32 { return max(240, min(600, win.Get().Height-160)) },
-		shut: func() {
-			// A press on a row's menu, over the pane, is not one outside it:
-			// the menu closes first, and the pane stays for what it chose.
-			if !a.menu.open {
-				*open = false
-			}
-		}}, func(panel ui.Element, _ *grown) {
+		shut:   func() { *open = false }}, func(panel ui.Element, _ *grown) {
 		ink := a.inkOn(false)
 		panel.Style(s.Padding(10, 8, 0, 8), s.TextColor(ink.text)).Label("播放列表")
 		ui.Row().Style(s.PaddingX(10), s.Height(30), s.Shrink(0), s.Align(s.Center)).Children(func() {
