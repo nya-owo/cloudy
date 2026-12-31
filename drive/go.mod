@@ -17,4 +17,4 @@ require (
 )
 
 // The same commit as in Cloudy's go.mod.
-replace github.com/egoist/mygo => github.com/nya-owo/mygo v0.7.5-0.20261231101703-786d8e3d7dee
+replace github.com/egoist/mygo => github.com/nya-owo/mygo v0.7.5-0.20261231103432-2e330d5d2645
