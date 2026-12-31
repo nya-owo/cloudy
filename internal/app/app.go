@@ -340,7 +340,6 @@ type app struct {
 	heldRoute        route              // the page opened from a card
 	heldURL          string             // and the cover the card gave it
 	backdropCache    backdropCache      // the backdrop of Now Playing, as last painted
-	smokedAt         time.Time          // the progress bar's smoke was last painted
 	pageGlass        pageGlass          // the cover the cover backgrounds show, as it changes
 	windowMaterial   mygo.Vibrancy
 	compatDisplay    bool         // settings.CompatDisplay, as this run started with it
