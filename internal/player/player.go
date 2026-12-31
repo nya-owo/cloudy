@@ -187,6 +187,11 @@ type Player struct {
 	seeking bool
 	seekTo  time.Duration
 	seekGen int
+	// Pausing, the music is heard a moment longer: it fades out, and the
+	// output plays what it holds. The position is where it was as the
+	// listener paused it all the while, pausedAt, and it plays on from there.
+	pausing  bool
+	pausedAt time.Duration
 	// timeline is set while the system is told the position every
 	// second, as it plays (keepTimeline).
 	timeline bool
@@ -382,6 +387,7 @@ func (p *Player) playRound() {
 	if p.endFade == p.gen {
 		p.endFade, p.fadeInNext = 0, 0
 	}
+	p.pausing = false
 	p.out.Seek(0)
 	if p.playing {
 		p.out.Play()
@@ -820,6 +826,7 @@ func (p *Player) TogglePlay() {
 	}
 	out := p.out
 	if p.playing {
+		p.pausedAt, p.pausing = p.Position(), true
 		p.playing = false
 		p.cutTail()
 		p.fade.fade(0, fadeOut, func() {
@@ -829,6 +836,7 @@ func (p *Player) TogglePlay() {
 				}
 				if p.out == out {
 					out.Pause()
+					p.backToPause()
 				}
 				// Paused by the listener, a device had to itself
 				// (独占模式) goes back to the system at once, for other
@@ -843,11 +851,22 @@ func (p *Player) TogglePlay() {
 	p.resume(true)
 }
 
+// backToPause moves the audio, faded out, back to where the listener paused
+// it. One set to go into the next song stays where it is, as its end is shaped
+// from there on: only its position is kept, until it plays again.
+func (p *Player) backToPause() {
+	if !p.pausing || p.isArmed() || p.endFade == p.gen {
+		return
+	}
+	p.out.Seek(p.heard(p.pausedAt))
+	p.pausing = false
+}
+
 // resume can restart an ended track for the play button. An explicit seek
 // followed by play must keep the requested position, even near the end.
 func (p *Player) resume(restartAtEnd bool) {
 	out := p.out
-	p.playing = true
+	p.playing, p.pausing = true, false
 	if !p.seeking && !out.Playing() {
 		if d := out.Duration(); restartAtEnd && d > 0 && out.Position() >= d-time.Second {
 			out.Seek(0)
@@ -871,6 +890,7 @@ func (p *Player) Seek(t time.Duration) {
 		p.pending = t
 		return
 	}
+	p.pausing = false
 	// Moved, it plays on as it is: an end set to fade out, or a beginning
 	// fading in, was of where it was.
 	p.disarm()
@@ -1085,6 +1105,8 @@ func (p *Player) Position() time.Duration {
 		return p.pending
 	case p.seeking:
 		return p.seekTo
+	case p.pausing:
+		return p.pausedAt
 	}
 	return time.Duration(float64(p.out.Position()) * p.speed())
 }
@@ -1160,7 +1182,7 @@ func (p *Player) stop() {
 	}
 	p.out, p.stream, p.info, p.stretcher, p.layer, p.curSpeed = nil, nil, nil, nil, nil, 1
 	p.loading = false
-	p.seeking = false
+	p.seeking, p.pausing = false, false
 	p.fade.attach(nil, 1)
 }
 
