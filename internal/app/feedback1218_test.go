@@ -51,19 +51,32 @@ func TestAccountAskedLater(t *testing.T) {
 		}
 		return &music.Account{ID: "7"}, nil
 	}
-	if p := accountLater(nil); p == nil || p.ID != "7" || calls != 6 {
+	signingIn := func() bool { return false }
+	if p := accountLater(nil, signingIn); p == nil || p.ID != "7" || calls != 6 {
 		t.Fatalf("profile %+v after %d calls", p, calls)
 	}
 	accountOf = func() (*music.Account, error) { calls++; return nil, nil }
 	calls = 0
-	if p := accountLater(nil); p != nil || calls != 1 {
+	if p := accountLater(nil, signingIn); p != nil || calls != 1 {
 		t.Fatalf("signed out: %+v after %d calls", p, calls)
+	}
+	// Nobody while the sign-in is open is no answer: closed again, the
+	// account kept is back.
+	calls = 0
+	accountOf = func() (*music.Account, error) {
+		if calls++; calls < 4 {
+			return nil, music.ErrSignIn
+		}
+		return &music.Account{ID: "7"}, nil
+	}
+	if p := accountLater(nil, func() bool { return calls < 4 }); p == nil || calls != 4 {
+		t.Fatalf("signing in meanwhile: %+v after %d calls", p, calls)
 	}
 	a := newTestApp()
 	ends := a.loginEnds()
 	a.nextLogin()
 	calls, bootRetries.later = 0, time.Hour
-	if p := accountLater(ends); p != nil || calls != 0 {
+	if p := accountLater(ends, signingIn); p != nil || calls != 0 {
 		t.Fatalf("after another login: %+v after %d calls", p, calls)
 	}
 }

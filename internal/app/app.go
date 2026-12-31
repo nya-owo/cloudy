@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nya-owo/cloudy/internal/audio"
 	"github.com/nya-owo/cloudy/internal/diag"
 	"github.com/nya-owo/cloudy/internal/discord"
 	"github.com/nya-owo/cloudy/internal/music"
@@ -149,7 +150,7 @@ type app struct {
 	likeNext       time.Time                // earliest next individual song request
 	hearts         []store.Heart            // given here lately, nil until read
 	likeRevision   int                      // local edits newer than a personal-data request
-	likeBatches    int                      // bulk requests still being sent
+	likeBatches    []*likeBatch             // bulk requests still being sent
 	orderEdits     map[music.Ref]*orderEdit // the moves of songs in playlists on their way
 	songDrag       songDrag
 	orderGlide     int // counts the times the list was asked to glide to its songs, to be ordered
@@ -735,6 +736,13 @@ func Run() error {
 		a.win.OnEnterFullScreen(turned)
 		a.win.OnLeaveFullScreen(turned)
 		go a.autoCheckUpdates()
+		if startHidden {
+			// The updater takes an update for good once its first start
+			// shows a window. In the tray, none may show before the
+			// computer is turned off, and the next start went back to the
+			// version before.
+			time.AfterFunc(startSettles, func() { mygo.RunOnMain(mygo.Updater.ConfirmStart) })
+		}
 		if shotHook != nil {
 			shotHook(a)
 		}
@@ -790,6 +798,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		audio.Release(time.Second)
 		a.plugins.close()
 		a.tb.scan.stop()
 		a.closeTrayPopup()

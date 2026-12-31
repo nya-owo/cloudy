@@ -193,6 +193,7 @@ type pluginManager struct {
 	pending    *plugin.Pending
 	busy       bool
 	autoUpdate bool
+	checked    time.Time // when they were last looked for updates
 	err        error
 	link       string
 	onEvent    func(string, string, json.RawMessage)

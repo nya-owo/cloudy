@@ -107,6 +107,10 @@ var fogShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile
 // backdropFrame is how often the fog is painted while it moves.
 const backdropFrame = time.Second / 30
 
+// cpuSceneDiv is how many times smaller than w wide a scene is painted for
+// want of a GPU: each of its pixels is a page of arithmetic for the CPU.
+func cpuSceneDiv(w float32) float32 { return max(8, w/96) }
+
 // backdropFade is how long another song's backdrop takes to fade in.
 const backdropFade = 700 * time.Millisecond
 
@@ -173,6 +177,8 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 		div := float32(8)
 		if (fog || back != "") && gpu {
 			div = 2
+		} else if fog {
+			div = cpuSceneDiv(r.W)
 		}
 		cw, ch := int(r.W/div)+1, int(r.H/div)+1
 		if fog && gpu && (scene.silk || scene.latent) {
@@ -310,17 +316,21 @@ func (a *app) backdrop(artOf func() *artwork, coverTint func() mygostyle.Color, 
 				}
 			})
 		}
-		p.ImageRegion(bd.canvas.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(opacity)})
+		over := opacity
 		if bd.before != nil {
 			if k := float32(now.Sub(bd.fadeAt)) / float32(backdropFade); k < 1 {
 				// Eased out, as it fades.
 				k = 1 - (1-k)*(1-k)*(1-k)
-				p.ImageRegion(bd.before.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(opacity * (1 - k))})
+				// The last below the new, so strong that the two hide
+				// what is behind them as much as either alone.
+				over = opacity * k
+				p.ImageRegion(bd.before.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(opacity * (1 - k) / max(1-over, 1e-6))})
 				p.AnimationFrame()
 			} else {
 				bd.before = nil
 			}
 		}
+		p.ImageRegion(bd.canvas.Bitmap(), ui.Rect{}, r, ui.ImageOptions{Tint: white.Alpha(over)})
 		if fog && gpu && (scene.over != nil || scene.stars > 0) {
 			// Details too fine for the background canvas.
 			drawSceneOver(p, r, style, tint, float32(bd.drift), bass, opacity, drops, leaves)
