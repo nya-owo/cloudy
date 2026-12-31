@@ -1648,7 +1648,8 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 				return ""
 			}, func(under string) {
 				if under != "" {
-					ui.Text(under).Style(s.FontSize(17), s.FontWeight(600), s.TextColor(white.Alpha(0.7)), s.TextAlign(aligned))
+					// As large beside its line at any 歌词字号 (#881).
+					ui.Text(under).Style(s.FontSize(now(func() float32 { return npUnderSize * a.lyricScale() })), s.FontWeight(600), s.TextColor(white.Alpha(0.7)), s.TextAlign(aligned))
 				}
 			})
 		})
@@ -1656,6 +1657,9 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 	})
 	return line
 }
+
+// npUnderSize is the size of a line's translation, at a 歌词字号 of 100%.
+const npUnderSize = 17
 
 // npLineFade is how a line's ink comes in as it is sung, and goes after.
 var npLineFade = ui.Animation{Duration: 380 * time.Millisecond, NonMotion: true}
