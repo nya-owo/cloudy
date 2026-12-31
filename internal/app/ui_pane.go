@@ -675,9 +675,11 @@ func (a *app) valueSelect(o choice) ui.Element {
 		minDrop: minDrop, height: func() float32 { return min(height(), c.Size().Get().Height-16) }}, func(body ui.Element, g *grown) {
 		options := o.options()
 		hl, held := ui.NewSignal(slices.Index(options, o.at())), ui.NewSignal(false)
-		body.Style(s.Padding(pad), s.TextColor(ink.text)).Role(ui.RoleListBox).Label(o.label).FocusGroup(ui.Vertical)
+		body.Style(s.TextColor(ink.text)).Role(ui.RoleListBox).Label(o.label).FocusGroup(ui.Vertical)
 		body.Children(func() {
-			ui.ScrollView().Scrollbars(false).Style(s.Grow(1), s.MinHeight(0), s.Gap(rowGap)).Children(func() {
+			// The list has the padding, not the pane: what scrolls clips, and
+			// the lens is wider than its row, which it would cut at both ends.
+			ui.ScrollView().Scrollbars(false).Style(s.Grow(1), s.MinHeight(0), s.Padding(pad), s.Gap(rowGap)).Children(func() {
 				// The highlight slides from row to row under the pointer,
 				// rising into a lens of liquid glass on its way, or as its row
 				// is held, and landing as it gets there.
@@ -690,11 +692,13 @@ func (a *app) valueSelect(o choice) ui.Element {
 					pos = ui.AnimateTo(to, ui.Animation{Duration: time.Nanosecond})
 				}
 				ui.Show(func() bool { return hl.Get() >= 0 }, func() {
-					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(rowH), s.Radius(14), s.Background(ink.hover),
+					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(pad), s.Right(pad), s.Top(pad), s.Height(rowH), s.Radius(14), s.Background(ink.hover),
 						ui.LivePose(func() s.Transform { return s.Transform{Y: pos.Get() * (rowH + rowGap)} }), ui.LiveOpacity(func() float32 { return 1 - lift() }))
 				})
 				for i, v := range options {
-					row := ui.ButtonBase().Role(ui.RoleOption).Label(v).FocusRing(false).AccessSelected(func() bool { return at() == v }).
+					// Its ring, not shown, has it scroll into view with the
+					// padding past it, clear of the pane's round corners.
+					row := ui.ButtonBase().Role(ui.RoleOption).Label(v).FocusRing(false).FocusRingOffset(pad-2).AccessSelected(func() bool { return at() == v }).
 						Style(s.Height(rowH), s.PaddingX(10), s.Gap(8), s.Radius(14), s.Align(s.Center), s.Shrink(0), s.FontSize(13))
 					if v == o.at() {
 						row.AutoFocus()
@@ -720,7 +724,7 @@ func (a *app) valueSelect(o choice) ui.Element {
 				}
 				if liquid {
 					a.liquidLens(func() ui.Rect {
-						return ui.Rect{Y: pos.Get() * (rowH + rowGap), W: wide - 2*pad, H: rowH}
+						return ui.Rect{X: pad, Y: pad + pos.Get()*(rowH+rowGap), W: wide - 2*pad, H: rowH}
 					}, lift, 0.04, 0.2)
 				}
 			})
