@@ -212,3 +212,64 @@ func TestTaskbarSpotKeeps(t *testing.T) {
 		t.Errorf("a taskbar with no gap has room %v", room)
 	}
 }
+
+// An auto-hide taskbar retracted off-screen or mid-slide is not treated as
+// visible, so the scanner keeps the last valid layout instead of jumping to
+// the tray side or hiding the lyrics until the next timer tick.
+func TestTaskbarAutoHideVisibilityAndTransientScan(t *testing.T) {
+	mon := tbRect{0, 0, 2560, 1440}
+	if !tbBarVisible(tbBar1440, mon) {
+		t.Fatal("on-screen bottom taskbar should be visible")
+	}
+	if !tbBarVisible(tbRect{0, 0, 2560, 72}, mon) {
+		t.Fatal("on-screen top taskbar should be visible")
+	}
+	for _, c := range []struct {
+		name string
+		bar  tbRect
+	}{
+		{"retracted bottom 2px peek", tbRect{0, 1438, 2560, 1510}},
+		{"retracted bottom fully off", tbRect{0, 1440, 2560, 1512}},
+		{"mid-slide bottom", tbRect{0, 1400, 2560, 1472}},
+		{"retracted top 2px peek", tbRect{0, -70, 2560, 2}},
+		{"shrunk 2px edge strip", tbRect{0, 1438, 2560, 1440}},
+		{"vertical taskbar", tbRect{0, 0, 72, 1440}},
+	} {
+		if tbBarVisible(c.bar, mon) {
+			t.Errorf("%s (%v) should not be treated as visible", c.name, c.bar)
+		}
+	}
+
+	prev := tbFound(tbRect{}, tbCentered)
+	prev.taskbar = 100
+	if !prev.win11 {
+		t.Fatal("Windows 11 scan should mark win11=true")
+	}
+	// Transient scan on the same Win11 taskbar missing StartButton falls back
+	// to tray-side-only (left empty, right populated) and must be rejected.
+	noStart := make([]tbPart, 0, len(tbCentered))
+	for _, p := range tbCentered {
+		if p.id != "StartButton" {
+			noStart = append(noStart, p)
+		}
+	}
+	transient := tbFound(tbRect{}, noStart)
+	transient.taskbar = 100
+	if transient.win11 {
+		t.Fatal("scan without StartButton should have win11=false")
+	}
+	if !tbKeepPrevious(prev, transient) {
+		t.Fatal("transient missing-StartButton scan on same Win11 taskbar should keep previous layout")
+	}
+	// A restarted explorer gets a new taskbar handle and must not be blocked.
+	transient.taskbar = 200
+	if tbKeepPrevious(prev, transient) {
+		t.Fatal("different taskbar handle should not keep previous layout")
+	}
+	// A Windows 10 taskbar never had StartButton, so it updates normally.
+	win10 := transient
+	win10.taskbar = 100
+	if tbKeepPrevious(win10, win10) {
+		t.Fatal("Windows 10 taskbar should not block layout updates")
+	}
+}

@@ -27,6 +27,7 @@ type tbPart struct {
 // and its free room.
 type tbLayout struct {
 	ok      bool
+	win11   bool
 	taskbar uintptr // Shell_TrayWnd
 	bar     tbRect
 	dpi     int
@@ -43,6 +44,27 @@ type tbLayout struct {
 func (l tbLayout) same(o tbLayout) bool {
 	return l.ok == o.ok && l.taskbar == o.taskbar && l.bar == o.bar && l.dpi == o.dpi &&
 		l.left == o.left && l.right == o.right && slices.Equal(l.gaps, o.gaps)
+}
+
+// tbBarVisible reports whether the taskbar lies fully on its monitor,
+// rather than retracted off-screen or mid-slide with auto-hide on.
+func tbBarVisible(bar, mon tbRect) bool {
+	if bar.w() <= bar.h() || bar.w() <= 0 || bar.h() < 20 {
+		return false
+	}
+	if mon.w() <= 0 || mon.h() <= 0 {
+		return true
+	}
+	visW := min(bar.R, mon.R) - max(bar.L, mon.L)
+	visH := min(bar.B, mon.B) - max(bar.T, mon.T)
+	return visW >= bar.w()-4 && visH >= bar.h()-4
+}
+
+// tbKeepPrevious reports whether next looks like a transient incomplete scan
+// of the same Windows 11 taskbar (StartButton missing while sliding or
+// settling) that would wrongly fall back to the tray-side-only layout.
+func tbKeepPrevious(prev, next tbLayout) bool {
+	return prev.ok && prev.taskbar != 0 && prev.taskbar == next.taskbar && prev.win11 && !next.win11
 }
 
 // roomFor returns where the lyrics go, and whether that is the left: the
@@ -176,6 +198,7 @@ func (l *tbLayout) find(tray tbRect, parts []tbPart, others []tbRect) {
 		taken, apps = append(taken, tbRect{L: bar.L, T: bar.T, R: before, B: bar.B}), before
 	}
 	l.ok = true
+	l.win11 = start >= 0
 	if apps < 0 {
 		apps = start
 	}
