@@ -70,6 +70,151 @@ func TestFlingCover(t *testing.T) {
 	}
 }
 
+// settleCover steps frames with spring motion enabled until animations settle.
+func settleCover(tt *ui.Tester) {
+	for range 120 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+}
+
+// Dragging the cover past the exit threshold before letting go used to leave
+// it stuck off-screen without changing the song, because cs.flung was not a
+// signal and ui.Watch did not re-fire after the drag had already crossed it.
+func TestFlingCoverPastThreshold(t *testing.T) {
+	a, tt, r := coverApp(t)
+	a.settings.NpCalm = false
+	a.redraw()
+	tt.SetPreferences(ui.Preferences{})
+	tt.Frame()
+	dragMove := func(dx float32) {
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		tt.Press(ui.Point{X: x, Y: y}, 0)
+		for i := 1; i <= 10; i++ {
+			tt.Advance(16 * time.Millisecond)
+			tt.MoveTo(ui.Point{X: x + dx*float32(i)/10, Y: y})
+		}
+		tt.Release(ui.Point{X: x + dx, Y: y})
+		settleCover(tt)
+	}
+	dragMove(-r.W * 1.6)
+	if id := a.pl.Current().ID; id != "3" {
+		t.Fatalf("dragged past left threshold: playing %v, want 3", id)
+	}
+	if r2, ok := tt.Find("专辑封面"); !ok || r2.X < r.X-2 || r2.X > r.X+2 {
+		t.Errorf("after left fling past threshold, cover rests at %v, not %v", r2, r)
+	}
+	if !a.nowPlaying {
+		t.Fatal("Now Playing closed unexpectedly")
+	}
+	dragMove(r.W * 1.6)
+	if id := a.pl.Current().ID; id != "2" {
+		t.Errorf("dragged past right threshold: playing %v, want 2", id)
+	}
+	if r2, ok := tt.Find("专辑封面"); !ok || r2.X < r.X-2 || r2.X > r.X+2 {
+		t.Errorf("after right fling past threshold, cover rests at %v, not %v", r2, r)
+	}
+}
+
+// Catching a flying cover and snapping it back to rest used to keep cs.flung
+// set, blocking clicks and trackpad swipes afterwards.
+func TestCoverCaughtMidFlightReturnsToRest(t *testing.T) {
+	a, tt, r := coverApp(t)
+	a.settings.NpCalm = false
+	a.redraw()
+	tt.SetPreferences(ui.Preferences{})
+	tt.Frame()
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: cx - r.W*0.5*float32(i)/6, Y: cy})
+	}
+	tt.Release(ui.Point{X: cx - r.W*0.5, Y: cy})
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	r2, ok := tt.Find("专辑封面")
+	if !ok {
+		t.Fatal("no cover mid-flight")
+	}
+	if r2.X >= r.X-5 || a.pl.Current().ID != "2" {
+		t.Fatalf("expected cover mid-flight on song 2, got x=%v (rest %v) song=%v", r2.X, r.X, a.pl.Current().ID)
+	}
+	tt.Press(ui.Point{X: r2.X + r2.W/2, Y: r2.Y + r2.H/2}, 0)
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Advance(200 * time.Millisecond)
+	tt.Release(ui.Point{X: cx, Y: cy})
+	settleCover(tt)
+	if id := a.pl.Current().ID; id != "2" {
+		t.Fatalf("caught cover changed song to %v, want 2", id)
+	}
+	if r3, ok := tt.Find("专辑封面"); !ok || r3.X < r.X-2 || r3.X > r.X+2 {
+		t.Fatalf("caught cover rests at %v, not %v", r3, r)
+	}
+	if err := tt.Click("专辑封面"); err != nil {
+		t.Fatalf("click cover: %v", err)
+	}
+	tt.Frame()
+	if a.nowPlaying {
+		t.Errorf("clicking the cover after catching and snapping back did not close Now Playing")
+	}
+}
+
+// Canceling a press that caught the cover mid-flight used to leave it stuck at
+// the caught offset instead of returning to rest.
+func TestCoverPointerCancelMidFlightReturnsToRest(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dx   float32
+	}{
+		{name: "without drag", dx: 0},
+		{name: "with small drag", dx: -40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, r := coverApp(t)
+			a.settings.NpCalm = false
+			a.redraw()
+			tt.SetPreferences(ui.Preferences{})
+			tt.Frame()
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			tt.Press(ui.Point{X: cx, Y: cy}, 0)
+			for i := 1; i <= 6; i++ {
+				tt.Advance(16 * time.Millisecond)
+				tt.MoveTo(ui.Point{X: cx - r.W*0.5*float32(i)/6, Y: cy})
+			}
+			tt.Release(ui.Point{X: cx - r.W*0.5, Y: cy})
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			r2, ok := tt.Find("专辑封面")
+			if !ok {
+				t.Fatal("no cover mid-flight")
+			}
+			if r2.X >= r.X-5 || a.pl.Current().ID != "2" {
+				t.Fatalf("expected cover mid-flight on song 2, got x=%v (rest %v) song=%v", r2.X, r.X, a.pl.Current().ID)
+			}
+			px, py := r2.X+r2.W/2, r2.Y+r2.H/2
+			tt.Press(ui.Point{X: px, Y: py}, 0)
+			if tc.dx != 0 {
+				tt.Advance(16 * time.Millisecond)
+				tt.MoveTo(ui.Point{X: px + tc.dx, Y: py})
+			}
+			tt.CancelPress()
+			settleCover(tt)
+			if id := a.pl.Current().ID; id != "2" {
+				t.Fatalf("canceled catch changed song to %v, want 2", id)
+			}
+			if r3, ok := tt.Find("专辑封面"); !ok || r3.X < r.X-2 || r3.X > r.X+2 {
+				t.Fatalf("canceled cover stuck at %v, want %v", r3, r)
+			}
+		})
+	}
+}
+
 // A drag too short, let go still, springs back, the song playing on.
 func TestCoverSpringsBack(t *testing.T) {
 	a, tt, r := coverApp(t)

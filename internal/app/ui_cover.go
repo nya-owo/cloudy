@@ -26,7 +26,7 @@ import (
 type coverState struct {
 	slots *ui.Signal[[]*coverSlot] // the covers there are: that of what plays last, those going before it
 	off   *ui.Signal[ui.Point]     // where the cover rests as it is dragged, from its place
-	flung int                      // 1 flying off for the next song, -1 for the one before
+	flung *ui.Signal[int]          // 1 flying off for the next song, -1 for the one before
 	// A trackpad's swipe: how far it has gone, whether it was decided, the
 	// momentum after it swallowed, and what lets it go once it rests.
 	swipe   float32
@@ -99,7 +99,7 @@ const coverFar = 1.5
 // tilts, drags and flings.
 func (a *app) npCover(v *npView, size func() float32) {
 	cs, pl, c := &a.npCoverState, a.pl, ui.Current()
-	*cs = coverState{slots: ui.NewSignalFunc([]*coverSlot(nil), nil), off: ui.NewSignal(ui.Point{}), rest: func() {}}
+	*cs = coverState{slots: ui.NewSignalFunc([]*coverSlot(nil), nil), off: ui.NewSignal(ui.Point{}), flung: ui.NewSignal(0), rest: func() {}}
 	// come puts the cover of what plays in, the one before going off, if it
 	// did not fly off already.
 	come := func(from float32, flung bool) {
@@ -119,7 +119,8 @@ func (a *app) npCover(v *npView, size func() float32) {
 		}
 		cs.slots.Set(append(slices.Clone(slots), slot))
 		cs.off.Set(ui.Point{})
-		cs.flung, cs.track = 0, v.tr().Key()
+		cs.flung.Set(0)
+		cs.track = v.tr().Key()
 		_, cs.at = pl.PlayOrder()
 	}
 	box := ui.Box().Style(square(size), s.Shrink(0), s.AlignSelf(s.Start))
@@ -148,7 +149,7 @@ func (a *app) npCover(v *npView, size func() float32) {
 // the pointer moves.
 func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() float32, come func(from float32, flung bool)) {
 	cs, pl, c := &a.npCoverState, a.pl, ui.Current()
-	mine := func() bool { slots := cs.slots.Get(); return slots[len(slots)-1] == slot }
+	mine := func() bool { slots := cs.slots.Get(); return len(slots) > 0 && slots[len(slots)-1] == slot }
 	shown, dragging := ui.NewSignal(ui.Point{}), ui.NewSignal(false)
 	how := coverSlide
 	if slot.flung {
@@ -158,8 +159,21 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 	coming.Set(1)
 	out := ui.AnimateTo(func() float32 { return b2f(slot.going.Get()) }, coverSlide)
 	fling := func(dir int) ui.Point {
-		cs.flung = dir
+		cs.flung.Set(dir)
 		return ui.Point{X: -float32(dir) * coverFar * ui.Untrack(size)}
+	}
+	finishFling := func() {
+		dir := cs.flung.Peek()
+		if dir == 0 {
+			return
+		}
+		// Gone: the next cover comes in from the other side.
+		if dir > 0 {
+			pl.Next()
+		} else {
+			pl.Prev()
+		}
+		come(float32(dir)*coverFar, true)
 	}
 	wrap := ui.Box().Style(fills).Label(func() string {
 		if mine() {
@@ -168,6 +182,23 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 		return ""
 	}).IgnoreInput(func() bool { return !mine() })
 	a.coverContext(wrap, tr)
+	canceled := false
+	wrap.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			canceled = false
+			if cs.swipe != 0 {
+				cs.rest()
+				cs.swipe = 0
+			}
+		case ui.PointerCancel:
+			canceled = true
+			cs.flung.Set(0)
+		}
+	})
 	wrap.Draggable(cs.off, ui.DraggableOptions{
 		Axis: s.Horizontal,
 		Snap: func(p ui.Point) ui.Point {
@@ -177,7 +208,31 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 			case p.X > size*0.4:
 				return fling(-1)
 			}
+			cs.flung.Set(0)
 			return ui.Point{}
+		},
+		OnDragEnd: func(ui.Point) {
+			if canceled {
+				canceled = false
+				cs.flung.Set(0)
+				cs.off.Set(ui.Point{})
+			}
+		},
+		OnSettle: func(at ui.Point) {
+			if !mine() {
+				return
+			}
+			canceled = false
+			if dir := cs.flung.Peek(); dir != 0 {
+				if -float32(dir)*at.X > 0 {
+					finishFling()
+					return
+				}
+				cs.flung.Set(0)
+			}
+			if cs.swipe == 0 && at != (ui.Point{}) {
+				cs.off.Set(ui.Point{})
+			}
 		},
 		Animation: coverSwing,
 		Dragging:  dragging,
@@ -192,12 +247,13 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 		case cs.swipe > size*0.3:
 			cs.off.Set(fling(-1))
 		default:
+			cs.flung.Set(0)
 			cs.off.Set(ui.Point{})
 		}
 		cs.swipe, cs.decided = 0, true
 	}
 	wrap.OnScroll(func(ev ui.ScrollEvent) bool {
-		if !ev.Precise || cs.flung != 0 {
+		if !ev.Precise || cs.flung.Peek() != 0 {
 			return false
 		}
 		cs.rest()
@@ -218,22 +274,17 @@ func (a *app) npCoverSlot(slot *coverSlot, tr func() *music.Track, size func() f
 	})
 	// A tap, which a drag never is, closes the view, as the chevron does.
 	wrap.OnClick(func() {
-		if cs.flung == 0 && cs.swipe == 0 {
+		if cs.flung.Peek() == 0 && cs.swipe == 0 && abs32(shown.Peek().X) < 1 {
 			a.nowPlaying = false
 		}
 	})
-	ui.Watch(func() bool { return mine() && abs32(shown.Get().X) >= coverFar*size()*0.97 }, func(gone, _ bool) {
-		if !gone || cs.flung == 0 {
-			return
+	ui.Watch(func() bool {
+		dir := cs.flung.Get()
+		return mine() && !dragging.Get() && dir != 0 && -float32(dir)*shown.Get().X >= coverFar*size()*0.97
+	}, func(gone, _ bool) {
+		if gone {
+			finishFling()
 		}
-		// Gone: the next cover comes in from the other side.
-		dir := cs.flung
-		if dir > 0 {
-			pl.Next()
-		} else {
-			pl.Prev()
-		}
-		come(float32(dir)*coverFar, true)
 	})
 	ui.Watch(func() bool { return out.Get() == 1 }, func(gone, _ bool) {
 		if gone {
