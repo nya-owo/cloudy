@@ -1,71 +1,116 @@
 package app
 
-import "testing"
+import (
+	"runtime"
+	"syscall"
+	"testing"
+	"unsafe"
+)
 
-// The taskbar of a Windows 11 screen 2560 pixels wide at 150%, centered,
-// as UI Automation told of it (26300): the widgets at its left, Start and
-// the apps' buttons in the middle, the tray at its right, and what holds
-// them, which takes no room.
-var tbCentered = []tbPart{
-	{id: "TaskbarFrame", class: "Taskbar.TaskbarFrameAutomationPeer", r: tbRect{0, 1368, 2560, 1440}},
-	{id: "WidgetsButton", class: "ToggleButton", r: tbRect{9, 1368, 237, 1440}},
-	{id: "StartButton", class: "ToggleButton", r: tbRect{751, 1368, 819, 1440}},
-	{id: "SearchButton", class: "ToggleButton", r: tbRect{819, 1368, 885, 1440}},
-	{id: "TaskViewButton", class: "ToggleButton", r: tbRect{885, 1368, 951, 1440}},
-	{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{951, 1368, 1017, 1440}},
-	{class: "Taskbar.TaskListButtonAutomationPeer", r: tbRect{1743, 1368, 1809, 1440}},
-	{id: "SystemTrayIcon", class: "SystemTray.NormalButton", r: tbRect{2127, 1368, 2193, 1440}},
-	{class: "Windows.UI.Input.InputSite.WindowClass", r: tbRect{0, 1368, 1706, 1440}},
-}
+// Cross-thread SetParent implicitly attaches the child thread's input queue to
+// the taskbar thread, which caused repeated clicks on the app's taskbar icon
+// to fail to minimize the main window. tbAttach must detach that thread-input
+// link while keeping the child parented to the taskbar window.
+func TestTbAttachDetachesThreadInput(t *testing.T) {
+	procCreateWindowEx := user32.NewProc("CreateWindowExW")
+	procDestroyWindow := user32.NewProc("DestroyWindow")
 
-var tbBar1440 = tbRect{0, 1368, 2560, 1440}
+	type parentInfo struct {
+		hwnd uintptr
+		tid  uintptr
+	}
+	ready := make(chan parentInfo, 1)
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(done)
 
-func TestTaskbarRoomsCentered(t *testing.T) {
-	left, right, ok := tbRooms(tbBar1440, tbRect{}, tbRect{2128, 1368, 2560, 1440}, tbCentered, 12)
-	if !ok {
-		t.Fatal("no room found on Windows 11's taskbar")
-	}
-	if want := (tbRect{249, 1368, 739, 1440}); left != want {
-		t.Errorf("left room = %v, want %v: between the widgets and Start", left, want)
-	}
-	if want := (tbRect{1821, 1368, 2115, 1440}); right != want {
-		t.Errorf("right room = %v, want %v: between the apps and the tray", right, want)
-	}
-	l := tbLayout{ok: true, dpi: 144, left: left, right: right}
-	if room, isLeft := l.roomFor(""); !isLeft || room != left {
-		t.Errorf("auto picked %v (left %v), want the left room of a centered taskbar", room, isLeft)
-	}
-	if room, isLeft := l.roomFor("right"); isLeft || room != right {
-		t.Errorf("right picked %v (left %v)", room, isLeft)
-	}
-}
+		tid, _, _ := procCurrentThreadTb.Call()
+		cls := syscall.StringToUTF16Ptr("STATIC")
+		hwnd, _, _ := procCreateWindowEx.Call(
+			0x08000080, // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+			uintptr(unsafe.Pointer(cls)),
+			0,
+			0x80000000, // WS_POPUP (hidden)
+			0, 0, 10, 10,
+			0, 0, 0, 0,
+		)
+		ready <- parentInfo{hwnd: hwnd, tid: tid}
+		if hwnd == 0 {
+			return
+		}
+		var m struct {
+			hwnd    uintptr
+			message uint32
+			wp, lp  uintptr
+			time    uint32
+			pt      [2]int32
+			_       uint32
+		}
+		for {
+			r, _, _ := procGetMessageTb.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+			if int32(r) <= 0 {
+				break
+			}
+			procDispatchMsgTb.Call(uintptr(unsafe.Pointer(&m)))
+		}
+		procDestroyWindow.Call(hwnd)
+	}()
 
-// The lyrics' own window, and its buttons, are in the taskbar's tree too:
-// they take no room, or the lyrics would push themselves away.
-func TestTaskbarRoomsLeaveOwnOut(t *testing.T) {
-	own := tbRect{249, 1368, 739, 1440}
-	parts := append(append([]tbPart{}, tbCentered...), tbPart{class: "Button", r: tbRect{690, 1376, 732, 1418}})
-	left, _, _ := tbRooms(tbBar1440, own, tbRect{2128, 1368, 2560, 1440}, parts, 12)
-	if want := (tbRect{249, 1368, 739, 1440}); left != want {
-		t.Errorf("left room = %v with the lyrics' buttons in it, want %v", left, want)
+	parent := <-ready
+	if parent.hwnd == 0 {
+		t.Fatal("failed to create hidden parent window")
 	}
-}
+	defer func() {
+		procPostThreadMsgTb.Call(parent.tid, tbQuit, 0, 0)
+		<-done
+	}()
 
-// A taskbar without Windows 11's names, as Windows 10's: by the tray,
-// after the apps' buttons.
-func TestTaskbarRoomsByTray(t *testing.T) {
-	bar := tbRect{0, 1040, 1920, 1080}
-	parts := []tbPart{
-		{class: "MSTaskListWClass", r: tbRect{48, 1040, 1700, 1080}},
-		{class: "Start", r: tbRect{0, 1040, 48, 1080}},
-		{r: tbRect{48, 1040, 108, 1080}},
-		{r: tbRect{108, 1040, 168, 1080}},
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	childTid, _, _ := procCurrentThreadTb.Call()
+	if childTid == parent.tid {
+		t.Fatal("expected distinct OS threads for parent and child windows")
 	}
-	left, right, ok := tbRooms(bar, tbRect{}, tbRect{1700, 1040, 1920, 1080}, parts, 8)
-	if !ok || left != (tbRect{}) {
-		t.Fatalf("ok %v, left %v: want the tray's side alone", ok, left)
+
+	makeChild := func() uintptr {
+		cls := syscall.StringToUTF16Ptr("STATIC")
+		hwnd, _, _ := procCreateWindowEx.Call(
+			0x08000080,
+			uintptr(unsafe.Pointer(cls)),
+			0,
+			0x80000000,
+			0, 0, 1, 1,
+			0, 0, 0, 0,
+		)
+		if hwnd == 0 {
+			t.Fatal("failed to create hidden child window")
+		}
+		return hwnd
 	}
-	if want := (tbRect{176, 1040, 1692, 1080}); right != want {
-		t.Errorf("right room = %v, want %v", right, want)
+
+	// Control check: raw cross-thread SetParent does attach the two threads.
+	raw := makeChild()
+	st, _, _ := procGetWindowLongPtrTb.Call(raw, ^uintptr(15))
+	procSetWindowLongPtrTb.Call(raw, ^uintptr(15), st&^uintptr(0x80000000)|0x40000000|0x04000000)
+	procSetParentTb.Call(raw, parent.hwnd)
+	attached, _, _ := procAttachThreadInputTb.Call(childTid, parent.tid, 0)
+	procDestroyWindow.Call(raw)
+	if attached == 0 {
+		t.Fatal("expected raw cross-thread SetParent to attach thread input")
+	}
+
+	// Under test: tbAttach keeps the parent relationship while detaching input.
+	child := makeChild()
+	defer procDestroyWindow.Call(child)
+	if !tbAttach(child, parent.hwnd) {
+		t.Fatal("tbAttach returned false")
+	}
+	if got := tbParent(child); got != parent.hwnd {
+		t.Fatalf("tbParent = 0x%x, want 0x%x", got, parent.hwnd)
+	}
+	if stillAttached, _, _ := procAttachThreadInputTb.Call(childTid, parent.tid, 0); stillAttached != 0 {
+		t.Fatal("tbAttach left child thread input attached to parent thread")
 	}
 }

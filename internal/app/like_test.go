@@ -44,6 +44,7 @@ func TestLikeFromPlayerBar(t *testing.T) {
 		t.Error("asked NetEase to unlike")
 	}
 	a.likeAnswered(a.accountGen, tr.Ref(), true, nil)
+	a.redraw()
 	tt.Frame()
 	if err := tt.Click("取消喜欢"); err != nil {
 		t.Fatal(err)
@@ -109,12 +110,14 @@ func TestLikeEpisode(t *testing.T) {
 // signed out since is dropped.
 func TestEpisodeLikeClickBeatsAnswer(t *testing.T) {
 	programsLiked = func([]music.Ref) (map[music.Ref]bool, error) { return nil, nil }
-	likeProgram = func(music.Ref, bool) error { return nil }
+	liked := make(chan music.Ref, 1)
+	likeProgram = func(ref music.Ref, _ bool) error { liked <- ref; return nil }
 	defer func() { programsLiked, likeProgram = accountEpisodesLiked, sourceLikeEpisode }()
 	a := newTestApp()
 	a.profile = &music.Account{ID: "1"}
 	a.askProgramLikes([]music.Ref{neteaseRef(3), neteaseRef(4)})
 	a.toggleLike(new(fixtureTrack(13, music.Track{EpisodeID: "3"})))
+	wait(t, liked, "the like") // left to run, it would like into the next test
 	a.programLikesAnswered(1, []music.Ref{neteaseRef(3), neteaseRef(4)}, map[music.Ref]bool{neteaseRef(4): true})
 	if !a.likedPrograms[neteaseRef(3)] || !a.likedPrograms[neteaseRef(4)] {
 		t.Fatalf("liked %v", a.likedPrograms)
@@ -148,7 +151,7 @@ func TestLikeEpisodeRow(t *testing.T) {
 		t.Fatal("a heart shows with the pointer on no episode")
 	}
 	r, _ := tt.Find(a.podcasts[neteaseRef(5)].episodes[2].Name)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("喜欢"); err != nil {
 		t.Fatal(err)
@@ -240,6 +243,7 @@ func stageFrames(t *testing.T, style, path string) {
 	grid := image.NewRGBA(image.Rect(0, 0, cw*3, ch*3))
 	for i, m := range moments {
 		a.pl.Seek(m * time.Millisecond)
+		a.redraw()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		shot := tt.Image()
@@ -369,7 +373,7 @@ func TestPlayerBarWidths(t *testing.T) {
 	var strip *image.RGBA
 	y := 0
 	for i, w := range widths {
-		tt := ui.NewTester(a.view, w, 600)
+		tt := ui.NewTester(a.view, float32(w), 600)
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)
@@ -439,7 +443,10 @@ func TestSegmentedFrames(t *testing.T) {
 		a.settings = defaultSettings()
 		a.settings.Appearance = "light"
 		a.settingsView.tab = settingsAppearance
-		tt := ui.NewTester(a.settingsBody, 560, 640)
+		tt := ui.NewTester(func() {
+			a.liveHere()
+			a.settingsBody()
+		}, 560, 640)
 		tt.SetScale(2)
 		tt.SetDark(dark)
 		tt.Frame()

@@ -105,6 +105,8 @@ func TestReadLegacyTitles(t *testing.T) {
 		{"track.flac", flac, title},
 		{"latin.mp3", mp3With(id3Frame("TIT2", []byte("\x00Sigur R\xf3s"))), "Sigur Rós"},
 		{"track-number.mp3", mp3With(id3Frame("TIT2", []byte("\x00I\xf1\xe1rritu"))), "Iñárritu"},
+		{"first.mp3", mp3With(id3Frame("TIT2", []byte("\x00\xc1g\xe6tis byrjun"))), "Ágætis byrjun"},
+		{"cut.mp3", mp3With(id3Frame("TIT2", []byte("\x00\xd0\xa1\xd2\xb9\xd7"))), "小夜"},
 		{"Jäämeri.mp3", mp3With(id3Frame("TIT2", []byte("\x00J\xe4\xe4meri"))), "Jäämeri"},
 		{"爱.mp3", mp3With(id3Frame("TIT2", []byte("\x00\xb0\xae"))), "爱"},
 		{"utf8.mp3", mp3With(id3Frame("TIT2", []byte("\x03"+title))), title},

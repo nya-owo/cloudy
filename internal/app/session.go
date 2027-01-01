@@ -39,6 +39,9 @@ type playbackSession struct {
 func (a *app) saveSession() {
 	a.followResume()
 	a.saveResume()
+	if a.sessionWaits {
+		return // over the queue of last time, which is not read yet
+	}
 	s, ok := a.pl.Session()
 	if !ok {
 		if len(a.pl.Queue()) == 0 && a.savedSession != "" {
@@ -46,13 +49,19 @@ func (a *app) saveSession() {
 			if err != nil {
 				return
 			}
-			if store.Path(path) != path {
-				if store.Save(path, store.Session{}, playbackSession{}) == nil {
-					a.savedSession = ""
+			was := a.savedSession
+			a.savedSession = ""
+			recordWrites.save(path, func() {
+				var err error
+				if store.Path(path) != path {
+					err = store.Save(path, store.Session{}, playbackSession{})
+				} else if err = os.Remove(path); os.IsNotExist(err) {
+					err = nil
 				}
-			} else if err := os.Remove(path); err == nil || os.IsNotExist(err) {
-				a.savedSession = ""
-			}
+				if err != nil {
+					a.notSaved(&a.savedSession, "", was)
+				}
+			})
 		}
 		return
 	}
@@ -110,9 +119,29 @@ func (a *app) saveSession() {
 	if err != nil || string(b) == a.savedSession {
 		return
 	}
-	if store.Save(path, json.RawMessage(b), old) == nil {
-		a.savedSession = string(b)
+	was := a.savedSession
+	a.savedSession = string(b)
+	recordWrites.save(path, func() {
+		if store.Save(path, json.RawMessage(b), old) != nil {
+			a.notSaved(&a.savedSession, string(b), was)
+		}
+	})
+}
+
+// notSaved takes back that a record was saved as tried, once writing it
+// failed: the next save tries again. Nothing on screen says so. It does not
+// wait for the main thread, which waits for the writing as the app quits.
+func (a *app) notSaved(saved *string, tried, was string) {
+	back := func() {
+		if *saved == tried {
+			*saved = was
+		}
 	}
+	if a.win == nil {
+		back()
+		return
+	}
+	go mygo.RunOnMain(back)
 }
 
 // sessionEvery is how long after playback changed, and how often as it
@@ -145,19 +174,22 @@ var sessionAfter = func(d time.Duration, fn func()) {
 	time.AfterFunc(d, func() { mygo.RunOnMain(fn) })
 }
 
-// restoreSession picks up playback where it was left, paused, once the
-// listener's session is back: the songs they may play depend on it.
+// restoreSession picks up playback where it was left, paused unless it is
+// to play on (PlayOnStart), once the listener's session is back: the songs
+// they may play depend on it. What they play by then stays as it is: a song
+// opened with Cloudy with the queue kept around it, as one opened later has
+// (playDropped), and a queue of their choice in place of the one kept.
 func (a *app) restoreSession() {
 	if a.restored {
 		return
 	}
-	a.restored = true
+	a.restored, a.sessionWaits = true, false
 	path, err := sessionPath()
 	if err != nil {
 		return
 	}
-	b, err := os.ReadFile(store.Path(path))
-	if err != nil {
+	var b json.RawMessage
+	if store.ReadJSON(store.Path(path), &b) != nil {
 		return
 	}
 	var s player.Session
@@ -189,7 +221,12 @@ func (a *app) restoreSession() {
 		}
 	}
 	a.savedSession = string(b)
-	if !a.pl.Restore(s) {
+	opened := a.pl.Current() != nil
+	if opened {
+		if s.Radio != "" || a.openedGen != a.pl.RadioGeneration() || !a.pl.RestoreAround(s) {
+			return
+		}
+	} else if !a.pl.Restore(s) {
 		return
 	}
 	a.loadResume()
@@ -203,5 +240,8 @@ func (a *app) restoreSession() {
 	a.recheckQueue(true)
 	if s.Radio != "" && a.pl.Current() != nil {
 		a.pl.AttachRadio(s.Radio, a.radioFeed(s.Radio))
+	}
+	if a.settings.PlayOnStart && !opened {
+		a.pl.SetPlaying(true)
 	}
 }

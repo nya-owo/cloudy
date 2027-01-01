@@ -79,7 +79,6 @@ type IndexItem struct {
 	Numbered bool        `json:"numbered,omitempty"`
 	Keyed    bool        `json:"keyed,omitempty"`
 	Grouped  bool        `json:"grouped,omitempty"`
-	Decoded  bool        `json:"decoded,omitempty"`
 	ModTime  time.Time   `json:"modTime,omitzero"`
 }
 
@@ -111,6 +110,8 @@ type UploadJob struct {
 	Album  string `json:"album,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Lists are the playlists it goes into once it is up.
+	Lists []music.Ref `json:"lists,omitempty"`
 }
 
 type UploadQueue struct {

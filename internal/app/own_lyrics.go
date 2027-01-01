@@ -15,13 +15,13 @@ import (
 )
 
 // The listener's own lyrics (1.4.0, a viewer's ask): an .lrc file chosen
-// for a song shows in place of NetEase's, on Now Playing, the desktop and
+// for a song shows in place of its source's, on Now Playing, the desktop and
 // everywhere lyrics show. A copy is kept beside the settings, so the file
 // chosen may move or go.
 
 // ownLyricsKey is what a song's own lyrics are kept under: "song:" and its
 // NetEase id, or a file of the listener's own music by its path, as 1.4.0
-// named them. Another source's songs have none yet.
+// named them, or "song:" and the reference of another source's song.
 func ownLyricsKey(t music.Track) string {
 	switch {
 	case t.IsEpisode():
@@ -30,6 +30,8 @@ func ownLyricsKey(t music.Track) string {
 		return "song:" + t.ID
 	case t.Source == music.Local && t.LocalPath != "":
 		return ownSongKey(t.LocalPath)
+	case t.Source != music.Local && t.Source != "" && t.ID != "":
+		return "song:" + t.Ref().Key()
 	}
 	return ""
 }
@@ -63,7 +65,7 @@ func readOwnLyrics(dir string, t music.Track) []lyrics.Line {
 	if err != nil {
 		return nil
 	}
-	return lyrics.FromText(string(b))
+	return lyrics.FromText(lyrics.Decode(b))
 }
 
 // useOwnLyrics has the player take a song's own lyrics before any other.
@@ -136,7 +138,7 @@ func keepOwnLyrics(dir string, t music.Track, from string) (string, bool) {
 	if err != nil {
 		return "读取歌词文件失败：" + err.Error(), false
 	}
-	if len(lyrics.FromText(string(b))) == 0 {
+	if len(lyrics.FromText(lyrics.Decode(b))) == 0 {
 		return "这个文件里没有能识别的歌词", false
 	}
 	path := ownLyricsPath(dir, t)

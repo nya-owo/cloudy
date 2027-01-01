@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
-	"image/jpeg"
+	_ "image/jpeg"
 	_ "image/png"
 	"math"
 	"slices"
@@ -13,10 +13,10 @@ import (
 	"weak"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	xdraw "golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
 
+	"github.com/nya-owo/cloudy/internal/picture"
 	"github.com/nya-owo/cloudy/internal/scene"
 )
 
@@ -26,13 +26,21 @@ type artwork struct {
 	bmp      *ui.Bitmap
 	sticker  *stickerAnimation
 	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
+	tint     style.Color // the cover's most vivid color
 	// light is how light the cover is on the whole, 0 black to 1 white,
 	// for a cover with a backdrop: a dark one is lifted on a light page.
 	light float32
 	// palette is what the cover is made of, its ground first
 	// (coverPalette), for Now Playing's covers, which have a backdrop.
-	palette []ui.Color
+	palette []style.Color
+	// tones are its still backdrop's, for a cover with one.
+	tones coverTones
+	// hues are its two main hues, for the logo (coverHues), for a cover
+	// with a backdrop; none for one of no color.
+	hues []coverHue
+	// corner is how light the cover is at its top left, 0 to 1, for a cover
+	// with a backdrop: the logo's ground, where glass shows it (logoDye).
+	corner float32
 	// scene is what 换景 sees of it, for a cover with a backdrop.
 	scene   scene.Cover
 	failed  bool
@@ -50,9 +58,12 @@ type artCache struct {
 	// gone are the covers dropped, for as long as something else holds
 	// them: Now Playing keeps the cover it shows, which comes back as it
 	// was rather than loading again.
-	gone  map[string]weak.Pointer[artwork]
-	busy  map[string]bool
+	gone map[string]weak.Pointer[artwork]
+	busy map[string]bool
+	// sem are the places to fetch covers, and reads those to read and decode
+	// them: what is on the disk does not wait for a server that is slow.
 	sem   chan struct{}
+	reads chan struct{}
 	post  func(func())
 	now   func() time.Time
 	size  int // the bytes the covers in art keep
@@ -72,7 +83,7 @@ type artCache struct {
 const artLimit = 32 << 20
 
 func newArtCache(post func(func())) *artCache {
-	return &artCache{art: map[string]*artwork{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]bool{}, sem: make(chan struct{}, 8), post: post, now: time.Now, limit: artLimit}
+	return &artCache{art: map[string]*artwork{}, gone: map[string]weak.Pointer[artwork]{}, busy: map[string]bool{}, sem: make(chan struct{}, 8), reads: make(chan struct{}, 8), post: post, now: time.Now, limit: artLimit}
 }
 
 // add keeps a cover, and drops those asked for least recently once the
@@ -186,9 +197,7 @@ func (c *artCache) getArtwork(url string, backdrop, sticker, animate bool) *artw
 	}
 	c.busy[key] = true
 	go func() {
-		c.sem <- struct{}{}
-		a, err := loadArtVia(c.disk, url, backdrop, sticker, animate)
-		<-c.sem
+		a, err := c.load(url, backdrop, sticker, animate)
 		c.post(func() {
 			delete(c.busy, key)
 			if err != nil {
@@ -217,27 +226,34 @@ const artRelease = time.Second
 // until restart or making a new request on every frame while offline.
 const artRetry = 30 * time.Second
 
-func loadArt(url string, backdrop, sticker, animate bool) (*artwork, error) {
-	return loadArtVia(nil, url, backdrop, sticker, animate)
-}
-
-// loadArtVia is loadArt, reading the bytes from disk if it keeps them,
-// and keeping those it fetches.
-func loadArtVia(disk *artDisk, url string, backdrop, sticker, animate bool) (*artwork, error) {
+// load makes the artwork of url, from the disk if that keeps its bytes, and
+// keeping there those it fetches.
+func (c *artCache) load(url string, backdrop, sticker, animate bool) (*artwork, error) {
 	var limit int64
 	if sticker {
 		limit = stickerInputLimit
 	}
-	b, kept := disk.read(url)
+	c.reads <- struct{}{}
+	defer func() { <-c.reads }()
+	b, kept := c.disk.read(url)
 	if !kept {
 		var err error
-		if b, err = fetchPictureLimited(url, limit); err != nil {
+		if picture.Local(url) {
+			b, err = fetchPictureLimited(url, limit)
+		} else {
+			<-c.reads
+			c.sem <- struct{}{}
+			b, err = fetchPictureLimited(url, limit)
+			<-c.sem
+			c.reads <- struct{}{}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	a, err := artOf(b, url, backdrop, sticker, animate)
 	if err == nil && !kept {
-		disk.write(url, b)
+		c.disk.write(url, b)
 	}
 	return a, err
 }
@@ -253,6 +269,7 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 	if _, n := pictureSize(url); n > 0 {
 		b = thumbnail(b, n)
 	}
+	b = stripPNGAlphaTransparency(stillCover(b))
 	bmp, img, err := decodeArt(b)
 	if err != nil {
 		return nil, err
@@ -262,7 +279,8 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 		blurred := blurImage(img)
 		a.backdrop = ui.NewBitmap(blurred)
 		a.size += len(blurred.Pix)
-		a.palette = coverPalette(img)
+		a.palette, a.tones = coverPalette(img), tonesOfCover(img)
+		a.hues, a.corner = coverHues(img), cornerLight(img)
 		a.light = meanLight(img)
 		a.scene = scene.CoverOf(img)
 	}
@@ -274,30 +292,10 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 // quickly as a row comes back into view. Already small, or not a picture
 // it reads, it stays as it is.
 func thumbnail(b []byte, n int) []byte {
-	still := stillCover(b)
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(still))
-	if err != nil || cfg.Width <= n && cfg.Height <= n {
-		return b
+	if small, ok := picture.Shrink(stillCover(b), n); ok {
+		return small
 	}
-	img, _, err := image.Decode(bytes.NewReader(still))
-	if err != nil {
-		return b
-	}
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	if w <= n && h <= n || w <= 0 || h <= 0 {
-		return b
-	}
-	tw, th := n, max(1, h*n/w)
-	if h > w {
-		tw, th = max(1, w*n/h), n
-	}
-	out := image.NewRGBA(image.Rect(0, 0, tw, th))
-	xdraw.CatmullRom.Scale(out, out.Bounds(), img, img.Bounds(), xdraw.Src, nil)
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: 90}); err != nil {
-		return b
-	}
-	return buf.Bytes()
+	return b
 }
 
 // decodeArt decodes a cover twice: as a bitmap, which keeps the data to
@@ -403,7 +401,7 @@ func meanLight(img image.Image) float32 {
 	small := shrink(img, 16)
 	sum, n := 0.0, 0
 	for i := 0; i < len(small.Pix); i += 4 {
-		sum += luminance(ui.RGB(small.Pix[i], small.Pix[i+1], small.Pix[i+2]))
+		sum += luminance(style.RGB(small.Pix[i], small.Pix[i+1], small.Pix[i+2]))
 		n++
 	}
 	if n == 0 {
@@ -442,7 +440,7 @@ func shrink(img image.Image, n int) *image.RGBA {
 
 // dominantColor returns the most vivid color that covers much of img: the
 // hue that its saturated pixels share most, at their mean.
-func dominantColor(img image.Image) ui.Color {
+func dominantColor(img image.Image) style.Color {
 	small := shrink(img, 24)
 	const buckets = 18
 	var weight [buckets]float64
@@ -468,10 +466,10 @@ func dominantColor(img image.Image) ui.Color {
 	}
 	if weight[best] < 2 {
 		n := float64(len(small.Pix) / 4)
-		return ui.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
+		return style.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
 	}
 	w := weight[best]
-	return ui.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
+	return style.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
 }
 
 func hsv(r, g, b float64) (h, s, v float64) {

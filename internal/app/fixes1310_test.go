@@ -34,6 +34,7 @@ func TestDeleteOwnCommentKeepsTheApp(t *testing.T) {
 	// Among the latest, chosen over the best (2026-12-01).
 	a.comments.newest = true
 	a.npComments = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -106,7 +107,9 @@ func TestCoversKeptOnDisk(t *testing.T) {
 	png.Encode(&buf, img)
 	url := "https://p1.music.126.net/never-fetched.jpg?param=96y96"
 	d.write(url, buf.Bytes())
-	a, err := loadArtVia(d, url, false, false, false)
+	c := newArtCache(nil)
+	c.disk = d
+	a, err := c.load(url, false, false, false)
 	if err != nil || a == nil || a.bmp == nil {
 		t.Fatalf("not read back from disk: %v", err)
 	}
@@ -185,6 +188,7 @@ func TestSidebarAsChosen(t *testing.T) {
 	}
 	// Its menu offers no hiding, only editing, which opens the settings
 	// with the list open.
+	a.redraw()
 	tt.Frame()
 	if err := tt.RightClick("为你推荐"); err != nil {
 		t.Fatal(err)
@@ -247,7 +251,7 @@ func TestDownloadedSongsHaveHearts(t *testing.T) {
 // an ellipsis, as one piece longer than the column was (1.3.9).
 func TestStandingEnglishWraps(t *testing.T) {
 	var pieces []deskPiece
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		pieces = deskPieces([]rune("I don't want to play around 我们"), 32, 800, "")
 	}, 300, 300)
 	tt.Frame()

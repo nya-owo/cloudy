@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,64 +160,83 @@ func Read(path string) (*Song, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Song{Path: path}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".mp3":
-		readMP3(f, info.Size(), s)
-	case ".flac":
-		readFLAC(f, info.Size(), s)
-	case ".wav":
-		readWAV(f, info.Size(), s)
-	case ".m4a", ".m4b":
-		readMP4(f, info.Size(), s)
-	case ".aac":
-		readADTS(f, info.Size(), s)
-	case ".dsf":
-		readDSF(f, info.Size(), s)
-	case ".dff":
-		readDFF(f, info.Size(), s)
-	case ".aif", ".aiff", ".aifc":
-		readAIFF(f, info.Size(), s)
-	case ".wma":
-		readWMA(f, info.Size(), s)
-	case ".ogg", ".oga":
-		readOGG(f, info.Size(), s)
-	default:
+	if !Playable(filepath.Ext(path)) {
 		return nil, fmt.Errorf("local: %s is not a song the player plays", path)
 	}
+	s := &Song{Path: path}
+	readTags(f, info.Size(), s)
 	s.identify()
 	infer(s)
 	return s, nil
 }
 
-// Some taggers write GBK in single-byte ID3 fields or even in UTF-8
-// comments. Decode before JSON or the renderer replaces the original bytes.
+// readTags reads what the file of s says of it. The files are anyone's: one
+// broken in a way its reader does not know keeps what was read so far, and
+// does not end the app, again at each launch, as the library is scanned.
+func readTags(r io.ReaderAt, size int64, s *Song) {
+	defer func() {
+		if e := recover(); e != nil {
+			log.Printf("local: tags of %s: %v\n%s", s.Path, e, debug.Stack())
+		}
+	}()
+	switch strings.ToLower(filepath.Ext(s.Path)) {
+	case ".mp3":
+		readMP3(r, size, s)
+	case ".flac":
+		readFLAC(r, size, s)
+	case ".wav":
+		readWAV(r, size, s)
+	case ".m4a", ".m4b":
+		readMP4(r, size, s)
+	case ".aac":
+		readADTS(r, size, s)
+	case ".dsf":
+		readDSF(r, size, s)
+	case ".dff":
+		readDFF(r, size, s)
+	case ".aif", ".aiff", ".aifc":
+		readAIFF(r, size, s)
+	case ".wma":
+		readWMA(r, size, s)
+	case ".ogg", ".oga":
+		readOGG(r, size, s)
+	}
+}
+
+// tagText is a tag's text in UTF-8. What is not UTF-8 is Latin-1, or GBK, as
+// older Chinese software writes it whatever encoding the tag names: GBK where
+// the file's name, base, says the same, or where four bytes or more in a row
+// are not ASCII, which two Chinese characters are and Western words are not.
 func tagText(v, base string) string {
+	v = strings.TrimSpace(v)
 	if utf8.ValidString(v) {
-		return strings.TrimSpace(v)
+		return v
 	}
-	latin := strings.TrimSpace(textOf([]byte(v), 0))
-	if strings.Contains(base, latin) {
-		return latin
-	}
-	gbk, err := simplifiedchinese.GBK.NewDecoder().String(v)
-	if err != nil || strings.ContainsRune(gbk, utf8.RuneError) {
-		return latin
-	}
-	gbk = strings.TrimSpace(gbk)
-	if strings.Contains(base, gbk) {
-		return gbk
-	}
-	// One accented Latin-1 letter and its neighbour can also make a
-	// GBK character. Without a filename match, look for two in a row.
-	prev := false
-	for _, r := range gbk {
-		if prev && r >= utf8.RuneSelf {
+	if gbk, err := simplifiedchinese.GBK.NewDecoder().String(v); err == nil {
+		if strings.Contains(base, gbk) {
 			return gbk
 		}
-		prev = r >= utf8.RuneSelf
+		// An ID3v1 field may end in the middle of a character.
+		gbk = strings.TrimSuffix(gbk, string(utf8.RuneError))
+		if !strings.ContainsRune(gbk, utf8.RuneError) && beyondASCII(v) >= 4 {
+			return gbk
+		}
 	}
-	return latin
+	return strings.TrimSpace(textOf([]byte(v), 0))
+}
+
+// beyondASCII is the most bytes of v in a row that are not ASCII.
+func beyondASCII(v string) int {
+	most, n := 0, 0
+	for i := range len(v) {
+		if v[i] < utf8.RuneSelf {
+			n = 0
+			continue
+		}
+		n++
+		most = max(most, n)
+	}
+	return most
 }
 
 // infer fills what the tags left empty from the file's name.
@@ -300,7 +321,9 @@ func readID3v2(b []byte, s *Song) {
 		return
 	}
 	version, flags := b[3], b[5]
-	b = b[10 : 10+syncsafe(b[6:10])]
+	// A WAV or an AIFF holds the tag in a chunk, which a broken one says it
+	// is longer than.
+	b = b[10:min(10+syncsafe(b[6:10]), int64(len(b)))]
 	if flags&0x80 != 0 {
 		b = deunsynchronize(b)
 	}
@@ -706,6 +729,7 @@ func readVorbisComment(b []byte, s *Song) {
 	}
 	count := int(binary.LittleEndian.Uint32(b[:4]))
 	b = b[4:]
+	named := false // by ALBUMARTIST
 	for range count {
 		v, ok := read()
 		if !ok {
@@ -722,7 +746,13 @@ func readVorbisComment(b []byte, s *Song) {
 			s.Artist = first(s.Artist, value)
 		case "ALBUM":
 			s.Album = first(s.Album, value)
-		case "ALBUMARTIST", "ALBUM ARTIST":
+		case "ALBUMARTIST":
+			// It wins over ALBUM ARTIST, wherever that comes: tag editors
+			// show and change this one, and leave the other as it was (#855).
+			if !named && value != "" {
+				s.AlbumArtist, named = value, true
+			}
+		case "ALBUM ARTIST":
 			s.AlbumArtist = first(s.AlbumArtist, value)
 		case "CLOUDY_SOURCE", "CLOUDY_TRACK_ID", "NETEASE_ID":
 			s.text(key, value)

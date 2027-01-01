@@ -126,6 +126,43 @@ func TestPauseFades(t *testing.T) {
 	}
 }
 
+// Paused, the position stays where the listener paused, though the music is
+// heard to fade out after it, and the music plays on from there: the lyrics
+// lit on for a moment after the button showed it paused.
+func TestPauseStopsThePositionAtOnce(t *testing.T) {
+	ch, p := posted()
+	defer p.out.Close()
+	p.gen = 1 // as a song loaded has it
+	p.out.Seek(90 * time.Second)
+	// The output takes a moment to open: paused before, nothing moves.
+	for end := time.Now().Add(5 * time.Second); p.Position() < 90*time.Second+50*time.Millisecond; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Skip("no output plays here")
+		}
+	}
+	p.TogglePlay()
+	at := p.Position()
+	for end := time.Now().Add(fadeOut / 2); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if got := p.Position(); got != at {
+			t.Fatalf("fading out, the position went on from %v to %v", at, got)
+		}
+	}
+	next(t, ch)
+	time.Sleep(150 * time.Millisecond) // what the output held is played
+	for _, got := range []time.Duration{p.Position(), p.out.Position()} {
+		if d := got - at; d < -time.Millisecond || d > time.Millisecond {
+			t.Fatalf("paused at %v, it is at %v", at, got)
+		}
+	}
+	// Moved while it fades out, it is where it was moved.
+	p.TogglePlay()
+	p.TogglePlay()
+	p.Seek(30 * time.Second)
+	if got := p.Position(); got != 30*time.Second {
+		t.Fatalf("moved to 30s as it paused, it is at %v", got)
+	}
+}
+
 // A seek playing pauses, which fades out over a few milliseconds, and
 // plays again once there, its position the one asked for meanwhile.
 func TestSeekWithoutClick(t *testing.T) {
@@ -383,6 +420,39 @@ func TestPruneKeepsSongsKeptTogether(t *testing.T) {
 			t.Fatalf("%s was dropped", name)
 		}
 		c.settled(path)
+	}
+}
+
+// An unlimited song cache keeps existing files and accepts tracks larger than the finite per-song threshold.
+func TestUnlimitedCacheKeepsAnySongSize(t *testing.T) {
+	dir := t.TempDir()
+	c := NewCache(dir, -1)
+	old := filepath.Join(dir, "0-exhigh.mp3")
+	if err := os.WriteFile(old, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.SetLimit(-1)
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("unlimited cache dropped an existing song: %v", err)
+	}
+
+	st := &Stream{Level: "exhigh", Type: "mp3", Size: 8 << 20}
+	part := c.part(st)
+	if part == nil {
+		t.Fatal("unlimited cache rejected a large song")
+	}
+	if _, err := part.Write([]byte("large")); err != nil {
+		t.Fatal(err)
+	}
+	part.Close()
+	path, ok := c.keep("1", st, part.Name(), st.Size)
+	if !ok {
+		t.Fatal("unlimited cache did not keep a large song")
+	}
+	c.settled(path)
+	c.SetLimit(-1)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("unlimited cache pruned a kept song: %v", err)
 	}
 }
 

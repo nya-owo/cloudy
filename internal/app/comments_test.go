@@ -1,7 +1,7 @@
 package app
 
 import (
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,22 +17,26 @@ func TestCommentCountHoldsWhileLoading(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	a.npComments = true
 	a.comments = commentState{track: neteaseKey(2), loaded: true, total: 128}
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	a.pl.Next()
 	a.comments = commentState{track: neteaseKey(3), loading: true}
+	a.redraw()
 	tt.Frame()
 	if _, ok := tt.Find("评论 128"); !ok {
 		t.Fatal("the count went as the next song's loads")
 	}
 	a.comments.loading, a.comments.loaded, a.comments.total = false, true, 96
+	a.redraw()
 	tt.Frame()
 	if _, ok := tt.Find("评论 96"); !ok {
 		t.Error("the count did not change once loaded")
 	}
 	a.pl.Next()
 	a.comments = commentState{track: neteaseKey(1), loaded: true}
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("评论"); !ok {
@@ -90,6 +94,7 @@ func TestLikeComment(t *testing.T) {
 	cm := music.Comment{ID: "9", Text: "好听", Likes: 41}
 	a.comments = commentState{track: neteaseKey(2), source: music.NetEase, thread: "R_SO_4_2", loaded: true, total: 1, hot: []music.Comment{cm}, latest: []music.Comment{cm}}
 	a.npComments = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -125,15 +130,17 @@ func TestCommentsDrawerOnlyOverLyrics(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	a.comments = commentState{track: neteaseKey(2), loaded: true, total: 3}
 	a.npComments, a.npPane = true, paneLyrics
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("收起评论"); !ok {
 		t.Fatal("the drawer is not out over the lyrics")
 	}
 	a.npPane = paneQueue
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.npCommentsOut() || a.npDrawer > 0.01 {
+	if a.npCommentsOut() || a.npDrawer.Get() > 0.01 {
 		t.Errorf("over the queue the drawer is out (%.2f)", a.npDrawer)
 	}
 	a.npPane = paneLyrics
@@ -162,6 +169,7 @@ func TestCommentsBestOrLatest(t *testing.T) {
 	a.comments = commentState{track: neteaseKey(2), source: music.NetEase, thread: "R_SO_4_2", loaded: true, total: 2,
 		hot: []music.Comment{best}, latest: []music.Comment{late}}
 	a.npComments = true
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if _, ok := tt.Find("精彩的一条"); !ok {
@@ -200,6 +208,7 @@ func TestCommentSelectCopy(t *testing.T) {
 	cm.Author = "听歌的人"
 	a.comments = commentState{track: neteaseKey(2), source: music.NetEase, thread: "R_SO_4_2", loaded: true, total: 1, hot: []music.Comment{cm}, latest: []music.Comment{cm}}
 	a.npComments = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -208,20 +217,19 @@ func TestCommentSelectCopy(t *testing.T) {
 		t.Fatal("no comment")
 	}
 	y := r.Y + r.H/2
-	tt.Press(r.X+2, y)
+	tt.Press(ui.Point{X: r.X + 2, Y: y}, 0)
 	for i := 1; i <= 6; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(r.X+2+(r.W*0.4)*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: r.X + 2 + (r.W*0.4)*float32(i)/6, Y: y})
 	}
-	tt.Release(r.X+2+r.W*0.4, y)
+	tt.Release(ui.Point{X: r.X + 2 + r.W*0.4, Y: y})
 	tt.Frame()
-	tt.RightClickAt(r.X+r.W*0.2, y)
-	tt.Frame()
-	items := strings.Join(tt.Menu(), " ")
-	if !strings.Contains(items, "复制评论") {
-		t.Fatalf("the menu on the words: %q", items)
+	tt.RightClickAt(ui.Point{X: r.X + r.W*0.2, Y: y})
+	settle(tt)
+	if a.menu.onDark {
+		t.Error("the menu is dark over the drawer, which takes the theme")
 	}
-	if err := tt.ChooseMenuItem("复制评论"); err != nil {
+	if err := tt.Click("复制评论"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -232,4 +240,44 @@ func TestCommentSelectCopy(t *testing.T) {
 	if a.comments.hot[0].Liked {
 		t.Fatal("dragging over the words liked the comment")
 	}
+}
+
+// The next page of comments starts after all that came, those shown already
+// and the listener's own counted, so that no page is asked for twice.
+func TestCommentPagesGoOn(t *testing.T) {
+	asked := make(chan int, 1)
+	threadComments = func(_, _ string, offset, _ int) (*music.CommentPage, error) {
+		asked <- offset
+		return nil, errors.New("test")
+	}
+	defer func() { threadComments = realThreadComments }()
+	a := newTestApp()
+	cs := &a.comments
+	*cs = commentState{source: music.NetEase, thread: "R_SO_4_2"}
+	page := func(want int, ids ...string) {
+		t.Helper()
+		cs.loading = false
+		a.loadComments(cs)
+		if got := wait(t, asked, "a page"); got != want {
+			t.Fatalf("asked from %d, want %d", got, want)
+		}
+		p := &music.CommentPage{Total: 100, More: true}
+		for _, id := range ids {
+			p.Comments = append(p.Comments, music.Comment{ID: id})
+		}
+		cs.came(want, p)
+	}
+	page(0, "1", "2", "3")
+	page(3, "2", "3", "1") // three new ones pushed them on
+	page(6, "4")
+	if len(cs.latest) != 4 {
+		t.Fatalf("%d comments", len(cs.latest))
+	}
+	deleteComment = func(_, _, _ string) error { asked <- -1; return nil }
+	defer func() { deleteComment = realDeleteComment }()
+	a.removeComment(cs, "4")
+	if got := wait(t, asked, "the deletion"); got != -1 {
+		t.Fatal(got)
+	}
+	page(6)
 }

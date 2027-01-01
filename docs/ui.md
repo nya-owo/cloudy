@@ -32,6 +32,11 @@ picture to a page, of what it sets, and calm rows after it.
   tints the window and the sidebar a little), or the cover's
   (`AccentCover`). Nothing else may set a fixed accent color. The settings'
   switches take the cover color a little greyer.
+- The logo at the top of the sidebar (`side_logo.go`) takes two hues of the
+  cover, at lightnesses of our own that read on the sidebar, not the accent: gray
+  for a cover of no color, the icon's own colors with nothing playing. It stands
+  in one row with the search field, over the pages' icons; the app's name is not
+  written there.
 - `onDark` means a surface that is dark whatever the theme: Now Playing, the
   desktop lyrics, the mini window. Every pane, menu and control drawn there
   takes `onDark` and white ink.
@@ -103,12 +108,20 @@ picture to a page, of what it sets, and calm rows after it.
   - an icon on its own: `iconButton` / `roundButton` (a soft circle under the
     pointer, 0.88 when pressed);
   - play and pause: `playButton` (the icons trade places on a spring);
-  - a capsule with words on a page: `pillButton`, or `wordPill` where its
-    words go when there is no room; with how many did what it does, 收藏,
-    评论, 分享: `socialPill` (the number rolls; the words show for none);
+  - a page's header has one filled capsule, its main button (播放):
+    `pillButton` in the accent. What goes beside it (随机播放, 心动模式, 关注)
+    is a `softPill`, the palette's `hover` veil, so that the backdrop shows
+    through; never `pal.solid`, a patch on a colored one. It is a `wordPill`
+    where its words go when there is no room;
+  - with how many did what it does, 收藏, 评论, 分享: `socialPill` (the number
+    rolls; the words show for none). 评论, 分享, an album's 下载 and ⋯ have no
+    fill until the pointer is on them (`bareBase`) and stand closer
+    (`headFitting.bareGap`);
   - comments: `drawComments`, the one drawer, over Now Playing and the pages;
   - a dialog's buttons: `dialogFooter` with `primaryButton` (accent),
-    `dangerButton` (red) or plain `ui.Button`;
+    `dangerButton` (red) or `settingButton` for the plain one;
+  - something to try again: `a.retryButton`, the arrow and the words in a
+    `settingButton`, on every page and at the end of a list;
   - a choice among a few: `a.segmented` / `segmentedControl`, or
     `segmentedIcons` for icons (the capsule turns to a liquid lens as it
     slides). **Rule** (2026-11-28): there is one segmented control. Its
@@ -119,14 +132,37 @@ picture to a page, of what it sets, and calm rows after it.
     in the settings too (`k.pick`, `k.pickIcons`), and in a dialog (歌词
     下载's LRC / SRT); more are a value and its ⌄.
   - a value and its ⌄ in a settings row: `k.choose` / `a.valueSelect`; its
-    ⌄ points up where the list opens upward (`selectOpensUp`).
+    ⌄ points down at rest and turns up while the list is open, whichever way
+    that opens (decided 2026-12-29).
   - **Rule** (2026-11-29, the owner): every row of a menu has an icon, or none
     has (`TestMenusHaveIconsOrNone`); what deletes is last, in a group of its
     own, and turns red under the pointer (`danger`).
   - a menu: `menuAction` rows through `a.menuBelow` / `a.openMenu`; a song's
     menu is `songMenuLabeled`.
+  - **Rule** (2026-12-31, the owner): a new playlist is named where it will
+    be, in a row of the sidebar's list (`nameRow`), and one renamed from
+    there on its own row; asked for from elsewhere (a song, 本周, Ctrl+N), in
+    a small dialog with what goes in it (`playlistNameDialog`).
+  - a text field is a `ui.TextInputBase` in the app's own shape (a capsule 40
+    high in a dialog, the row itself in a list), with a soft accent ring
+    while it has the focus; never the framework's own look. `fieldPill` is
+    the capsule, `fieldBox` the same with corners of its own, for several
+    lines.
+  - a question that has to be answered: `a.confirm` from a goroutine, which
+    waits, or `a.askNow`; a dialog of ours, never the system's message box.
+    What loses something is a `dangerButton`.
+  - the menu of a text field or of words that select comes from the
+    framework through `a.textMenu` and is drawn as our own menus are; never
+    the system's.
+  - a color: `a.colorPicker`, for the accent and for desktop lyrics.
   - a state change to tell the listener: `a.say(what, msg)`, a toast that
     replaces the last one about the same thing.
+  - **Rule** (2026-12-31, the owner): a scroll bar never lies over what it
+    scrolls. A bar takes `barLane` (12) at its edge, over the content, so
+    whatever scrolls keeps that clear: `barBeside` runs it in the margin of
+    what holds the list, the rows where they were, and `slimBar` is the
+    thinner one of small panes (menus, the queue), clear of their round
+    corners (`scroll_lane.go`, `TestScrollBarsKeepOffRows`).
   - what a control does: its tooltip, not a grey line under it.
   - a list loaded a page at a time ends in `a.pageFoot`; an empty or failed
     page in `a.empty` / `a.centered`.

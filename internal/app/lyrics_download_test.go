@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,7 @@ func TestLyricDownloadMenuOptions(t *testing.T) {
 			a.pl.Cue([]music.Track{fixtureTrack(7, music.Track{Name: "song", Duration: 10000})})
 			a.pl.SetLyrics(lyrics.Build("[00:01]lyrics", "", ""))
 			a.nowPlaying = tc.nowPlaying
+			a.settings.NpCalm = false // its menu is clicked with no pointer in the window
 			tt := ui.NewTester(a.view, 1180, 800)
 			tt.SetScale(0.3)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -252,7 +254,13 @@ func TestLyricDownloadTranslationToggle(t *testing.T) {
 	a.pl.Cue([]music.Track{song})
 	a.pl.SetLyrics(lyrics.Build("[00:01]original", "[00:01]translation", ""))
 	a.openLyricDownload(song)
-	tt := ui.NewTester(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.motion = motionOff; a.lyricDownloadDialog(c) }, 480, 400)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		a.pal = paletteFor(c.Theme())
+		a.motion = motionOff
+		a.lyricDownloadDialog()
+	}, 480, 400)
 	if err := tt.Click("切换歌词翻译"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +297,13 @@ func TestLyricDownloadConditionalOptions(t *testing.T) {
 	a.settings = defaultSettings()
 	song := namedSong(7, "song")
 	a.openLyricDownload(song)
-	tt := ui.NewTester(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.motion = motionOff; a.lyricDownloadDialog(c) }, 480, 560)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		a.pal = paletteFor(c.Theme())
+		a.motion = motionOff
+		a.lyricDownloadDialog()
+	}, 480, 560)
 	if err := tt.Click("SRT"); err != nil {
 		t.Fatal(err)
 	}
@@ -379,8 +393,8 @@ func TestLyricDownloadSeparateFiles(t *testing.T) {
 
 // Cancelling either split dialog, absent translations and invalid companion paths cannot change existing files.
 func TestLyricDownloadSeparateCancellation(t *testing.T) {
-	oldFolder, oldConfirm := chooseLyricFolder, confirmLyricOverwrite
-	defer func() { chooseLyricFolder, confirmLyricOverwrite = oldFolder, oldConfirm }()
+	oldFolder := chooseLyricFolder
+	defer func() { chooseLyricFolder = oldFolder }()
 	dir := t.TempDir()
 	r := lyricDownloadRequest{song: namedSong(0, "song"), loaded: true, translations: true, separate: true, format: "lrc", lines: lyrics.Build("[00:01]original", "[00:01]translation", "")}
 	chooseLyricFolder = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
@@ -393,12 +407,12 @@ func TestLyricDownloadSeparateCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirmed := false
-	confirmLyricOverwrite = func(opts mygo.MessageOptions) (mygo.MessageResult, error) {
+	r.overwrite = func(folder string, names []string) bool {
 		confirmed = true
-		if !strings.Contains(opts.Detail, "song-翻译.lrc") {
-			t.Error("overwrite dialog omitted the existing companion file")
+		if folder != dir || !slices.Equal(names, []string{"song-翻译.lrc"}) {
+			t.Errorf("asked about %v in %s", names, folder)
 		}
-		return mygo.MessageResult{Button: 0}, nil
+		return false
 	}
 	if result, err := r.save(); result != "" || err != nil || !confirmed {
 		t.Fatalf("cancelled overwrite = %q, %v, confirmed %v", result, err, confirmed)
@@ -409,7 +423,7 @@ func TestLyricDownloadSeparateCancellation(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "song-原词.lrc")); !os.IsNotExist(err) {
 		t.Fatal("cancel wrote the original file")
 	}
-	confirmLyricOverwrite = func(mygo.MessageOptions) (mygo.MessageResult, error) { return mygo.MessageResult{Button: 1}, nil }
+	r.overwrite = func(string, []string) bool { return true }
 	if _, err := r.save(); err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +479,13 @@ func TestLyricDownloadDuringResize(t *testing.T) {
 	a.pl.SetLyrics(lyrics.Build("[00:01]original", "[00:01]translation", ""))
 	a.openLyricDownload(song)
 	a.lyricDownload.timestamps, a.lyricDownload.translations = false, false
-	tt := ui.NewTester(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.motion = motionFull; a.lyricDownloadDialog(c) }, 600, 620)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		a.pal = paletteFor(c.Theme())
+		a.motion = motionFull
+		a.lyricDownloadDialog()
+	}, 600, 620)
 	tt.Advance(time.Second)
 	for _, control := range []string{"切换歌词时间戳", "切换歌词翻译", "切换分离翻译"} {
 		if err := tt.Click(control); err != nil {

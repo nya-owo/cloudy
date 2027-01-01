@@ -3,6 +3,9 @@ package app
 import (
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -10,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nya-owo/cloudy/internal/download"
 	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 // socialAlbum shows the page of an album many saved, in a window w wide.
@@ -26,7 +32,7 @@ func socialAlbum(w int) (*app, *ui.Tester) {
 	}
 	a.albums[neteaseRef(7)] = &albumData{album: fixtureAlbumPage(*al), counts: music.Counts{Saved: 15381, Comments: 292, Shares: 413}}
 	a.route = route{page: pageAlbum, ref: neteaseRef(7)}
-	tt := ui.NewTester(a.view, w, 800)
+	tt := ui.NewTester(a.view, float32(w), 800)
 	tt.Frame()
 	return a, tt
 }
@@ -50,7 +56,7 @@ func TestAlbumComments(t *testing.T) {
 	settle(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !a.pageCommentsOut() || a.more.social.k < 0.99 {
+	if !a.pageCommentsOut() || a.more.social.k.Get() < 0.99 {
 		t.Fatalf("out %v, %v of the way", a.pageCommentsOut(), a.more.social.k)
 	}
 	if err := tt.Click("收起评论"); err != nil {
@@ -86,8 +92,9 @@ func TestAlbumCommentsApartFromTheSong(t *testing.T) {
 	own, other := music.Comment{ID: "9", Text: "我的"}, music.Comment{ID: "8", Text: "神专"}
 	own.AuthorID, other.AuthorID = "1", "2"
 	a.comments = commentState{track: neteaseKey(5), thread: "R_SO_4_5", loaded: true, total: 1, latest: []music.Comment{{ID: "9"}}}
-	a.more.social = pageSocial{out: true, at: a.route, gen: a.accountGen,
-		cs: commentState{source: music.NetEase, thread: "R_AL_3_7", loaded: true, total: 292, latest: []music.Comment{own, other}}}
+	a.more.social.out, a.more.social.at, a.more.social.gen = true, a.route, a.accountGen
+	a.more.social.cs = commentState{source: music.NetEase, thread: "R_AL_3_7", loaded: true, total: 292, latest: []music.Comment{own, other}}
+	a.redraw()
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
@@ -175,6 +182,7 @@ func TestSharePage(t *testing.T) {
 	a := editTestApp()
 	a.playlists[neteaseRef(10)].OwnerID, a.playlists[neteaseRef(10)].Private = a.myID(), true
 	tt = ui.NewTester(a.view, 1200, 800)
+	a.redraw()
 	tt.Frame()
 	if _, ok := tt.Find("分享"); ok {
 		t.Error("a private playlist offers its link")
@@ -207,6 +215,40 @@ func TestPageEndsBeforeTheDrawer(t *testing.T) {
 		if end, drawer := w-pageRoom(w, 1), w-16-pageDrawerWidth(w); end > drawer-4 {
 			t.Errorf("a page %v wide ends at %v, the drawer begins at %v", w, end, drawer)
 		}
+	}
+}
+
+// The cover's colors behind the top of a page go on behind the drawer of
+// comments: they ended where the page makes room for it, and the plain page
+// showed around the drawer (#736).
+func TestPageAuraGoesBehindTheDrawer(t *testing.T) {
+	a, _ := socialAlbum(1707)
+	a.motion = motionOff
+	a.settings.GlobalGlass, a.settings.MainGlass, a.settings.SidebarGlass = false, false, false // 纯色
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{30, 60, 220, 255}), image.Point{}, draw.Src)
+	url := "https://example.invalid/aura.jpg"
+	bmp := ui.NewBitmap(img)
+	a.art.add(picture.Sized(url, 600)+"#backdrop", &artwork{bmp: bmp, backdrop: bmp, tint: s.RGB(30, 60, 220), used: time.Now(), size: 1})
+	a.albums[neteaseRef(7)].album.Album.ImageURL = url
+	a.more.social = pageSocial{at: a.route, gen: a.accountGen, cs: commentState{thread: "R_AL_3_7", loaded: true}}
+	tt := ui.NewTester(a.view, 1707, 800)
+	look := func(out bool) color.RGBA {
+		a.more.social.out = out
+		a.redraw()
+		tt.Frame()
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		// Between the drawer and the window's edge.
+		m := tt.Image()
+		return m.RGBAAt(m.Bounds().Dx()*1699/1707, m.Bounds().Dy()*150/800)
+	}
+	in, out := look(false), look(true)
+	if in.B < in.R+40 {
+		t.Fatalf("no cover's color at the page's edge: %v", in)
+	}
+	if out != in {
+		t.Errorf("beside the drawer the page is %v, without the drawer %v", out, in)
 	}
 }
 
@@ -250,8 +292,9 @@ func TestSocialFrames(t *testing.T) {
 						a.playlists[neteaseRef(30)] = pl
 						a.route, thread = route{page: pagePlaylist, ref: neteaseRef(30)}, "A_PL_0_30"
 					}
+					a.redraw()
 					a.more.social = pageSocial{out: out, at: a.route, gen: a.accountGen, cs: comments(thread)}
-					tt := ui.NewTester(a.view, w, 800)
+					tt := ui.NewTester(a.view, float32(w), 800)
 					tt.SetDark(dark)
 					tt.Frame()
 					tt.Advance(2 * time.Second)
@@ -275,9 +318,10 @@ func TestSocialFrames(t *testing.T) {
 func TestShareIsAnIcon(t *testing.T) {
 	a := newTestApp()
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			a.sharePill(c, "歌单", "喜欢的音乐", "https://music.163.com/playlist?id=1", n, headFit{pad: 18, gap: 10})
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		ui.Row().Style(s.Padding(0, 0, 0, 20)).Children(func() {
+			a.sharePill("歌单", func() (string, string) { return "喜欢的音乐", "https://music.163.com/playlist?id=1" }, func() int { return n }, headFitting{just(float32(18)), just(float32(10))})
 		})
 	}, 600, 200)
 	tt.Frame()
@@ -289,8 +333,30 @@ func TestShareIsAnIcon(t *testing.T) {
 		t.Errorf("the share button is %v (found %v), want 36 × 36", r, ok)
 	}
 	n = 1200
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText(count(1200)) {
 		t.Errorf("shared 1200 times, it shows %q", tt.Texts())
+	}
+}
+
+// The button of an album says how much of it is downloaded.
+func TestAlbumDownloadState(t *testing.T) {
+	a := queueDownloadApp(t)
+	songs := []music.Track{qsong(1, "a"), qsong(2, "b"), {Source: "netease", ID: "3", Name: "c", Unavailable: true}}
+	for i, want := range []int{albumNotDownloaded, albumNotDownloaded, albumDownloaded} {
+		if got := a.albumDownloadState(songs); got != want {
+			t.Errorf("%d songs downloaded: state %d, want %d", i, got, want)
+		}
+		if i < 2 {
+			a.dl.items = append(a.dl.items, download.Item{Track: songs[i], Path: "x.mp3"})
+			a.noteDownloads()
+		}
+	}
+	a.dl.items = a.dl.items[:1]
+	a.noteDownloads()
+	a.startDownload(songs[1])
+	if got := a.albumDownloadState(songs); got != albumDownloading {
+		t.Errorf("the last one in the queue: state %d", got)
 	}
 }

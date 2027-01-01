@@ -112,7 +112,7 @@ func TestDownloadScanReadsChangedFiles(t *testing.T) {
 	}
 	mine := entry(ours, "下载的歌", old)
 	mine.Level, mine.Matched, mine.Tagged = "exhigh", false, true
-	items, err := scanDownloadFolder(dir, []download.Item{entry(changed, "旧名字", old), entry(same, "没改的歌", sameAt), mine}, t.TempDir(), nil)
+	items, err := scanDownloadFolder(dir, []download.Item{entry(changed, "旧名字", old), entry(same, "没改的歌", sameAt), mine}, t.TempDir(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,5 +204,20 @@ func TestFileFolderCase(t *testing.T) {
 	}
 	if !ok || dir != want {
 		t.Fatalf("folder %q, want %q", dir, want)
+	}
+}
+
+// Artists tied for an album's songs do not take turns leading it.
+func TestFolderAlbumLeadOnATie(t *testing.T) {
+	var tracks []music.Track
+	var songs []int
+	for i, name := range []string{"甲", "丙", "乙", "丙", "乙"} {
+		tracks = append(tracks, music.Track{No: i + 1, Artists: []music.Artist{{Name: name}}})
+		songs = append([]int{i}, songs...) // in no order
+	}
+	for range 100 {
+		if got := folderAlbumLead(tracks, songs); got != "丙" {
+			t.Fatalf("led by %s, want 丙, the first of the two", got)
+		}
 	}
 }

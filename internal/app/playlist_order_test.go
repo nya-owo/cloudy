@@ -76,13 +76,13 @@ func dragSong(t *testing.T, tt *ui.Tester, from, to string) {
 		t.Fatalf("no rows %q, %q in %q", from, to, tt.Texts())
 	}
 	y := g.Y + g.H/2 + 8
-	tt.Press(f.X, f.Y+f.H/2)
+	tt.Press(ui.Point{X: f.X, Y: f.Y + f.H/2}, 0)
 	for k := 1; k <= 4; k++ {
-		tt.Move(f.X, f.Y+f.H/2+(y-f.Y-f.H/2)*float32(k)/4)
+		tt.MoveTo(ui.Point{X: f.X, Y: f.Y + f.H/2 + (y-f.Y-f.H/2)*float32(k)/4})
 	}
 	tt.Frame()
 	tt.Frame()
-	tt.Release(f.X, y)
+	tt.Release(ui.Point{X: f.X, Y: y})
 	tt.Frame()
 }
 
@@ -91,7 +91,7 @@ func dragSong(t *testing.T, tt *ui.Tester, from, to string) {
 func TestDragSongInPlaylist(t *testing.T) {
 	a, calls, answers := orderTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	settle(tt) // the rows come in, and Find gives them where they show
 	dragSong(t, tt, "歌曲 1", "歌曲 3")
 	if got := listed(a); !slices.Equal(got, []int64{2, 3, 1, 4, 5}) {
 		t.Fatalf("listed %v %+v", got, a.songDrag)
@@ -103,13 +103,38 @@ func TestDragSongInPlaylist(t *testing.T) {
 	}
 }
 
+// The song dragged, which has the focus, once kept its old place: its number
+// was wrong, and a click on it played the song that had come there (#962).
+func TestDraggedSongPlaysFromItsNewPlace(t *testing.T) {
+	a, _, answers := orderTestApp(t)
+	answers <- nil
+	tt := ui.NewTester(a.view, 1200, 900)
+	settle(tt)
+	dragSong(t, tt, "歌曲 1", "歌曲 3")
+	if got := listed(a); !slices.Equal(got, []int64{2, 3, 1, 4, 5}) {
+		t.Fatalf("listed %v", got)
+	}
+	time.Sleep(60 * time.Millisecond) // past the press that dragged it, which plays nothing
+	f, ok := tt.Find("歌曲 1")
+	if !ok {
+		t.Fatal("no row of the song dragged")
+	}
+	p := ui.Point{X: f.X + 4, Y: f.Y + f.H/2}
+	tt.Press(p, 0)
+	tt.Release(p)
+	tt.Frame()
+	if cur := a.pl.Current(); cur == nil || cur.Name != "歌曲 1" {
+		t.Errorf("a click on 歌曲 1 plays %v", cur)
+	}
+}
+
 // Of songs chosen, dragging one moves them all, in their order.
 func TestDragChosenSongs(t *testing.T) {
 	a, calls, answers := orderTestApp(t)
 	a.startBatch(neteaseRef(10))
 	a.batch.selected = map[music.TrackKey]bool{neteaseKey(1): true, neteaseKey(3): true}
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	settle(tt) // the rows come in, and Find gives them where they show
 	dragSong(t, tt, "歌曲 3", "歌曲 4")
 	if got := listed(a); !slices.Equal(got, []int64{2, 4, 1, 3, 5}) {
 		t.Fatalf("listed %v", got)
@@ -141,7 +166,7 @@ func TestOrderLikedSongs(t *testing.T) {
 		t.Error("no 调整顺序")
 	}
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	settle(tt) // the rows come in, and Find gives them where they show
 	dragSong(t, tt, "歌曲 1", "歌曲 3")
 	wantCall(t, calls, []int64{1}, 4)
 	answers <- errors.New("refused")
@@ -183,16 +208,16 @@ func TestNotOrderable(t *testing.T) {
 func TestDragGivenUp(t *testing.T) {
 	a, calls, _ := orderTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	settle(tt) // the rows come in, and Find gives them where they show
 	f, _ := tt.Find("歌曲 1")
-	tt.Press(f.X, f.Y+8)
-	tt.Move(f.X, f.Y+20)
-	tt.Move(f.X, f.Y+10)
-	tt.Release(f.X, f.Y+10)
-	tt.Frame()
-	tt.Press(f.X, f.Y+8)
-	tt.Move(f.X, f.Y+30)
-	tt.Move(f.X, f.Y+130)
+	tt.Press(ui.Point{X: f.X, Y: f.Y + 8}, 0)
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 20})
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 10})
+	tt.Release(ui.Point{X: f.X, Y: f.Y + 10})
+	settle(tt) // its card settles back, over the row
+	tt.Press(ui.Point{X: f.X, Y: f.Y + 8}, 0)
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 30})
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 130})
 	tt.Frame()
 	tt.Frame()
 	if !a.songDrag.moving() || a.songDrag.slot != 2 {
@@ -200,7 +225,7 @@ func TestDragGivenUp(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Release(f.X, f.Y+130)
+	tt.Release(ui.Point{X: f.X, Y: f.Y + 130})
 	for range 90 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -225,16 +250,16 @@ func TestDragMakesRoom(t *testing.T) {
 	}
 	tick(60)
 	f, _ := tt.Find("歌曲 2")
-	tt.Press(f.X, f.Y+8)
-	tt.Move(f.X, f.Y+20)
-	tt.Move(f.X, f.Y+8+2*songRowH)
+	tt.Press(ui.Point{X: f.X, Y: f.Y + 8}, 0)
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 20})
+	tt.MoveTo(ui.Point{X: f.X, Y: f.Y + 8 + 2*songRowH})
 	tick(60)
 	for i, want := range []int{0, 0, -1, -1, 0} {
 		if got := a.songDrag.part(i); got != want {
 			t.Errorf("song %d stands %d aside, want %d", i+1, got, want)
 		}
 	}
-	tt.Release(f.X, f.Y+8+2*songRowH)
+	tt.Release(ui.Point{X: f.X, Y: f.Y + 8 + 2*songRowH})
 	tick(2)
 	if !a.songDrag.settling {
 		t.Fatal("does not settle")

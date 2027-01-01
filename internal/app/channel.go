@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // Cloudy comes out on two channels: releases (1.4.5), and previews of the
@@ -58,6 +60,10 @@ var appVersion = func() string { return mygo.App.Version() }
 // isPreview reports whether version is one of the previews.
 func isPreview(version string) bool { return strings.Contains(version, "-preview.") }
 
+// isRelease reports whether version is out of the previews: a release, or a
+// test build of one. A development build has no version.
+func isRelease(version string) bool { return version != "" && !isPreview(version) }
+
 // releaseTag is the tag of the release on GitHub of version.
 func releaseTag(version string) string {
 	version = strings.TrimPrefix(version, "v")
@@ -72,7 +78,6 @@ func (s *settings) takesPreviews() bool { return previewsHere && s.UpdateChannel
 
 // applyUpdateChannel has the updater look on the channel chosen.
 func (a *app) applyUpdateChannel() {
-	mygo.Updater.SetPrereleaseTag(previewTag)
 	mygo.Updater.SetPrereleases(a.settings.takesPreviews())
 }
 
@@ -92,12 +97,13 @@ func (a *app) setUpdateChannel(channel string) {
 
 // backupSettings keeps a copy of the settings before an older version takes
 // over, which drops what it doesn't know of them as it saves: beside them,
-// named by the version that wrote them.
+// named by the version that wrote them. It is of the whole settings, not of
+// the copy for an older version, which lacks what that has no words for.
 func (a *app) backupSettings(version string) error {
-	path := a.settings.path
-	if path == "" {
+	if a.settings.path == "" {
 		return nil
 	}
+	path := store.Path(a.settings.path)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -131,17 +137,19 @@ func (a *app) channelRow(k *settingsKit) {
 	if !previewsHere {
 		return
 	}
-	k.row("发布渠道", "切换后点「检查更新」，就会更新到那个渠道的版本；从预览版也可以回到稳定版", func() {
+	k.row("发布渠道", "切换后点「检查更新」，就会更新到那个渠道的版本；回到 1.5.4 或更早的稳定版要重新下载安装", func() {
 		channels := updateChannels()
-		labels, tips, chosen := make([]string, len(channels)), make([]string, len(channels)), 0
+		labels, tips := make([]string, len(channels)), make([]string, len(channels))
 		for i, ch := range channels {
 			labels[i], tips[i] = ch.label, ch.about
-			if ch.channel == a.settings.UpdateChannel {
-				chosen = i
+		}
+		k.pickWithTips("update-channel", func() int {
+			for i, ch := range channels {
+				if ch.channel == a.settings.UpdateChannel {
+					return i
+				}
 			}
-		}
-		if k.pickTips("update-channel", &chosen, tips, labels...) {
-			a.setUpdateChannel(channels[chosen].channel)
-		}
+			return 0
+		}, tips, func(i int) { a.setUpdateChannel(channels[i].channel) }, labels...)
 	})
 }

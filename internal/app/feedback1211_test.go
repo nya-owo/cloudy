@@ -177,7 +177,6 @@ func TestAlbumGroups(t *testing.T) {
 // An album chosen in the album index opens, all the list shows; 全部专辑 shows
 // them all again.
 func TestAlbumChosenInIndex(t *testing.T) {
-	var c0 = timeZero
 	a := newTestApp()
 	a.route = route{page: pageDownloads}
 	song := func(name, album string) music.Track {
@@ -191,13 +190,11 @@ func TestAlbumChosenInIndex(t *testing.T) {
 		t.Fatalf("%d songs, %d albums", len(got), len(v.all))
 	}
 	a.chooseAlbum(v, v.all[0].key)
-	a.albumMoved(c0) // as the next frame does
 	got := a.listShown(tracks)
 	if len(got) != 2 || got[0].Album.Name != "X" || len(v.groups) != 1 || v.groups[0].start != 0 || len(v.all) != 2 {
 		t.Fatalf("kept to X: %d songs, groups %+v", len(got), v.groups)
 	}
 	a.chooseAlbum(v, "")
-	a.albumMoved(c0)
 	if got := a.listShown(tracks); len(got) != 3 {
 		t.Fatalf("all again: %d", len(got))
 	}
@@ -234,17 +231,107 @@ func TestLibraryScan(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a.mp3"), b, 0o644)
 	os.WriteFile(filepath.Join(dir, "album", "b.mp3"), b, 0o644)
 	os.WriteFile(filepath.Join(dir, "c.txt"), b, 0o644)
-	items, err := scanLibrary([]string{dir, filepath.Join(dir, "album")}, nil, t.TempDir(), nil)
+	items, _, err := scanLibrary([]string{dir, filepath.Join(dir, "album")}, nil, false, t.TempDir(), nil)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("%d songs, %v", len(items), err)
 	}
 	items[0].Track.Name = "kept"
-	again, _ := scanLibrary([]string{dir}, items, t.TempDir(), nil)
+	again, _, _ := scanLibrary([]string{dir}, items, false, t.TempDir(), nil)
 	if len(again) != 2 || again[0].Track.Name != "kept" && again[1].Track.Name != "kept" {
 		t.Fatal("a file that did not change was read again")
 	}
-	if _, err := scanLibrary([]string{filepath.Join(dir, "gone")}, nil, "", nil); err == nil {
+	if _, _, err := scanLibrary([]string{filepath.Join(dir, "gone")}, nil, false, "", nil); err == nil {
 		t.Error("a missing folder said nothing")
+	}
+}
+
+// A folder of the library that is away, as a drive not plugged in, keeps its
+// songs, listed and in the index, also when all are read again; a file
+// deleted in one that is there goes.
+func TestLibraryFolderAway(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "player", "testdata", "seek.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	drive, home := filepath.Join(root, "drive"), filepath.Join(root, "home")
+	for _, path := range []string{filepath.Join(drive, "a.mp3"), filepath.Join(drive, "album", "b.mp3"), filepath.Join(home, "c.mp3"), filepath.Join(home, "d.mp3")} {
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := filepath.Join(root, "local-music.json")
+	open := func() *app {
+		a := newTestApp()
+		a.settings.LocalFolders = []string{drive, home}
+		a.lib.index, a.lib.artDir = index, filepath.Join(root, "art")
+		a.loadLibrary(false)
+		return a
+	}
+	count := func(what string, a *app, want int) {
+		t.Helper()
+		kept, err := a.libraryStore().Load()
+		if len(a.lib.items) != want || len(a.lib.tracks) != want || len(kept) != want || err != nil {
+			t.Errorf("%s: %d songs listed, %d in the index, %v; want %d", what, len(a.lib.items), len(kept), err, want)
+		}
+	}
+	a := open()
+	count("all there", a, 4)
+	if err := os.Rename(drive, drive+" away"); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(home, "d.mp3"))
+	a.scanLibraryLater(false)
+	count("drive away, a file deleted", a, 3)
+	if a.lib.err == "" {
+		t.Error("the folder that is away was not told of")
+	}
+	a.scanLibraryLater(true)
+	count("all read again", a, 3)
+	a = open()
+	count("opened without the drive", a, 3)
+	if err := os.Rename(drive+" away", drive); err != nil {
+		t.Fatal(err)
+	}
+	a.scanLibraryLater(false)
+	count("drive back", a, 3)
+	if a.lib.err != "" {
+		t.Errorf("still %q", a.lib.err)
+	}
+	a.removeLibraryFolder(drive)
+	count("folder removed", a, 1)
+}
+
+// A drive taken out while its songs are read keeps them all: those read
+// after that are not taken for deleted.
+func TestLibraryFolderLostWhileRead(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "player", "testdata", "seek.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := filepath.Join(t.TempDir(), "drive")
+	os.MkdirAll(drive, 0o755)
+	for _, name := range []string{"a.mp3", "b.mp3"} {
+		if err := os.WriteFile(filepath.Join(drive, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, _, err := scanLibrary([]string{drive}, nil, false, t.TempDir(), nil)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("%d songs, %v", len(items), err)
+	}
+	pulled := false
+	left, away, err := scanLibrary([]string{drive}, items, false, t.TempDir(), func(int, int) {
+		if !pulled {
+			pulled = true
+			if err := os.Rename(drive, drive+" away"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if len(left) != 2 || len(away) != 1 || err == nil {
+		t.Errorf("%d songs left, away %v, %v", len(left), away, err)
 	}
 }
 
@@ -331,6 +418,7 @@ func TestLocalPage(t *testing.T) {
 	a.lib.artDir = t.TempDir()
 	tt := ui.NewTester(a.view, 1200, 760)
 	a.open(route{page: pageLocal})
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText("还没有添加本地音乐文件夹") {
 		t.Fatal("no folder, and the page does not ask for one")
@@ -338,12 +426,14 @@ func TestLocalPage(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "歌.mp3"), b, 0o644)
 	a.addLibraryFolder(dir)
+	a.redraw()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("本地音乐") || len(a.lib.tracks) != 1 {
 		t.Fatalf("%d songs listed", len(a.lib.tracks))
 	}
 	a.plView.sort = sortArtist
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText("1 张专辑 · 1 首 · 1 分钟") {
 		t.Error("no title over the artist's songs")

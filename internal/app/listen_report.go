@@ -27,10 +27,10 @@ type nameStat struct {
 	Cover string
 }
 
-// weekReport is one week of the ledger, Monday to Sunday by Beijing's
+// weekReport is one week of the ledger, Sunday to Saturday by Beijing's
 // clock.
 type weekReport struct {
-	start time.Time // Monday, Beijing's midnight
+	start time.Time // Sunday, Beijing's midnight
 	plays []listenEntry
 
 	secs  int // heard, all told
@@ -56,7 +56,7 @@ type weekReport struct {
 	partial bool
 }
 
-// end is the Monday after the week.
+// end is the Sunday after the week.
 func (r *weekReport) end() time.Time { return r.start.AddDate(0, 0, 7) }
 
 // weekTracks is r's songs, the most played first, made once with what
@@ -234,11 +234,16 @@ func buildReport(all []listenEntry, start time.Time, since int64) *weekReport {
 		r.sources = append(r.sources, nameStat{Name: label, Plays: n})
 	}
 	slices.SortFunc(r.sources, byPlays)
-	for k, n := range perDay {
-		if n >= 2 && (n > r.loop.Plays || n == r.loop.Plays && start.AddDate(0, 0, k.day).After(r.loopDay)) {
-			r.loop = *songs[k.song]
-			r.loop.Plays = n
-			r.loopDay = start.AddDate(0, 0, k.day)
+	// Of songs played as often, the one of the latest day, and of that day the
+	// one heard first: the same each time the page opens.
+	for _, k := range order {
+		for day := range 7 {
+			at := start.AddDate(0, 0, day)
+			if n := perDay[dayKey{k, day}]; n >= 2 && (n > r.loop.Plays || n == r.loop.Plays && at.After(r.loopDay)) {
+				r.loop = *songs[k]
+				r.loop.Plays = n
+				r.loopDay = at
+			}
 		}
 	}
 	if r.freshKnown {

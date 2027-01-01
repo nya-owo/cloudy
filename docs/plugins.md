@@ -136,6 +136,11 @@ request. Only the listener writes settings, so a plugin can't widen its own
 permission. The install dialog says 「你在“服务器地址”里填写的地址」 in place
 of a host. Ask for this rather than for `*`.
 
+The headers of a song's `stream`, `requestHeaders` among them, go to the host
+of its URL and its subdomains. When that server redirects to another host, as
+one that keeps its songs with a storage service does, only `User-Agent` and
+`Referer` go along: answer the final URL yourself if it needs a token too.
+
 ### Signing in
 
 A plugin that exports `signIn` has an account on its page in 设置 › 插件: who
@@ -311,11 +316,18 @@ It should also export:
 
 - `signOut`: without it, the login window has no way to sign out.
 - `isLiked`, `like`: hearts in the lists, and giving them.
-- `createPlaylist`, `addToPlaylist`, `removeFromPlaylist`: 添加到歌单.
+- `createPlaylist`, `addToPlaylist`, `removeFromPlaylist`: 添加到歌单, in the lists, the song menu, the player and the bar for several songs.
+- `saveAlbum`: 收藏 on the album's page.
 
 With the `cloudy.library` extension, Cloudy uses its `userPlaylists` and `likedIds` first.
 
 Daily picks, personal FM, messages, listening together, the cloud drive and song recognition are there only where the plugin has their Cloudy extensions; a main source without them hides them.
+
+With `threads`, the comments of a song, an album, a playlist or a show open by the `thread` it was given with; one with no `thread` shows no comments. This holds for a source that isn't the main one too.
+
+With `scrobble`, the listener may have their plays told to the main source, under the account in the settings. It is off by default, and asked for each source by itself. Only the main source's own songs are told.
+
+The listener's own page shows their playlists and saved albums, and needs no `social`; with it, it shows how many they follow and are followed by.
 
 As the main source changes, Cloudy asks the new one's `account` and loads its playlists and hearts. The old one stays signed in, its account still in the login window. A main source turned off or removed leaves NetEase's.
 
@@ -353,6 +365,7 @@ mean:
 | `radio` | `fm` | `mode` | `Track[]` |
 | | `trash` | `id` | |
 | | `heartMode` | `song`, `start`, `playlist` | `Track[]` |
+| | `style` | `style`, `language`, `limit` | `Track[]` |
 | `library` | `userPlaylists` | `user` | `{ made: Playlist[], saved: Playlist[] }` |
 | | `summary` | `id` | `Playlist` without tracks |
 | | `moveTracks` | `playlist`, `ids`, `before` ("" for the end) | `string[]`, the new order |
@@ -417,6 +430,17 @@ people to invite to a listening room. Omitted means false.
 `radio.fm` takes `DEFAULT` (the usual mix), `FAMILIAR` or `EXPLORE`.
 An empty mode also selects the usual mix.
 
+`radio.style` answers a few songs (`limit`) of a style to roam, different ones
+each time. `style` is one of `sad` `relax` `happy` `lyrical` `healing` `love`
+`uplifting` `classic` `sport` `sleep` `focus` `rainy` `gaming` `travel`
+`shower` `cafe` `dance` `screen` `rnb` `rap` `electronic` `rock` `folk`
+`guofeng` `light` `classical` `jazz` `blues` `dj` `anime` `latin` `funk`
+`country` `musical` `original`; `language` is one of `chinese` `western`
+`cantonese` `japanese` `kpop` `french` `world`. Either may be empty, not both.
+Answer only songs that are of it, or none. Throw `unsupported` for a style the
+source can't tell: Cloudy then goes by the playlists its search finds, as for
+a source without the function.
+
 `messages.send` accepts `message.kind` of `text` or `sticker`. Text messages
 carry `text`. History returns the original plain message body as
 `echoText` for matching local sends. Omit it for cards, stickers and fallback text.
@@ -445,6 +469,8 @@ with.
 - **A plugin's tracks are its own.** Cloudy fills in `source` of every
   track a plugin answers, whatever it said, and drops any path: a plugin
   can't pass its songs off as another's, or have Cloudy open a file.
+- **Addresses are of the web**: `https://` or `http://`. Cloudy drops any other
+  from what a plugin answers, and from its settings' `link`.
 - **Pictures** say where their size goes with `{size}` in their URL
   (`?param={size}y{size}`); Cloudy fills it in for each place it shows them.
 - **`extra`** of a track or playlist is the plugin's own JSON, which Cloudy
@@ -479,7 +505,8 @@ with.
   `roomEnded` for a closed room, `roomSignIn` when the room ended because
   the session expired (matches both `music.ErrRoomEnded` and
   `music.ErrSignIn`), `multiRoom` for an invitation to a larger
-  room, and `cloudFull` when storage is full. These codes return fixed host
+  room, `cloudFull` when storage is full, and `inPlaylist` when every song
+  added is in the playlist already. These codes return fixed host
   errors. Other messages should explain the problem to the listener.
 - **Scrobbling** uses paired `start` and `end` calls, including short skips.
 - **Quality IDs** `lossless`, `hires` and `jymaster` denote lossless audio.

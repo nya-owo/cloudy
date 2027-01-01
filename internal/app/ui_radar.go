@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/music"
@@ -57,6 +58,7 @@ func isRadar(id string) bool {
 type radarState struct {
 	lists   map[string]music.Playlist
 	loading bool
+	missed  bool // none came, and they are asked for again (freshenHome)
 	open    bool
 }
 
@@ -107,7 +109,12 @@ func (a *app) loadRadars() {
 			if gen != a.accountGen {
 				return
 			}
-			a.radar.loading, a.radar.lists = false, lists
+			a.radar.loading = false
+			if a.radar.missed = len(lists) == 0; a.radar.missed {
+				a.homeLater()
+				return
+			}
+			a.radar.lists = lists
 		})
 	}()
 }
@@ -128,30 +135,27 @@ func radarTitle(r radar, pl music.Playlist) string {
 }
 
 // radarSection is the radars' section: a row of them, unfolding to all.
-func (a *app) radarSection(c *ui.Context) {
-	if a.profile == nil || !hasRadars() {
-		return
-	}
-	p := a.pal
-	cols := a.columns(c, 168)
-	open := a.radar.open
-	ui.Row(c.Key("radar-head")).AlignItems(ui.Center).Gap(10).Margin(34, 0, 14, 0).Children(func() {
-		ui.Text(c, "私人雷达").FontSize(19).FontWeight(700).LetterSpacing(-0.3)
-		ui.Text(c, "每天更新").FontSize(13).FontWeight(600).TextColor(p.faint).Margin(3, 0, 0, 0)
-		ui.Box(c).Grow(1)
-		if len(radars) <= cols {
-			return
-		}
-		if a.foldButton(c, open, len(radars)) {
-			a.radar.open = !open
-		}
-	})
-	grid := func(c *ui.Context) ui.Element { return ui.Grid(c).Columns(cols).GapX(20).GapY(28) }
-	a.foldGrid(c, "radars", open, len(radars), cols, 28, grid, func(c *ui.Context, i int) {
-		r := radars[i]
-		ref := accountRef(r.id)
-		if a.coverCard(c.Key(r.id), r.name, a.radarCover(r), 0, radarTitle(r, a.radar.lists[r.id]), func() { a.loadPlaylist(ref, true) }) {
-			a.open(route{page: pagePlaylist, ref: ref})
-		}
+func (a *app) radarSection() {
+	when(func() bool { return a.profile != nil && hasRadars() }, func() {
+		cols := a.columns(168)
+		ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Margin(34, 0, 14, 0)).Children(func() {
+			ui.Text("私人雷达").Style(s.FontSize(19), s.FontWeight(700), s.LetterSpacing(-0.3))
+			ui.Text("每天更新").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.faint), s.Margin(3, 0, 0, 0))
+			ui.Box().Style(s.Grow(1))
+			when(func() bool { return len(radars) > cols() }, func() {
+				a.foldButton(func() bool { return a.radar.open }, func() int { return len(radars) }, func() { a.radar.open = !a.radar.open })
+			})
+		})
+		foldGrid(a, func() bool { return a.radar.open }, just(radars), cols, 28, func() ui.Element {
+			return grid(cols).Style(s.GapX(20), s.GapY(28))
+		}, func(r radar) string { return r.id }, nil, func(r radar) {
+			a.coverCard(coverCard{
+				name:  r.name,
+				cover: func() string { return a.radarCover(r) },
+				sub:   func() string { return radarTitle(r, a.radar.lists[r.id]) },
+				play:  func() { a.loadPlaylist(accountRef(r.id), true) },
+				open:  func() { a.open(route{page: pagePlaylist, ref: accountRef(r.id)}) },
+			})
+		})
 	})
 }

@@ -44,6 +44,7 @@ func TestPlaylistDetailsMenu(t *testing.T) {
 		t.Fatalf("batch did not start: %+v", a.batch)
 	}
 	a.cancelBatch()
+	a.redraw()
 	settle(tt)
 	// Beside the dots, with how many shared it.
 	if err := chooseItem(tt, "分享"); err != nil {
@@ -140,6 +141,7 @@ func TestPlaylistBatchRemove(t *testing.T) {
 	tt := ui.NewTester(a.view, 880, 800)
 	tt.Frame()
 	a.startBatch(accountRef(pl.ID))
+	a.redraw()
 	settle(tt)
 	click := func(label string) {
 		t.Helper()
@@ -165,6 +167,7 @@ func TestPlaylistBatchRemove(t *testing.T) {
 		}
 		replies <- err
 		wait(t, posted, "the removal result")()
+		a.redraw()
 		if err != nil && (!a.batch.on || len(pl.Tracks) != 3 || a.toast != "移除失败，请稍后再试") {
 			t.Fatalf("failed removal: batch %v, tracks %v, toast %q", a.batch.on, pl.Tracks, a.toast)
 		}
@@ -191,6 +194,7 @@ func TestPlaylistBatchRemoveUnavailable(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	a.startBatch(accountRef(pl.ID))
+	a.redraw()
 	settle(tt)
 	if err := tt.Click("一张相片"); err != nil {
 		t.Fatal(err)
@@ -219,10 +223,14 @@ func TestPlaylistBatchShiftRange(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	a.startBatch(accountRef(pl.ID))
+	a.redraw()
 	settle(tt)
 	click := func(mods ui.Modifiers, name string) {
 		t.Helper()
-		if err := tt.ClickWith(mods, name); err != nil {
+		tt.HoldModifiers(mods)
+		err := tt.Click(name)
+		tt.HoldModifiers(0)
+		if err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -255,6 +263,7 @@ func TestPlaylistBatchShiftRange(t *testing.T) {
 	// Without an anchor, Shift-click chooses the song alone.
 	a.cancelBatch()
 	a.startBatch(accountRef(pl.ID))
+	a.redraw()
 	settle(tt)
 	click(ui.Shift, "六")
 	if got := chosen(); got != "六" {
@@ -321,6 +330,7 @@ func TestBatchDownloadConfirmSkipsDownloaded(t *testing.T) {
 	a.dl.items = []download.Item{{Track: namedSong(2, "二"), Path: have}}
 	gone := filepath.Join(t.TempDir(), "四.mp3") // deleted by hand: not downloaded any more
 	a.dl.items = append(a.dl.items, download.Item{Track: namedSong(4, "四"), Path: gone})
+	a.noteDownloads()
 	a.dl.queue.add(namedSong(3, "三"))
 	a.batch = batchSelection{on: true, selected: map[music.TrackKey]bool{neteaseKey(1): true, neteaseKey(2): true, neteaseKey(3): true, neteaseKey(4): true, neteaseKey(5): true}}
 	tracks := []music.Track{
@@ -482,7 +492,7 @@ func TestPlaylistBatchFrames(t *testing.T) {
 	a.batch.selected[neteaseKey(2)] = true
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{1180, 880} {
-			tt := ui.NewTester(a.view, width, 780)
+			tt := ui.NewTester(a.view, float32(width), 780)
 			tt.SetDark(dark)
 			tt.Advance(500 * time.Millisecond)
 			tt.Frame()
@@ -520,6 +530,7 @@ func TestRedownloadReplacesRecord(t *testing.T) {
 		{Track: namedSong(7, "七"), Path: gone},
 		{Track: namedSong(8, "八"), Path: kept},
 	}
+	a.noteDownloads()
 	again := filepath.Join(dir, "七.mp3")
 	if err := os.WriteFile(again, []byte("ID3"), 0o644); err != nil {
 		t.Fatal(err)
@@ -545,7 +556,10 @@ func TestMixedSourceBatch(t *testing.T) {
 	a.settings = defaultSettings()
 	songs := []music.Track{{Source: "netease", ID: "42"}, {Source: "other", ID: "42"}}
 	a.batch = batchSelection{on: true, selected: map[music.TrackKey]bool{songs[0].Key(): true, songs[1].Key(): true}}
-	tt := ui.NewTester(func(c *ui.Context) { a.songsBar(c, songs, false, 1) }, 1200, 800)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.songsBar(just(songs), false)
+	}, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("喜欢"); err == nil {
 		t.Fatal("mixed selection offered a partial like")
@@ -556,5 +570,22 @@ func TestMixedSourceBatch(t *testing.T) {
 	tt.Frame()
 	if q := a.pl.Queue(); len(q) != 2 || q[0].Ref() != songs[0].Ref() || q[1].Ref() != songs[1].Ref() {
 		t.Fatalf("queue %+v", q)
+	}
+}
+
+// A file of the listener's own goes into the queue, and what cannot is said.
+func TestQueueLocalSongs(t *testing.T) {
+	a := newTestApp()
+	file := fixtureTrack(-5, music.Track{LocalPath: `C:\5.mp3`})
+	gray := fixtureSong(6)
+	gray.Unavailable = true
+	for _, step := range []struct {
+		song music.Track
+		said string
+	}{{file, "已加入 1 首到播放队列"}, {file, "这些歌曲已经在播放队列里"}, {gray, "这些歌曲暂时不能播放"}} {
+		a.addAllToQueue([]music.Track{step.song})
+		if a.toast != step.said || len(a.pl.Queue()) != 1 {
+			t.Fatalf("%q, not %q, with %d queued", a.toast, step.said, len(a.pl.Queue()))
+		}
 	}
 }

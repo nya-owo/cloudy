@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nya-owo/cloudy/internal/lyrics"
@@ -33,30 +34,6 @@ func TestNpLightOffIsKept(t *testing.T) {
 	}
 }
 
-// A short word has no swell, and a word held does only while it is sung,
-// highest around its middle and gone by its end: a line left glowing is what
-// went too far before.
-func TestWordHeld(t *testing.T) {
-	short := lyrics.Word{Start: 0, End: 900 * time.Millisecond}
-	if v := wordHeld(short, true, 450*time.Millisecond); v != 0 {
-		t.Errorf("a short word swells by %v", v)
-	}
-	long := lyrics.Word{Start: 0, End: 3 * time.Second}
-	peak := wordHeld(long, false, 1500*time.Millisecond)
-	if peak <= 0 || peak > 0.8 {
-		t.Errorf("a word held 3 s swells by %v", peak)
-	}
-	if v := wordHeld(long, false, 200*time.Millisecond); v >= peak {
-		t.Errorf("as it begins it swells by %v, past its middle's %v", v, peak)
-	}
-	if v := wordHeld(long, false, 3*time.Second); v != 0 {
-		t.Errorf("sung, it still swells by %v", v)
-	}
-	if v := wordHeld(long, true, 1800*time.Millisecond); v <= peak {
-		t.Errorf("the last word swells by %v, no more than another's %v", v, peak)
-	}
-}
-
 // Paused, with the pointer away, the glow asks for no frames.
 func TestGlowIdle(t *testing.T) {
 	a := newTestApp()
@@ -69,7 +46,7 @@ func TestGlowIdle(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the glow keeps drawing while nothing changes")
 	}
 }
@@ -108,13 +85,13 @@ func TestGlowFrames(t *testing.T) {
 	settle("glow-settle")
 	settle("glow-rest")
 	r, _ := tt.Find("播放进度")
-	tt.Move(r.X+r.W*0.72, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W*0.72, Y: r.Y + r.H/2})
 	settle("glow-scrub")
 	v, _ := tt.Find("音量")
-	tt.Move(v.X+v.W*0.35, v.Y+v.H/2)
+	tt.MoveTo(ui.Point{X: v.X + v.W*0.35, Y: v.Y + v.H/2})
 	settle("glow-volume")
 	l, _ := tt.Find("谁知道这份渴望")
-	tt.Move(l.X+40, l.Y+l.H/2)
+	tt.MoveTo(ui.Point{X: l.X + 40, Y: l.Y + l.H/2})
 	settle("glow-lyric")
 }
 
@@ -126,10 +103,12 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 	}}
 	frame := func(line lyrics.Line) *image.RGBA {
 		a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.RGB(0, 0, 0))
-			ui.Box(c).Absolute().Left(20).Top(20).Width(500).Height(100).Children(func() {
-				a.lineGlow(c, line, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
+		tt := ui.NewTester(func() {
+			a.liveHere()
+			c := ui.Current()
+			c.Root().Style(style.Background(style.RGB(0, 0, 0)))
+			ui.Box().Style(style.Position(style.Absolute), style.Left(20), style.Top(20), style.Width(500), style.Height(100)).Children(func() {
+				a.lineGlow(line, 0, linesStyle{size: 40, weight: 800, lineHeight: 1.25})
 			})
 		}, 600, 160)
 		return tt.Image()
@@ -160,15 +139,17 @@ func TestGlowOnlyWhereSung(t *testing.T) {
 func TestGlowTrailsTheSinging(t *testing.T) {
 	sweepShaderAlways = true
 	defer func() { sweepShaderAlways = false }()
-	line := lyrics.Line{At: 0, End: 4 * time.Second, Text: "WWWWWWWWWWWW", Timed: true, Words: []lyrics.Word{
+	line := lyrics.Line{At: 0, End: 4 * time.Second, Text: "WWWWWWWWWWWW", Words: []lyrics.Word{
 		{Text: "WWWWWWWWWWWW", Start: 0, End: 4 * time.Second},
 	}}
 	a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 3 * time.Second}
 	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.RGB(0, 0, 0))
-		ui.Box(c).Absolute().Left(20).Top(20).Width(600).Height(100).Children(func() {
-			a.lineGlow(c, line, st)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		c.Root().Style(style.Background(style.RGB(0, 0, 0)))
+		ui.Box().Style(style.Position(style.Absolute), style.Left(20), style.Top(20), style.Width(600), style.Height(100)).Children(func() {
+			a.lineGlow(line, 0, st)
 		})
 	}, 640, 160)
 	img := tt.Image()
@@ -198,10 +179,12 @@ func TestGlowNotAheadOfTheLine(t *testing.T) {
 	}}
 	a := &app{settings: settings{GlowLevel: 0.5}, glowColor: white, sweepPosFixed: 2 * time.Second}
 	st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.RGB(0, 0, 0))
-		ui.Box(c).Absolute().Left(20).Top(20).Width(600).Height(100).Children(func() {
-			a.lineGlow(c, line, st)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		c.Root().Style(style.Background(style.RGB(0, 0, 0)))
+		ui.Box().Style(style.Position(style.Absolute), style.Left(20), style.Top(20), style.Width(600), style.Height(100)).Children(func() {
+			a.lineGlow(line, 0, st)
 		})
 	}, 640, 160)
 	img := tt.Image()
@@ -253,6 +236,7 @@ func TestGlowComesInWithTheLine(t *testing.T) {
 			tt.Advance(time.Second)
 			tt.Frame()
 			a.pl.Seek(10500 * time.Millisecond)
+			a.redraw()
 			tt.Frame()
 			tt.Advance(after)
 			tt.Frame()
@@ -271,7 +255,9 @@ func TestGlowComesInWithTheLine(t *testing.T) {
 		return n
 	}
 	early, late := glow(40*time.Millisecond), glow(2*time.Second)
-	if late == 0 || early*2 > late {
-		t.Errorf("light 40 ms into the line %d, 2 s into it %d; want it coming in, under half", early, late)
+	// Under the letters, the light shows through them while they are faint: all
+	// of it at once, it was more than once they are white.
+	if late == 0 || early*4 > late*3 {
+		t.Errorf("light 40 ms into the line %d, 2 s into it %d; want it coming in, under three quarters", early, late)
 	}
 }

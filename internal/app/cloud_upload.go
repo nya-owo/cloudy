@@ -55,6 +55,8 @@ type cloudUpload struct {
 	Album  string `json:"album,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 	Reason string `json:"reason,omitempty"` // why it failed, in the queue's file
+	// Lists are the playlists it goes into once it is up.
+	Lists []music.Ref `json:"lists,omitempty"`
 }
 
 // name is what the upload is listed as.
@@ -147,14 +149,22 @@ func (a *app) queueUploads(items []cloudUpload, skipped int) {
 			return
 		}
 	}
-	added := 0
+	added, joined := 0, false
 	for _, u := range items {
 		u.Reason = ""
+		// Asked for before, for another playlist, it goes into both.
+		if was := a.up.queue.find(uploadKey(u.Path)); was != nil {
+			joined = joined || len(u.Lists) > 0
+			u.Lists = withLists(was.Lists, u.Lists)
+			was.Lists = u.Lists
+		}
 		if a.up.queue.add(u) {
 			added++
 		}
 	}
 	switch {
+	case added == 0 && joined:
+		a.toast = "上传完成后会加入歌单"
 	case added == 1 && skipped == 0:
 		a.toast = "已加入上传：" + items[len(items)-1].name()
 	case added > 0 && skipped > 0:
@@ -185,9 +195,21 @@ func (a *app) pumpUpload() {
 	}
 	meta := music.UploadMeta{Title: u.Title, Artist: u.Artist, Album: u.Album}
 	upload := uploadToCloud
-	q.run(u, a.post, a.postQuiet(a.uploadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
-		_, err := upload(ctx, u.Path, meta, progress)
-		return func() { a.finishUpload(err) }
+	q.run(u, a.postUpload, a.postQuiet(a.uploadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
+		id, err := upload(ctx, u.Path, meta, progress)
+		if err == nil {
+			err = listUploaded(ctx, id, u.Lists)
+		}
+		return func() {
+			// Asked into another playlist as it went up: once more, which
+			// takes no time for a file the drive has.
+			late := *q.running
+			late.Lists = slices.DeleteFunc(slices.Clone(late.Lists), func(r music.Ref) bool { return slices.Contains(u.Lists, r) })
+			a.finishUpload(err)
+			if err == nil && len(late.Lists) > 0 {
+				a.queueUploads([]cloudUpload{late}, 0)
+			}
+		}
 	})
 	q.size = u.Size
 }
@@ -202,9 +224,18 @@ func (a *app) uploadProgressShown() bool {
 func (a *app) finishUpload(err error) {
 	q := &a.up.queue
 	u := q.finish()
+	if err == nil {
+		q.went(u)
+	}
 	switch {
 	case err == nil:
 		a.toast = "已上传到云盘：" + u.name()
+		if len(u.Lists) > 0 {
+			a.toast = "已上传并加入歌单：" + u.name()
+			for _, list := range u.Lists {
+				a.playlistChanged(list)
+			}
+		}
 		a.up.sentSome = true
 	case errors.Is(err, context.Canceled):
 		a.toast = "已取消上传"
@@ -217,6 +248,17 @@ func (a *app) finishUpload(err error) {
 	case errors.Is(err, music.ErrCloudFull):
 		a.toast = "云盘空间不足"
 		q.fail(u, "云盘空间不足")
+	case networkFailed(err) && q.hold(u, func() { a.post(a.pumpUpload) }):
+		if q.held == 1 {
+			a.toast = "网络不通，稍后接着上传"
+		}
+		a.saveUploadQueue()
+		a.redraw()
+		return
+	case errors.Is(err, errNotListed):
+		a.toast = "已上传到云盘，没能加入歌单：" + u.name()
+		a.up.sentSome = true
+		q.fail(u, "已上传，没能加入歌单")
 	default:
 		a.toast = "上传失败：" + u.name()
 		q.fail(u, uploadReason(err))
@@ -226,9 +268,13 @@ func (a *app) finishUpload(err error) {
 	a.redraw()
 }
 
-// uploadReason is why an upload failed, short enough for its row.
+// uploadReason is why an upload failed, short enough for its row: what the
+// source said of it, without the kind of error it is.
 func uploadReason(err error) string {
-	msg := err.Error()
+	msg := refusal(err)
+	if msg == "" {
+		msg = err.Error()
+	}
 	msg = strings.TrimPrefix(msg, "netease: ")
 	if r := []rune(msg); len(r) > 60 {
 		msg = string(r[:60]) + "…"

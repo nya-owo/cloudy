@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // channelApp is an app whose settings are kept in a folder of the test's,
@@ -132,6 +137,29 @@ func TestOnlyTheListenerGoesBack(t *testing.T) {
 	}
 }
 
+// A release from before MyGo 1.0 has nothing this updater can check: the pane
+// says to install it by hand, not to look at the network.
+func TestGoingBackToAnOldRelease(t *testing.T) {
+	old := fmt.Errorf("mygo: checking for updates: the manifest of 1.5.2 has no signature2: build it with this MyGo")
+	gone := fmt.Errorf("mygo: checking for updates: %w", &statusError{url: "x", status: "404 Not Found", code: 404})
+	for _, err := range []error{old, gone, errors.New("no answer")} {
+		a := channelApp(t, "1.5.5-preview.5")
+		a.whatsNew.open = false
+		a.update.open = true
+		a.checkedUpdates(nil, err)
+		tt := ui.NewTester(a.view, 1200, 800)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		byHand := err == old || err == gone
+		// The home page has a 重试 of its own.
+		if tt.HasText("去下载") != byHand || tt.HasText("没能检查更新") == byHand {
+			t.Errorf("%v: %q", err, tt.Texts())
+		}
+	}
+}
+
 // Going back keeps a copy of the settings first, and says which it is at
 // the next launch.
 func TestGoingBackKeepsSettings(t *testing.T) {
@@ -149,6 +177,28 @@ func TestGoingBackKeepsSettings(t *testing.T) {
 	if kept.Accent != "#123456" {
 		t.Errorf("kept accent %q", kept.Accent)
 	}
+
+	// Kept in files of now, the copy is of those: all of the settings.
+	dir := t.TempDir()
+	useRecords(t, dir)
+	c := channelApp(t, "1.5.10-preview.2")
+	c.settings.path = filepath.Join(dir, "settings.json")
+	song := music.Ref{Source: "qq", ID: "abc"}
+	c.settings.LyricShift = map[music.Ref]int{song: 500}
+	if err := c.settings.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.backupSettings("1.5.10-preview.2"); err != nil {
+		t.Fatal(err)
+	}
+	now := store.Path(c.settings.path)
+	if err := os.Rename(filepath.Join(filepath.Dir(now), "settings-1.5.10-preview.2.json"), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettingsFrom(c.settings.path).LyricShift[song]; got != 500 {
+		t.Errorf("put back, the copy has the song's lyrics %d off", got)
+	}
+	store.Use("", store.Report{})
 
 	a.settings.ChannelAsked = true
 	a.settings.LastVersion = "1.5.0-preview.3"
@@ -177,7 +227,10 @@ func TestChannelSetting(t *testing.T) {
 	a := channelApp(t, "1.4.2")
 	a.settingsView.tab = settingsAbout
 	a.update.up = &mygo.Update{Version: "1.4.3"}
-	tt := ui.NewTester(a.settingsBody, 560, 3000)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 560, 3000)
 	tt.Frame()
 	if !tt.HasText("发布渠道") {
 		t.Fatal("no channel in the settings")
@@ -191,11 +244,17 @@ func TestChannelSetting(t *testing.T) {
 	}
 	// Without the reminder too: a check the listener asks for needs it.
 	a.settings.UpdateChecks = false
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText("发布渠道") {
 		t.Error("gone with the reminder")
 	}
+	// Fixed for a run: a fresh view, as on a system without them.
 	previewsHere = false
+	tt = ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 560, 3000)
 	tt.Frame()
 	if tt.HasText("发布渠道") {
 		t.Error("offered where there are no previews")

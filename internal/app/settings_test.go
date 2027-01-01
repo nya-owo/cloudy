@@ -54,6 +54,27 @@ func TestGlobalGlassRequiresConfirmation(t *testing.T) {
 	}
 }
 
+// The material's segment asks for the global glass as its switch does, though
+// what it picks changes nothing else.
+func TestGlassSegmentAsks(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settingsView.open, a.settingsView.tab = true, settingsAppearance
+	tt := ui.NewTester(a.view, 1000, 1200)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	for _, label := range []string{"液态玻璃", "确认开启"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if !a.settings.GlobalGlass {
+		t.Fatal("the glass confirmed is not on")
+	}
+}
+
 // Switching categories keeps edited settings and each category's scroll position.
 func TestSettingsCategoryNavigation(t *testing.T) {
 	asked := make(chan struct{}, 1)
@@ -84,26 +105,27 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 		if !ok1 || !ok3 {
 			t.Fatalf("the %s control is not in this category", label)
 		}
-		tt.ClickAt(pane.X+pane.W-30-14-22, title.Y+title.H/2)
+		tt.ClickAt(ui.Point{X: pane.X + pane.W - 30 - 14 - 22, Y: title.Y + title.H/2})
 		tt.Frame()
 	}
 	choose("外观", settingsAppearance)
 	wasAccent := a.settings.AccentCover
 	a.settings.AccentCover = !wasAccent
 	pane, _ := tt.Find("外观设置项")
-	tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, 320)
+	a.redraw()
+	tt.Scroll(ui.Point{X: pane.X + 40, Y: pane.Y + pane.H/2}, 0, 320)
 	tt.Advance(time.Second)
 	tt.Frame()
-	at := a.settingsView.scroll[settingsAppearance].Y
+	at := a.settingsView.scroll[settingsAppearance].Y()
 	if at <= 0 {
 		t.Fatal("the effects category did not scroll")
 	}
 	choose("账号", settingsAccount)
-	if a.settingsView.scroll[settingsAccount].Y != 0 || a.settings.AccentCover == wasAccent {
+	if a.settingsView.scroll[settingsAccount].Y() != 0 || a.settings.AccentCover == wasAccent {
 		t.Fatal("switching categories lost the edit or shared the scroll position")
 	}
 	choose("外观", settingsAppearance)
-	if math.Abs(float64(a.settingsView.scroll[settingsAppearance].Y-at)) > 1 {
+	if math.Abs(float64(a.settingsView.scroll[settingsAppearance].Y()-at)) > 1 {
 		t.Fatal("returning to effects lost its scroll position")
 	}
 	choose("播放", settingsPlayback)
@@ -111,7 +133,7 @@ func TestSettingsCategoryNavigation(t *testing.T) {
 	// How it updates is under the version.
 	scrollAbout := func(dy float32) {
 		pane, _ := tt.Find("关于设置项")
-		tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, dy)
+		tt.Scroll(ui.Point{X: pane.X + 40, Y: pane.Y + pane.H/2}, 0, dy)
 		tt.Advance(time.Second)
 		tt.Frame()
 	}
@@ -158,7 +180,7 @@ func TestSettingsCategoryFrames(t *testing.T) {
 		if set != nil {
 			set(a)
 		}
-		tt := ui.NewTester(a.view, w, h)
+		tt := ui.NewTester(a.view, float32(w), float32(h))
 		tt.SetDark(dark)
 		tt.SetScale(1.5)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -234,7 +256,10 @@ func TestSettingsCategoryFrames(t *testing.T) {
 				save("账号-1", settingsAccount, dark, w, 700, func(a *app) { sourcesIn(a) })
 				save("账号-2", settingsAccount, dark, w, 700, func(a *app) { a.profile = nil })
 			})
-			page := func(a *app) { a.support.page, a.support.fetched = true, true }
+			page := func(a *app) {
+				a.support.page, a.support.fetched = true, true
+				a.redraw()
+			}
 			save("支持页", settingsAbout, dark, w, 1700, page)
 			save("感谢墙", settingsAbout, dark, w, 860, func(a *app) { page(a); a.support.all = true })
 		}
@@ -286,12 +311,19 @@ func TestSettingsSearch(t *testing.T) {
 	search := func(q string) {
 		t.Helper()
 		a.settingsView.query = q
+		a.redraw()
 		tt.Frame()
 		tt.Frame()
 	}
 	search("翻译")
 	if !tt.HasText("歌词翻译") || tt.HasText("音量均衡") {
 		t.Fatal("searching 翻译 did not find just the translation")
+	}
+	// Found by what is said of it, a row still looks as on its page: the
+	// words stay in its tooltip.
+	search("黑胶一样")
+	if !tt.HasText("封面旋转") || tt.HasText("播放时播放栏里的封面像黑胶一样转动") {
+		t.Fatal("a row found does not look as it does on its page")
 	}
 	search("缓存")
 	if !tt.HasText("歌曲缓存上限") || !tt.HasText("歌曲") || !tt.HasText("下载与缓存") {
@@ -312,6 +344,34 @@ func TestSettingsSearch(t *testing.T) {
 	tt.Frame()
 	if a.settingsView.query != "" || a.settingsView.tab != settingsPlayback {
 		t.Fatal("choosing a category did not leave the search")
+	}
+}
+
+// Choosing 无限 for either cache limit saves the unbounded setting through the settings control.
+func TestSettingsChooseUnlimitedCacheLimits(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settingsView.open, a.settingsView.tab = true, settingsStorage
+	a.art.disk = &artDisk{dir: t.TempDir(), limit: 200 << 20, size: 0}
+
+	tt := ui.NewTester(a.view, 1000, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	chooseUnlimited := func(label string) {
+		t.Helper()
+		if err := chooseItem(tt, label, "无限"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	chooseUnlimited("歌曲缓存上限")
+	if a.settings.CacheMB != cacheUnlimited || loadSettingsFrom(a.settings.path).CacheMB != cacheUnlimited {
+		t.Fatal("choosing unlimited did not save the song cache limit")
+	}
+	chooseUnlimited("图片缓存上限")
+	if a.settings.OtherCacheMB != cacheUnlimited || loadSettingsFrom(a.settings.path).OtherCacheMB != cacheUnlimited {
+		t.Fatal("choosing unlimited did not save the image cache limit")
 	}
 }
 
@@ -407,7 +467,7 @@ func TestFeedbackMailClosed(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	pane, _ := tt.Find("关于设置项")
-	tt.Scroll(pane.X+40, pane.Y+pane.H/2, 0, 2000)
+	tt.Scroll(ui.Point{X: pane.X + 40, Y: pane.Y + pane.H/2}, 0, 2000)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if tt.HasText("用邮件发送") || tt.HasText("添加图片") {
