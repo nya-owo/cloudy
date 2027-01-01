@@ -120,10 +120,11 @@ func TestAnalysisForgetsTheTempo(t *testing.T) {
 	}
 }
 
-// The analysis's progress bar stands level with its buttons: it lay along
-// the top of its box, over their middle.
-func TestAnalysisProgressLevelWithButtons(t *testing.T) {
-	for _, size := range [][2]float32{{880, 580}, {1180, 780}, {1600, 900}} {
+// The analysis's progress bar stands level with its buttons, and the time
+// between them has its room in the smallest window too, zoomed in as well:
+// the bar lay along the top of its box, and the next button over the time.
+func TestAnalysisProgressRow(t *testing.T) {
+	for _, size := range [][2]float32{{704, 464}, {880, 580}, {1180, 780}, {1600, 900}} {
 		a := newTestApp()
 		a.settings = defaultSettings()
 		a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 143000})})
@@ -136,16 +137,21 @@ func TestAnalysisProgressLevelWithButtons(t *testing.T) {
 		saveFixFrame(t, tt, fmt.Sprintf("progress-%.0f.png", size[0]))
 		// The analysis's own are the last of their names: the player bar
 		// under Now Playing has them too.
-		middle := map[string]float32{}
+		own := map[string]ui.Rect{}
 		for _, e := range tt.AccessAll() {
-			middle[e.Name] = e.Bounds.Y + e.Bounds.H/2
+			own[e.Name] = e.Bounds
 		}
-		play, bar := middle["播放/暂停"], middle["播放进度"]
-		if play == 0 || play > size[1]/2 {
+		play, next, bar := own["播放/暂停"], own["下一首"], own["播放进度"]
+		if play.H == 0 || play.Y > size[1]/2 {
 			t.Fatalf("%v: the analysis's play button is at %v", size, play)
 		}
-		if d := bar - play; d > 1 || d < -1 {
+		if d := (bar.Y + bar.H/2) - (play.Y + play.H/2); d > 1 || d < -1 {
 			t.Errorf("%v: the bar's middle is %v off the buttons'", size, d)
+		}
+		// The time, of an hour and more, at the size it is set.
+		scale, _ := analysisScale(size[0], size[1], topBar()+npTabsHeight+16)
+		if room, w := bar.X-(next.X+next.W), 6*0.6*13*max(anFloor(scale), scale); room < w {
+			t.Errorf("%v: %v between the next button and the bar, the time takes %v", size, room, w)
 		}
 	}
 }
