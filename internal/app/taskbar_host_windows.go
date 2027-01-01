@@ -27,26 +27,27 @@ import (
 const tbSupported = true
 
 var (
-	procSetParentTb        = user32.NewProc("SetParent")
-	procGetWindowLongPtrTb = user32.NewProc("GetWindowLongPtrW")
-	procSetWindowLongPtrTb = user32.NewProc("SetWindowLongPtrW")
-	procSetWindowPosTb     = user32.NewProc("SetWindowPos")
-	procSetWindowRgnTb     = user32.NewProc("SetWindowRgn")
-	procCreateRectRgnTb    = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateRectRgn")
-	procGetShellWindowTb   = user32.NewProc("GetShellWindow")
-	procFindWindowExTb     = user32.NewProc("FindWindowExW")
-	procGetDpiForWindowTb  = user32.NewProc("GetDpiForWindow")
-	procGetParentTb        = user32.NewProc("GetParent")
-	procGetWindowTb        = user32.NewProc("GetWindow")
-	procPostThreadMsgTb    = user32.NewProc("PostThreadMessageW")
-	procGetMessageTb       = user32.NewProc("GetMessageW")
-	procSetTimerTb         = user32.NewProc("SetTimer")
-	procKillTimerTb        = user32.NewProc("KillTimer")
-	procUnhookWinEventTb   = user32.NewProc("UnhookWinEvent")
-	procCurrentThreadTb    = syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId")
-	procDispatchMsgTb      = user32.NewProc("DispatchMessageW")
-	procWindowProcessTb    = user32.NewProc("GetWindowThreadProcessId")
-	procSysFreeStringTb    = syscall.NewLazyDLL("oleaut32.dll").NewProc("SysFreeString")
+	procSetParentTb         = user32.NewProc("SetParent")
+	procAttachThreadInputTb = user32.NewProc("AttachThreadInput")
+	procGetWindowLongPtrTb  = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtrTb  = user32.NewProc("SetWindowLongPtrW")
+	procSetWindowPosTb      = user32.NewProc("SetWindowPos")
+	procSetWindowRgnTb      = user32.NewProc("SetWindowRgn")
+	procCreateRectRgnTb     = syscall.NewLazyDLL("gdi32.dll").NewProc("CreateRectRgn")
+	procGetShellWindowTb    = user32.NewProc("GetShellWindow")
+	procFindWindowExTb      = user32.NewProc("FindWindowExW")
+	procGetDpiForWindowTb   = user32.NewProc("GetDpiForWindow")
+	procGetParentTb         = user32.NewProc("GetParent")
+	procGetWindowTb         = user32.NewProc("GetWindow")
+	procPostThreadMsgTb     = user32.NewProc("PostThreadMessageW")
+	procGetMessageTb        = user32.NewProc("GetMessageW")
+	procSetTimerTb          = user32.NewProc("SetTimer")
+	procKillTimerTb         = user32.NewProc("KillTimer")
+	procUnhookWinEventTb    = user32.NewProc("UnhookWinEvent")
+	procCurrentThreadTb     = syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId")
+	procDispatchMsgTb       = user32.NewProc("DispatchMessageW")
+	procWindowProcessTb     = user32.NewProc("GetWindowThreadProcessId")
+	procSysFreeStringTb     = syscall.NewLazyDLL("oleaut32.dll").NewProc("SysFreeString")
 )
 
 // tbAttach makes the flyout hwnd a child of the taskbar: no longer a popup
@@ -69,7 +70,24 @@ func tbAttach(hwnd, taskbar uintptr) bool {
 	procSetWindowLongPtrTb.Call(hwnd, gwlExStyle, ex&^wsExTopmost)
 	procSetParentTb.Call(hwnd, taskbar)
 	p, _, _ := procGetParentTb.Call(hwnd)
-	return p == taskbar
+	if p != taskbar {
+		return false
+	}
+	tbDetachInput(hwnd, taskbar)
+	return true
+}
+
+// tbDetachInput takes the lyrics' thread off the taskbar's again: SetParent
+// across threads has the two share one input queue, and with it one active
+// window, and the taskbar then took a click on Cloudy's button, pressed again
+// and again, for one on a window that isn't in front, and didn't minimize it
+// (#989).
+func tbDetachInput(hwnd, taskbar uintptr) {
+	own, _, _ := procWindowProcessTb.Call(hwnd, 0)
+	bar, _, _ := procWindowProcessTb.Call(taskbar, 0)
+	if own != 0 && bar != 0 && own != bar {
+		procAttachThreadInputTb.Call(own, bar, 0)
+	}
 }
 
 // tbParent returns the window hwnd is a child of.
