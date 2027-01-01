@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -12,6 +13,8 @@ import (
 type question struct {
 	title, detail string
 	files         []string // the names of files it is about, listed
+	icon          *ui.SVG  // theirs; lyrics' if none
+	more          string   // under them, what it says of those not listed
 	action        string   // the button that says yes
 	danger        bool     // yes loses something
 }
@@ -86,11 +89,17 @@ func (a *app) askDialog() {
 				q := k.question
 				dialogHeader(ink, q.title, q.detail, nil)
 				if len(q.files) > 0 {
+					icon := cmp.Or(q.icon, iconLyrics)
 					ui.Column().Style(s.Margin(0, 28), s.Padding(4, 14), s.Radius(14), s.Background(ink.hover)).Children(func() {
 						for _, name := range q.files {
 							ui.Row().Style(s.Height(34), s.Gap(10), s.Align(s.Center)).Children(func() {
-								ui.Icon(iconLyrics).Style(square(15), s.Shrink(0), s.TextColor(ink.muted))
+								ui.Icon(icon).Style(square(15), s.Shrink(0), s.TextColor(ink.muted))
 								ui.Text(name).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+							})
+						}
+						if q.more != "" {
+							ui.Row().Style(s.Height(34), s.Padding(0, 0, 0, 25), s.Align(s.Center)).Children(func() {
+								ui.Text(q.more).Style(s.FontSize(13), s.TextColor(ink.muted))
 							})
 						}
 					})

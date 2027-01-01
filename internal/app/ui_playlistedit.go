@@ -69,7 +69,7 @@ func (d *nameDialog) err() string {
 
 // songs says what goes into the playlist once made, "" for nothing.
 func (d *nameDialog) songs() string {
-	switch n := len(addableSongs(accountRef(""), d.addAll)); {
+	switch n := len(addableSongs(accountRef(""), d.addAll)) + len(addableFiles(d.addAll)); {
 	case d.add != nil:
 		return "会加入《" + d.add.Name + "》"
 	case n > 0:
@@ -379,6 +379,10 @@ func (a *app) setPlaylistName(ref music.Ref, name string) {
 // addTo adds tr to the listener's playlist list; a toast says how it went.
 func (a *app) addTo(list music.Ref, tr *music.Track) {
 	song := *tr
+	if ownFile(&song) {
+		a.addFilesTo(list, nil, []music.Track{song})
+		return
+	}
 	go func() {
 		err := addToPlaylist(list, []music.Track{song})
 		a.post(func() {
@@ -395,8 +399,8 @@ func (a *app) addTo(list music.Ref, tr *music.Track) {
 	}()
 }
 
-// addableSongs are those of tracks playlist list can hold, once each:
-// songs of its source, not episodes or files of the computer.
+// addableSongs are those of tracks playlist list can hold as they are, once
+// each: songs of its source, not episodes or files of the computer.
 func addableSongs(list music.Ref, tracks []music.Track) []music.Track {
 	var songs []music.Track
 	seen := map[music.Ref]bool{}
@@ -411,10 +415,28 @@ func addableSongs(list music.Ref, tracks []music.Track) []music.Track {
 	return songs
 }
 
+// addableFiles are the files of the computer among tracks, once each.
+func addableFiles(tracks []music.Track) []music.Track {
+	var files []music.Track
+	seen := map[string]bool{}
+	for i := range tracks {
+		t := &tracks[i]
+		if key := uploadKey(t.LocalPath); ownFile(t) && !seen[key] {
+			seen[key] = true
+			files = append(files, *t)
+		}
+	}
+	return files
+}
+
 // addAllTo adds tracks to the listener's playlist list at once; a toast
 // says how it went.
 func (a *app) addAllTo(list music.Ref, tracks []music.Track) {
 	songs := addableSongs(list, tracks)
+	if files := addableFiles(tracks); len(files) > 0 {
+		a.addFilesTo(list, songs, files)
+		return
+	}
 	if len(songs) == 0 {
 		a.toast = "没有可以加入歌单的歌曲"
 		return
@@ -534,10 +556,12 @@ func (a *app) removeChosen() {
 	}()
 }
 
-// listable reports whether tr can go into the listener's playlists: a song
-// of the account's source, where that takes songs into them.
+// listable reports whether tr can go into the listener's playlists, where
+// the account's source takes songs into them: a song of its own, or a file
+// of the computer (addFilesTo).
 func listable(tr *music.Track) bool {
-	return tr.Source == accountSource() && tr.ID != "" && !tr.IsEpisode() && accountCan("addToPlaylist")
+	ours := tr.Source == accountSource() && tr.ID != "" && !tr.IsEpisode()
+	return (ours || ownFile(tr)) && accountCan("addToPlaylist")
 }
 
 // playlistActions are the actions of a song's menu that put it in the
@@ -661,7 +685,7 @@ func (a *app) nameCover(d *nameDialog, ink paneInk) {
 		url = d.add.Album.ImageURL
 	default:
 		// The first of them with a cover shows over the others.
-		songs := addableSongs(accountRef(""), d.addAll)
+		songs := append(addableSongs(accountRef(""), d.addAll), addableFiles(d.addAll)...)
 		if i := slices.IndexFunc(songs, func(t music.Track) bool { return t.Album.ImageURL != "" }); i >= 0 {
 			url, many = songs[i].Album.ImageURL, len(songs) > 1
 		}

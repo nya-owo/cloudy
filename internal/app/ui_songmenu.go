@@ -40,6 +40,9 @@ func (a *app) songActionsNext(t *music.Track, pid music.Ref, withNext bool) [][]
 		if len(next) > 0 {
 			groups = append([][]menuAction{next}, groups...)
 		}
+		if lists := a.playlistActions(t, pid); len(lists) > 0 {
+			groups = append(groups, lists)
+		}
 		return a.withCoverAction(groups, t)
 	}
 	song := *t
