@@ -9,7 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 // Opening Now Playing from the light theme used to keep the flying title dark
@@ -26,21 +27,15 @@ func TestNowPlayingTitleFlightNoColorOrHandoverFlash(t *testing.T) {
 			a.settings.BarSpin = false
 			url := "https://fixture.invalid/nib-title"
 			markArt(a, url, 120)
-			art := a.art.peek(netease.Sized(url, 120))
-			a.art.add(netease.Sized(url, 600)+"#backdrop", art)
-			a.art.add(netease.Sized(url, 600), art)
-			tr := netease.Track{
-				ID:       101,
-				Name:     "NIB",
-				Duration: 366000,
-				Artists:  []netease.Artist{{ID: 1, Name: "Black Sabbath"}},
-				Album:    netease.Album{ID: 1, Name: "Under Wheels of Confusion", PicURL: url},
-			}
-			a.pl.Cue([]netease.Track{tr})
+			art := a.art.peek(picture.Sized(url, 120))
+			a.art.add(picture.Sized(url, 600)+"#backdrop", art)
+			a.art.add(picture.Sized(url, 600), art)
+			tr := fixtureTrack(101, music.Track{Name: "NIB", Duration: 366000, Artists: []music.Artist{{ID: "1", Name: "Black Sabbath"}}, Album: music.Album{ID: "1", Name: "Under Wheels of Confusion", ImageURL: url, Thread: "R_AL_3_" + "1"}})
+			a.pl.Cue([]music.Track{tr})
 
 			tt := ui.NewTester(a.view, 1100, 760)
 			tt.SetScale(scale)
-			tt.Move(550, 380)
+			tt.MoveTo(ui.Point{X: 550, Y: 380})
 			settle := func() {
 				for range 3 {
 					tt.Frame()
@@ -51,8 +46,10 @@ func TestNowPlayingTitleFlightNoColorOrHandoverFlash(t *testing.T) {
 			tt.Frame()
 			// Open and close once so Now Playing's layout settles before measuring the flight.
 			a.nowPlaying = true
+			a.redraw()
 			settle()
 			a.nowPlaying = false
+			a.redraw()
 			settle()
 
 			measureTitle := func(img *image.RGBA, rect ui.Rect) (maxLum, sumLum, maxChroma int) {
@@ -93,18 +90,19 @@ func TestNowPlayingTitleFlightNoColorOrHandoverFlash(t *testing.T) {
 			}
 			var samples []sample
 			a.nowPlaying = true
+			a.redraw()
 			for i := 0; i < 45; i++ {
 				if i > 0 {
 					tt.Advance(16 * time.Millisecond)
 				}
 				tt.Frame()
-				k := a.npK
+				k := a.npAt()
 				if k < 0.35 {
 					continue
 				}
-				rect := a.npSpot.title
+				rect := a.npSpot.title.LayoutBounds()
 				if a.npTitleFlying() {
-					rect = lerpRect(a.barSpot.title, a.npSpot.title, k)
+					rect = lerpRect(a.barSpot.title.LayoutBounds(), a.npSpot.title.LayoutBounds(), k)
 				}
 				maxLum, sumLum, maxChroma := measureTitle(tt.Image(), rect)
 				samples = append(samples, sample{k: k, maxLum: maxLum, sumLum: sumLum, maxChroma: maxChroma})

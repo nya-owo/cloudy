@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,11 +89,12 @@ func webpSolidFixture(t *testing.T, transparent bool) []byte {
 func webpFixtureBitmap(bmp *ui.Bitmap) *image.RGBA {
 	w, h := bmp.Size()
 	theme := ui.LightTheme()
-	theme.Background = ui.Transparent
-	tt := ui.NewTester(func(c *ui.Context) {
+	theme.Background = s.Transparent
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(theme)
-		ui.Image(c, bmp).Size(float32(w), float32(h))
-	}, w, h)
+		ui.Image(bmp).Style(s.Width(float32(w)), s.Height(float32(h)))
+	}, float32(w), float32(h))
 	return tt.Image()
 }
 
@@ -265,7 +267,7 @@ func TestPrivateStickerWebPLoadLimit(t *testing.T) {
 		t.Fatalf("creating oversized fixture: %v / %v", err, closeErr)
 	}
 	for _, animate := range []bool{false, true} {
-		if art, err := loadArt(file.Name(), false, true, animate); art != nil || err == nil || !strings.Contains(err.Error(), "byte limit") {
+		if art, err := newArtCache(nil).load(file.Name(), false, true, animate); art != nil || err == nil || !strings.Contains(err.Error(), "byte limit") {
 			t.Fatalf("sticker load (animate=%t) did not reject the input size: %v", animate, err)
 		}
 	}

@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The arc keeps the sung line in the middle of the window and tilted rows still seek after reflow.
@@ -21,7 +21,7 @@ func TestLyricPerspectiveSeeksAfterReflow(t *testing.T) {
 	// Left still it would calm, and a click would only wake it.
 	a.settings.NpCalm = false
 	a.nowPlaying = true
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "x", Duration: 60000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "x", Duration: 60000})})
 	a.pl.SetLyrics(lyrics.Build("[00:00]第一句歌词\n[00:05]第二句歌词\n[00:10]最后一句歌词", "[00:10]翻译", ""))
 	tt := ui.NewTester(a.view, 1100, 760)
 	tt.SetScale(0.25) // Geometry and input stay in DIPs; render fewer pixels.
@@ -50,19 +50,22 @@ func TestLyricPerspectiveSeeksAfterReflow(t *testing.T) {
 	}
 	checkFocus("第一句歌词", 760)
 	seek("最后一句歌词", 10*time.Second)
-	tt.SetSize(1300, 860)
+	tt.Resize(1300, 860)
 	checkFocus("最后一句歌词", 860)
 	seek("第二句歌词", 5*time.Second)
 	a.settings.LyricScale = 1.5
 	a.settings.LyricTrans = false
+	a.redraw()
 	seek("最后一句歌词", 10*time.Second)
 	a.settings.LyricTilt = 0
+	a.redraw()
 	settle()
 	last, ok := tt.Find("最后一句歌词")
 	if !ok || last.Y+last.H/2 >= 860*0.53-20 {
 		t.Fatalf("zero tilt did not return the active line to the flat list: %+v", last)
 	}
 	a.settings.LyricTilt = 0.8
+	a.redraw()
 	checkFocus("最后一句歌词", 860)
 }
 
@@ -91,18 +94,19 @@ func TestLyricPerspectiveSettingsKeepZero(t *testing.T) {
 // the line from the same side throughout the animation.
 func TestLyricGlideBounce(t *testing.T) {
 	overshoot := func(strength float32) float64 {
-		var glide lyricGlide
-		var scroll ui.ScrollState
-		tt := ui.NewTester(func(c *ui.Context) {
-			if glide.start.IsZero() {
-				glide.to(c, &scroll, 100, strength)
+		var peak float64
+		var glide *lyricGlide
+		tt := ui.NewTester(func() {
+			glide = newLyricGlide()
+			glide.to(100, strength, false)
+			for i := 0; i <= 100; i++ {
+				lag, _ := glide.value(glide.start.Add(time.Duration(i) * 10 * time.Millisecond))
+				peak = max(peak, lag)
 			}
 		}, 100, 100)
 		tt.Frame()
-		var peak float64
-		for i := 0; i <= 100; i++ {
-			lag, _ := glide.at(glide.start.Add(time.Duration(i) * 10 * time.Millisecond))
-			peak = max(peak, lag)
+		if !glide.on {
+			t.Fatal("the glide did not set off")
 		}
 		return peak
 	}
@@ -123,8 +127,9 @@ func TestLyricToolsWheelValues(t *testing.T) {
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
 	a.npPointer = true
 	const id = 1
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.lyricTools(c, id, ui.Rect{X: 20, Y: 60, W: 430, H: 32}, lyricToolsAll)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.lyricTools(just(neteaseRef(id)), just(ui.Rect{X: 20, Y: 60, W: 430, H: 32}), just(lyricToolsAll))
 	}, 470, 160)
 	tt.Frame()
 	click := func(label string) {
@@ -145,14 +150,15 @@ func TestLyricToolsWheelValues(t *testing.T) {
 			if notches < 0 {
 				dy = 100
 			}
-			tt.Wheel(r.X+r.W/2, r.Y+r.H/2, 0, dy)
+			tt.Wheel(r.Center(), 0, dy, true, 0)
 		}
 		tt.Frame()
 		during := loadSettingsFrom(a.settings.path)
-		if during.LyricScale != before.LyricScale || during.LyricShift[id] != before.LyricShift[id] {
+		if during.LyricScale != before.LyricScale || during.LyricShift[neteaseRef(id)] != before.LyricShift[neteaseRef(id)] {
 			t.Fatal("the wheel saved settings before it rested")
 		}
 		a.lyricWheelAt = time.Now().Add(-lyricWheelRest)
+		a.redraw()
 		tt.Frame()
 	}
 	click("歌词字号增大")
@@ -166,14 +172,14 @@ func TestLyricToolsWheelValues(t *testing.T) {
 	}
 	click("歌词提前 0.1 秒")
 	wheel("恢复歌词时间", 3)
-	if got := a.lyricShift(id); got != 130*time.Millisecond {
+	if got := a.lyricShift(neteaseRef(id)); got != 130*time.Millisecond {
 		t.Errorf("the wheel shifted lyrics by %v, want 130 ms", got)
 	}
-	if got := loadSettingsFrom(a.settings.path).LyricShift[id]; got != 130 {
+	if got := loadSettingsFrom(a.settings.path).LyricShift[neteaseRef(id)]; got != 130 {
 		t.Errorf("saved shift is %d ms, want 130 ms", got)
 	}
 	click("恢复歌词时间")
-	if got := a.lyricShift(id); got != 0 {
+	if got := a.lyricShift(neteaseRef(id)); got != 0 {
 		t.Errorf("click reset shift to %v, want 0", got)
 	}
 }

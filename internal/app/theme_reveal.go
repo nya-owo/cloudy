@@ -24,6 +24,7 @@ type themeReveal struct {
 	apply  func()   // changes the theme
 	lite   bool     // a crossfade, for 精简
 	dark   bool     // whether the theme was dark as it was chosen
+	other  bool     // what changes is not the theme (revealChange)
 
 	old     *ui.Canvas // the window as it was
 	applied time.Time  // when apply ran, the old window kept
@@ -34,6 +35,7 @@ type themeReveal struct {
 // How long the round takes to cover the window, and the crossfade.
 const (
 	revealGrow = 460 * time.Millisecond
+	revealMain = 900 * time.Millisecond // the main source's, across the whole window from its foot: calmer
 	revealFade = 180 * time.Millisecond
 )
 
@@ -48,30 +50,57 @@ func (a *app) revealTheme(from ui.Rect, apply func()) {
 	a.redraw()
 }
 
-// revealFrame keeps the reveal going as the view builds: its start once
-// the theme changed, and its end. It sets the root's effect.
-func (a *app) revealFrame(c *ui.Context) {
-	r := a.reveal
-	if r == nil {
-		return
+// revealChange is revealTheme for a change of something else, the theme
+// staying as it is: the main source (makeMain), whose window is revealed
+// from its account row. It reveals what apply changed from the frame after.
+func (a *app) revealChange(from ui.Rect, apply func()) {
+	a.revealTheme(from, apply)
+	if r := a.reveal; r != nil && r.apply != nil && r.old == nil {
+		r.other = true
 	}
-	now := c.Now()
-	switch {
-	case r.done:
+}
+
+// revealFrame, run as the view is built, keeps each reveal going: it sets
+// the root's effect, starts it once the theme changed, and ends it.
+func (a *app) revealFrame() {
+	c := ui.Current()
+	end := func(r *themeReveal) {
 		a.reveal, r.old = nil, nil
-		return
-	case !r.applied.IsZero() && r.start.IsZero():
-		if c.Theme().Dark != r.dark {
-			r.start = now
-		} else if now.Sub(r.applied) > 150*time.Millisecond {
-			// The theme stayed as it was, though the source said otherwise:
-			// nothing to reveal.
-			a.reveal, r.old = nil, nil
+		c.Root().Effect(nil)
+	}
+	var loop *ui.FrameLoop
+	follow(func() *themeReveal { return a.reveal }, func(r, _ *themeReveal) {
+		if loop != nil {
+			loop.Stop()
+		}
+		root := c.Root()
+		if r == nil {
+			root.Effect(nil)
 			return
 		}
-	}
-	c.Root().Effect(r)
-	c.AnimationFrame()
+		root.Effect(r)
+		loop = ui.OnFrame(func(f ui.Frame) bool {
+			switch {
+			case a.reveal != r:
+				root.Effect(nil) // gone meanwhile, as to free its memory
+				return false
+			case r.done:
+				end(r)
+				return false
+			case !r.applied.IsZero() && r.start.IsZero():
+				if r.other || c.Theme().Dark != r.dark {
+					r.start = f.Now
+				} else if f.Now.Sub(r.applied) > 150*time.Millisecond {
+					// The theme stayed as it was, though the source said
+					// otherwise: nothing to reveal.
+					end(r)
+					return false
+				}
+			}
+			root.Repaint()
+			return true
+		})
+	})
 }
 
 func (r *themeReveal) EffectMargin() ui.Point { return ui.Point{} }
@@ -95,7 +124,7 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 			// The theme changes as its source is set: one that stayed as it
 			// was (深色 and 跟随系统 on a dark desktop) reveals nothing, and
 			// the window as it was must not hold the window still.
-			if mygo.Theme.IsDark() == r.dark && r.a.reveal == r {
+			if !r.other && mygo.Theme.IsDark() == r.dark && r.a.reveal == r {
 				r.a.reveal, r.old = nil, nil
 			}
 		})
@@ -106,6 +135,9 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 		return
 	}
 	span := revealGrow
+	if r.other {
+		span = revealMain
+	}
 	if r.lite {
 		span = revealFade
 	}
@@ -128,6 +160,9 @@ func (r *themeReveal) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 		k = 1 - (1-t)*(1-t)
 	}
 	grow := 1 - (1-t)*(1-t)*(1-t) // quick at first, settling at the far corner
+	if r.other {
+		grow = easeInOutCubic(t) // gathering, then settling: what the window shows changes whole
+	}
 	o := ui.Point{X: r.origin.X - box.X, Y: r.origin.Y - box.Y}
 	far := float32(0)
 	for _, corner := range [4]ui.Point{{}, {X: box.W}, {Y: box.H}, {X: box.W, Y: box.H}} {

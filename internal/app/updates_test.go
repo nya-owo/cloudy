@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // fakeUpdateCheck swaps the check for one that says it was asked, and an
@@ -38,7 +39,10 @@ func TestUpdateSettings(t *testing.T) {
 	a.settings = defaultSettings()
 	a.updates = true
 	a.settingsView.tab = settingsAbout
-	tt := ui.NewTester(a.settingsBody, 560, 3000)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 560, 3000)
 	tt.Frame()
 	// The row's title is labelled as its switch is: click the switch, at
 	// the row's end.
@@ -49,7 +53,7 @@ func TestUpdateSettings(t *testing.T) {
 		if !ok1 {
 			t.Fatalf("no row %s", title)
 		}
-		tt.ClickAt(560-30-14-22, top.Y+top.H/2)
+		tt.ClickAt(ui.Point{X: 560 - 30 - 14 - 22, Y: top.Y + top.H/2})
 		tt.Frame()
 	}
 	toggle("自动安装更新", "后台发现新版本时直接装好，下次打开软件时生效；手动检查仍会先问你")
@@ -73,8 +77,11 @@ func TestCheckForUpdatesFromSettings(t *testing.T) {
 	a.settings = defaultSettings()
 	a.updates = true
 	a.settingsView.tab = settingsAbout
-	a.profile = &netease.Profile{UserID: 1}
-	tt := ui.NewTester(a.settingsBody, 560, 3000)
+	a.profile = &music.Account{ID: "1"}
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 560, 3000)
 	tt.Frame()
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
@@ -314,12 +321,16 @@ func TestUpdateSourceChoices(t *testing.T) {
 	a.settings = defaultSettings()
 	a.updates = true
 	a.settingsView.tab = settingsAbout
-	tt := ui.NewTester(a.settingsBody, 560, 3000)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 560, 3000)
 	tt.Frame()
 	if !tt.HasText("下载源") || !tt.HasText("自动") {
 		t.Error("no update source in the settings")
 	}
 	a.settings.UpdateSource = updateMirrors[0]
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText("镜像源 1") {
 		t.Error("the chosen mirror is not shown")
@@ -329,4 +340,96 @@ func TestUpdateSourceChoices(t *testing.T) {
 	a.applyUpdateSource()
 	a.settings.UpdateSource = ""
 	a.applyUpdateSource()
+}
+
+// The app looks for updates once a day for as long as it runs, not only as
+// it starts, and a check that failed does not count as the day's.
+func TestUpdateCheckOnceADay(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UpdateChecks = true
+	now := time.Now()
+	due := func(when string, at time.Time, want bool) {
+		t.Helper()
+		if got := a.updateCheckDue(at); got != want {
+			t.Errorf("%s: due %v", when, got)
+		}
+	}
+	due("never checked", now, true)
+	a.checkedUpdates(nil, errors.New("no network"))
+	due("after one that failed", now.Add(time.Hour), true)
+	a.checkedUpdates(nil, nil)
+	due("an hour after one", now.Add(time.Hour), false)
+	due("a day after one", now.Add(24*time.Hour), true)
+	due("the clock put back", now.Add(-48*time.Hour), true)
+	a.update.open = true
+	due("with the pane open", now.Add(24*time.Hour), false)
+	a.update.open, a.settings.UpdateChecks = false, false
+	due("turned off", now.Add(24*time.Hour), false)
+}
+
+// A new version found hours after the start is said in a toast: the pane does
+// not come up over what the listener does. At the start it does.
+func TestUpdateFoundLater(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.UpdateInstall = false
+	a.update.auto = true
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if !a.update.open {
+		t.Error("the start's check does not show what it found")
+	}
+	a.update.open, a.update.later, a.toast = false, true, ""
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if a.update.open || !strings.Contains(a.toast, "9.9.9") || a.update.up == nil {
+		t.Errorf("open %v, toast %q, found %v", a.update.open, a.toast, a.update.up)
+	}
+	if a.tellsLater(false) {
+		t.Error("told of in a window out of sight")
+	}
+	a.update.auto = false // the listener asked
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	if !a.update.open {
+		t.Error("asked for, it is not shown")
+	}
+}
+
+// The plugins are looked for updates again a day later, out of sight.
+func TestPluginCheckOnceADay(t *testing.T) {
+	a := newTestApp()
+	now := time.Now()
+	if a.pluginCheckDue(now, true) {
+		t.Error("due before the start's own")
+	}
+	a.plugins.checked = now
+	for _, tc := range []struct {
+		after      time.Duration
+		outOfSight bool
+		want       bool
+	}{{time.Hour, true, false}, {24 * time.Hour, true, true}, {24 * time.Hour, false, false}} {
+		if got := a.pluginCheckDue(now.Add(tc.after), tc.outOfSight); got != tc.want {
+			t.Errorf("%+v: due %v", tc, got)
+		}
+	}
+}
+
+// An update that does not install is not said to be a check that failed, nor
+// to need its installer, as the check before it did.
+func TestInstallFailedSays(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.update.byHand, a.update.err = true, "404"
+	check, install := checkUpdate, installUpdate
+	defer func() { checkUpdate, installUpdate = check, install }()
+	checkUpdate = func(context.Context) (*mygo.Update, error) { return nil, nil }
+	installUpdate = func(*mygo.Update, func(int64, int64)) error { return nil }
+	a.startCheck(false)
+	a.checkedUpdates(&mygo.Update{Version: "9.9.9"}, nil)
+	a.installUpdate()
+	a.update.downloading, a.update.err = false, "安装失败：磁盘已满"
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+	if !tt.HasText("没能装好更新") || tt.HasText("没能检查更新") || tt.HasText("去下载") {
+		t.Errorf("the pane says %q", tt.Texts())
+	}
 }

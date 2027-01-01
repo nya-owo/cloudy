@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The color chosen is kept, and settings kept before it load as no color.
@@ -65,7 +66,7 @@ func TestSidebarDropsCover(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.pal = paletteFor(&ui.Theme{Dark: true})
-	a.npArt = &artwork{tint: ui.RGB(255, 0, 0)}
+	a.npArt = &artwork{tint: style.RGB(255, 0, 0)}
 	if got := a.sidebarColor(); got != a.pal.sidebar {
 		t.Errorf("the sidebar took the cover playing: %v over %v", got, a.pal.sidebar)
 	}
@@ -74,14 +75,14 @@ func TestSidebarDropsCover(t *testing.T) {
 // accentHome is a home page with something on it, for the frames below.
 func accentHome(a *app) {
 	a.settings = defaultSettings()
-	a.daily = []netease.Track{
-		{ID: 1, Name: "第一首", Duration: 180000, Album: netease.Album{Name: "专辑一"}},
-		{ID: 2, Name: "第二首", Duration: 240000, Album: netease.Album{Name: "专辑二"}},
+	a.daily = []music.Track{
+		fixtureTrack(1, music.Track{Name: "第一首", Duration: 180000, Album: music.Album{Name: "专辑一"}}),
+		fixtureTrack(2, music.Track{Name: "第二首", Duration: 240000, Album: music.Album{Name: "专辑二"}}),
 	}
 	for i := range 8 {
-		a.recPlaylists = append(a.recPlaylists, netease.Playlist{ID: int64(10 + i), Name: fmt.Sprintf("推荐歌单 %d", i)})
+		a.recPlaylists = append(a.recPlaylists, music.Playlist{ID: fmt.Sprint(10 + i), Name: fmt.Sprintf("推荐歌单 %d", i)})
 	}
-	a.charts = []netease.Playlist{{ID: 99, Name: "新歌榜"}}
+	a.charts = []music.Playlist{{ID: "99", Name: "新歌榜"}}
 }
 
 // With NM_FRAMES set, saves the home page in each color and appearance, and
@@ -126,5 +127,17 @@ func TestAccentFrames(t *testing.T) {
 		if err := tt.Click("自定义主题色"); err == nil {
 			save("accent-picker-"+appearance, tt)
 		}
+	}
+}
+
+// An accent this version cannot read is the app's own red.
+func TestUnknownAccent(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	accentHome(a)
+	a.settings.Accent = "auto"
+	ui.NewTester(a.view, 1200, 800).Frame()
+	if got := a.chosenAccent(); got != "" || a.settings.Accent != "auto" {
+		t.Errorf("drawn with %q, kept as %q", got, a.settings.Accent)
 	}
 }

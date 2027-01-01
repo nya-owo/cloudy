@@ -3,29 +3,35 @@
 package download
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/store"
+	"github.com/nya-owo/cloudy/internal/store/legacy"
 )
 
 // Item is a song saved on disk, and what the app knew of it when it was.
+// The index keeps its track in NetEase's form, as it has since 1.0
+// (legacy.Saved).
 type Item struct {
-	Track netease.Track `json:"track"`
-	Path  string        `json:"path"`
-	Level string        `json:"level,omitempty"`
-	Size  int64         `json:"size,omitempty"`
-	At    time.Time     `json:"at"`
+	Track music.Track `json:"-"`
+	Path  string      `json:"path"`
+	Level string      `json:"level,omitempty"`
+	Size  int64       `json:"size,omitempty"`
+	At    time.Time   `json:"at"`
 	// Tagged says its file carries its title, cover, lyrics and NetEase ID,
 	// which Cloudy wrote into it.
 	Tagged bool `json:"tagged,omitempty"`
@@ -49,6 +55,28 @@ type Item struct {
 	ModTime time.Time `json:"modTime,omitempty"`
 }
 
+// itemFields are Item's fields but its track, which is written apart.
+type itemFields Item
+
+func (it Item) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Track legacy.Saved `json:"track"`
+		*itemFields
+	}{legacy.Saved{Track: it.Track}, (*itemFields)(&it)})
+}
+
+func (it *Item) UnmarshalJSON(b []byte) error {
+	v := struct {
+		Track legacy.Saved `json:"track"`
+		*itemFields
+	}{itemFields: (*itemFields)(it)}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	it.Track = v.Track.Track
+	return nil
+}
+
 // Store is where the index of the saved songs is kept.
 type Store struct {
 	Path string
@@ -56,7 +84,8 @@ type Store struct {
 
 // Load returns the songs the index lists; a missing index is no songs.
 func (s Store) Load() ([]Item, error) {
-	b, err := os.ReadFile(s.Path)
+	var b json.RawMessage
+	err := store.ReadJSON(store.Path(s.Path), &b)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -64,7 +93,15 @@ func (s Store) Load() ([]Item, error) {
 		return nil, err
 	}
 	var items []Item
-	if err := json.Unmarshal(b, &items); err != nil {
+	if store.Path(s.Path) != s.Path {
+		var records []store.IndexItem
+		if err := json.Unmarshal(b, &records); err != nil {
+			return nil, err
+		}
+		for _, v := range records {
+			items = append(items, Item{v.Track.Track, v.Path, v.Level, v.Size, v.At, v.Tagged, v.Matched, v.Numbered, v.Keyed, v.Grouped, v.ModTime})
+		}
+	} else if err := json.Unmarshal(b, &items); err != nil {
 		return nil, err
 	}
 	out := items[:0]
@@ -79,6 +116,35 @@ func (s Store) Load() ([]Item, error) {
 // Save writes the index, replacing the one there atomically enough that a
 // crash does not leave half of it.
 func (s Store) Save(items []Item) error {
+	if store.Path(s.Path) != s.Path {
+		var old []Item
+		var index []store.IndexItem
+		var files []store.LocalItem
+		local := filepath.Base(s.Path) == "local-music.json"
+		for _, it := range items {
+			if legacy.Storable(it.Track) {
+				old = append(old, it)
+			}
+			v := store.IndexItem{Track: store.StoredTrack{Track: it.Track}, Path: it.Path, Level: it.Level, Size: it.Size, At: it.At,
+				Tagged: it.Tagged, Matched: it.Matched, Numbered: it.Numbered, Keyed: it.Keyed, Grouped: it.Grouped, ModTime: it.ModTime}
+			if local {
+				file := store.LocalItem{IndexItem: v, File: legacy.FileRef(it.Path)}
+				ref := it.Track.Ref()
+				if ref.Source == music.Local {
+					file.File = ref
+				} else if !ref.IsZero() {
+					file.Match = &ref
+				}
+				files = append(files, file)
+			} else {
+				index = append(index, v)
+			}
+		}
+		if local {
+			return store.Save(s.Path, files, old)
+		}
+		return store.Save(s.Path, index, old)
+	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
 	}
@@ -110,57 +176,47 @@ func (s Store) Save(items []Item) error {
 // expected when that is known.
 type Progress func(done, total int64)
 
-// These let tests keep a download off the network.
-var (
-	songURL = netease.SongURLContext
-	client  = &http.Client{Timeout: 2 * time.Hour}
-)
+// client lets tests keep a download off the network.
+var client = &http.Client{Timeout: 2 * time.Hour, CheckRedirect: music.CheckRedirect}
 
-// Fetch downloads tr at level into dir, and returns what was saved. A file
-// that is not the audio it claims to be is thrown away rather than kept.
-func Fetch(ctx context.Context, tr netease.Track, level, dir string, progress Progress) (Item, error) {
-	return fetch(ctx, tr, level, dir, Layout{}, progress)
+// File is a song just saved: where, at what quality, and how big.
+type File struct {
+	Path  string
+	Level string
+	Size  int64
 }
 
-func fetch(ctx context.Context, tr netease.Track, level, dir string, l Layout, progress Progress) (Item, error) {
-	if tr.LocalPath != "" {
-		return Item{}, fmt.Errorf("这首歌已经是本地文件")
+// Fetch downloads tr at level into dir, as src gives it, and returns what
+// was saved: an MP3, FLAC, Ogg Vorbis, WAV or M4A, whichever its bytes say
+// it is. Anything else is thrown away rather than kept.
+func Fetch(ctx context.Context, src music.Download, tr music.Track, level, dir string, progress Progress) (File, error) {
+	return fetch(ctx, src, tr, level, dir, Layout{}, progress)
+}
+
+func fetch(ctx context.Context, src music.Download, tr music.Track, level, dir string, l Layout, progress Progress) (File, error) {
+	if tr.Source == music.Local || tr.LocalPath != "" {
+		return File{}, fmt.Errorf("这首歌已经是本地文件")
 	}
-	if tr.ProgramID != 0 {
-		return Item{}, fmt.Errorf("播客节目不能作为歌曲下载")
+	if tr.IsEpisode() {
+		return File{}, fmt.Errorf("播客节目不能作为歌曲下载")
 	}
-	st, err := songURL(ctx, tr.ID, level)
+	if src == nil {
+		return File{}, fmt.Errorf("这首歌不允许下载")
+	}
+	st, err := src.Stream(music.WithTracks(ctx, tr), tr.ID, level)
 	if err != nil {
-		return Item{}, err
-	}
-	ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(st.Type)), ".")
-	if ext == "" {
-		ext = extensionOf(st.URL)
-	}
-	if ext != "mp3" && ext != "flac" {
-		return Item{}, fmt.Errorf("不支持的下载格式：%s", ext)
+		return File{}, err
 	}
 	u, err := url.Parse(st.URL)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
-		return Item{}, fmt.Errorf("下载地址不可用")
+		return File{}, fmt.Errorf("下载地址不可用")
 	}
-	// Laid out as the listener chose, in folders of its artist or album
-	// perhaps (#83); as always, without a choice.
-	rel := FileName(tr, ext)
-	if l != (Layout{}) {
-		rel = l.RelPath(tr, ext)
-	}
-	dir = filepath.Join(dir, filepath.Dir(rel))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Item{}, err
+		return File{}, err
 	}
-	path, err := uniquePath(dir, filepath.Base(rel), ext)
+	tmp, err := os.CreateTemp(dir, partName)
 	if err != nil {
-		return Item{}, err
-	}
-	tmp, err := os.CreateTemp(dir, ".Cloudy-*.part")
-	if err != nil {
-		return Item{}, err
+		return File{}, err
 	}
 	tmpName := tmp.Name()
 	kept := false
@@ -170,76 +226,40 @@ func fetch(ctx context.Context, tr netease.Track, level, dir string, l Layout, p
 			os.Remove(tmpName)
 		}
 	}()
+	// CreateTemp's file is its owner's alone. A song is a file like any in
+	// the folder, which others and a media server read too. A drive that
+	// keeps no permissions refuses, and needs none.
+	tmp.Chmod(0o644)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, st.URL, nil)
+	done, err := receive(ctx, st, tmp, progress)
 	if err != nil {
-		return Item{}, err
+		return File{}, err
 	}
-	req.Header.Set("User-Agent", netease.UserAgent)
-	req.Header.Set("Referer", "https://music.163.com/")
-	// The progress is of the file, not of a compressed stream of it.
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
+	// Named for what it is, which a source may have told wrong.
+	ext, err := formatOf(tmp)
 	if err != nil {
-		return Item{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Item{}, fmt.Errorf("下载请求失败（%d）", resp.StatusCode)
-	}
-	total := resp.ContentLength
-	if total <= 0 {
-		total = st.Size
-	}
-	var done int64
-	last := time.Now()
-	buf := make([]byte, 64<<10)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, err := tmp.Write(buf[:n]); err != nil {
-				return Item{}, err
-			}
-			done += int64(n)
-			if progress != nil && time.Since(last) >= 100*time.Millisecond {
-				progress(done, total)
-				last = time.Now()
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return Item{}, readErr
-		}
-	}
-	if progress != nil {
-		progress(done, total)
-	}
-	if total > 0 && done != total {
-		return Item{}, fmt.Errorf("下载不完整")
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return Item{}, err
-	}
-	head := make([]byte, 12)
-	n, _ := io.ReadFull(tmp, head)
-	if !audioHead(head[:n], ext) {
-		return Item{}, fmt.Errorf("下载的内容不是有效的音频")
+		return File{}, err
 	}
 	if err := tmp.Close(); err != nil {
-		return Item{}, err
+		return File{}, err
 	}
-	if err := moveFile(tmpName, path); err != nil {
-		return Item{}, err
+	// Laid out as the listener chose, in folders of its artist or album
+	// perhaps (#83); as always, without a choice.
+	rel := FileName(tr, ext)
+	if l != (Layout{}) {
+		rel = l.RelPath(tr, ext)
+	}
+	path, err := place(tmpName, dir, rel, ext)
+	if err != nil {
+		return File{}, err
 	}
 	kept = true
-	return Item{Track: tr, Path: path, Level: st.Level, Size: done, At: time.Now()}, nil
+	return File{Path: path, Level: cmp.Or(st.Quality, level), Size: done}, nil
 }
 
 // FileName is what a song is called on disk: its artist, then its title, with
 // what a file system cannot hold taken out.
-func FileName(tr netease.Track, ext string) string {
+func FileName(tr music.Track, ext string) string {
 	artist := strings.TrimSpace(tr.ArtistNames())
 	if artist == "" {
 		artist = "未知歌手"
@@ -257,7 +277,7 @@ func FileName(tr netease.Track, ext string) string {
 }
 
 // LyricFileName names one half of a split lyric export using the song's title.
-func LyricFileName(tr netease.Track, part, ext string) string {
+func LyricFileName(tr music.Track, part, ext string) string {
 	title := strings.Trim(clean(strings.TrimSpace(tr.Name)), " ._")
 	if title == "" {
 		title = "未知歌曲"
@@ -268,38 +288,67 @@ func LyricFileName(tr netease.Track, part, ext string) string {
 // clean takes out the characters Windows, macOS and Linux refuse in a name,
 // and the control characters none of them want.
 func clean(name string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			return '-'
-		}
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, name)
+	return strings.Map(cleanRune, name)
 }
+
+// cleanRune is r in a file's name: '-' for what Windows refuses there, a
+// colon above all, which it takes for a stream hidden behind the file.
+func cleanRune(r rune) rune {
+	switch r {
+	case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+		return '-'
+	}
+	if r < 0x20 || r == 0x7f {
+		return -1
+	}
+	return r
+}
+
+// partName is the name, for os.CreateTemp, of a song's file in the download
+// folder while it is fetched.
+const partName = ".Cloudy-*.part"
+
+// DropParts deletes from dir, and the folders in it, where a song gets its
+// tags, what downloads cut short, as by a power cut, left there: files of
+// theirs nothing was written to since before.
+func DropParts(dir string, before time.Time) {
+	filepath.WalkDir(dir, func(path string, f fs.DirEntry, err error) error {
+		if err != nil || !f.Type().IsRegular() {
+			return nil // a folder that cannot be read holds none of ours
+		}
+		if ok, _ := filepath.Match(partName, f.Name()); !ok {
+			return nil
+		}
+		if info, err := f.Info(); err == nil && info.ModTime().Before(before) {
+			os.Remove(path)
+		}
+		return nil
+	})
+}
+
+// nameBytes is how long a name may be in UTF-8, of which a Chinese letter
+// takes three: Linux refuses more than 255 bytes, and the format, and the
+// " (2)" of a second song by that name, come after it. Windows counts
+// letters.
+var nameBytes = func() int {
+	if runtime.GOOS == "windows" {
+		return math.MaxInt
+	}
+	return 240
+}()
 
 // truncate keeps at most n runes, so a long title does not pass what a file
 // system takes.
 func truncate(name string, n int) string {
-	if utf8.RuneCountInString(name) <= n {
+	kept := []rune(name)
+	kept = kept[:min(n, len(kept))]
+	for len(string(kept)) > nameBytes {
+		kept = kept[:len(kept)-1]
+	}
+	if len(string(kept)) == len(name) {
 		return name
 	}
-	runes := []rune(name)
-	return strings.TrimRight(string(runes[:n]), " .")
-}
-
-func extensionOf(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "mp3"
-	}
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(u.Path)), ".")
-	if ext != "mp3" && ext != "flac" {
-		return "mp3"
-	}
-	return ext
+	return strings.TrimRight(string(kept), " .")
 }
 
 // uniquePath keeps a second song of the same name from writing over the
@@ -317,33 +366,19 @@ func uniquePath(dir, name, ext string) (string, error) {
 	}
 }
 
-// audioHead reports whether the first bytes are those of the format asked
-// for: an MP3 frame or its ID3 tag, or FLAC's mark.
-func audioHead(head []byte, ext string) bool {
-	switch ext {
-	case "flac":
-		return bytes.HasPrefix(head, []byte("fLaC"))
-	case "mp3":
-		if bytes.HasPrefix(head, []byte("ID3")) {
-			return true
-		}
-		return len(head) >= 2 && head[0] == 0xff && head[1]&0xe0 == 0xe0
-	}
-	return false
-}
-
 // moveFile puts a finished file where it belongs. Rename is the way; where
 // the file system or a sandbox refuses it, the bytes are copied instead, so
 // a download still lands.
 func moveFile(from, to string) error {
-	if err := os.Rename(from, to); err == nil {
+	// A virus scanner may hold a file just written for a moment.
+	if store.RenameRetrying(from, to) == nil {
 		return nil
 	}
 	in, err := os.Open(from)
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		in.Close()
 		return err
@@ -363,5 +398,6 @@ func moveFile(from, to string) error {
 		os.Remove(to)
 		return closeErr
 	}
-	return os.Remove(from)
+	os.Remove(from) // or DropParts does, later: the song is there
+	return nil
 }

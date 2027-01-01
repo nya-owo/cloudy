@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The lyrics go right up to any edge of the screen, their tools on the side of
@@ -128,16 +128,12 @@ func TestDeskToolsOnEverySide(t *testing.T) {
 		}
 		body.Y = a.deskBodyTop()
 		a.desk.bodyAt = body
-		shown := false
-		tt := ui.NewTester(func(ctx *ui.Context) {
-			a.deskTools(ctx, a.deskLookOf(a.settings.DeskStyle), shown)
-		}, w, h)
+		shown := ui.NewSignal(false)
+		tt := ui.NewTester(func() { a.deskTools(newLive(), newLive(), shown.Get) }, float32(w), float32(h))
+		defer tt.Close()
 		tt.Frame()
-		shown = true
-		for range 30 {
-			tt.Advance(16 * time.Millisecond)
-			tt.Frame()
-		}
+		shown.Set(true)
+		tt.Advance(time.Second)
 		got := a.desk.toolsAt
 		if got.W == 0 {
 			t.Fatalf("%v: no tools laid out", c.side)
@@ -182,20 +178,18 @@ func TestDeskToolsTakeTheirClicks(t *testing.T) {
 		a.motion = motionOff
 		a.desk.vertical = vertical
 		a.desk.place = deskPlace{side: deskSides(vertical)[1]}
-		a.pl.Cue([]netease.Track{{ID: 1, Name: "歌", Duration: 200000}})
+		a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "歌", Duration: 200000})})
 		a.pl.SetLyrics([]lyrics.Line{{At: 0, Text: "点得到工具栏"}})
 		w, h := deskW, a.deskLieH()
 		if vertical {
 			w, h = deskVW, deskVH
 		}
-		tt := ui.NewTester(a.deskView, w, h)
+		tt := ui.NewTester(a.deskView, float32(w), float32(h))
+		defer tt.Close()
 		tt.Frame()
-		body := a.desk.bodyAt
-		tt.Move(body.X+body.W/2, body.Y+body.H/2)
-		for range 5 {
-			tt.Advance(16 * time.Millisecond)
-			tt.Frame()
-		}
+		body := ui.Rect(a.desk.bodyAt)
+		tt.MoveTo(body.Center())
+		tt.Advance(100 * time.Millisecond)
 		if err := tt.Click("锁定桌面歌词"); err != nil {
 			t.Fatal(err)
 		}
@@ -205,10 +199,76 @@ func TestDeskToolsTakeTheirClicks(t *testing.T) {
 		}
 		// A press on the lyrics themselves is the drag's.
 		a.settings.DeskLock = false
-		tt.ClickAt(body.X+body.W/2, body.Y+body.H/2)
+		a.desk.live.changed()
+		tt.ClickAt(body.Center())
 		tt.Frame()
 		if a.settings.DeskLock {
 			t.Errorf("vertical %v: a click on the lyrics locked them", vertical)
 		}
+	}
+}
+
+// Leaving after a click retires the old hit area and a second hover builds working tools (#107).
+func TestDeskToolsHoverAgain(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.DeskLyrics = true
+	a.motion = motionFull
+	tt := ui.NewTester(a.deskView, deskW, float32(a.deskLieH()))
+	defer tt.Close()
+	settle := func() { tt.Advance(512 * time.Millisecond) }
+	settle()
+	for range 2 {
+		tt.MoveTo(ui.Rect(a.desk.bodyAt).Center())
+		settle()
+		if a.desk.toolsAt.W <= 0 {
+			t.Fatal("tools missing on hover")
+		}
+		// A live button alone missed the regression: it could be clicked blind.
+		bar := a.desk.toolsAt
+		x, y := int(bar.X+bar.W/2), int(bar.Y+bar.H/2)
+		painted := tt.Image().RGBAAt(x, y)
+		before := a.settings.DeskStyle
+		if err := tt.Click("换一种样式"); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+		if a.settings.DeskStyle == before {
+			t.Fatal("style did not change")
+		}
+		tt.MoveTo(ui.Point{X: -10, Y: -10})
+		settle()
+		if tt.Image().RGBAAt(x, y) == painted {
+			t.Fatal("hover did not paint the toolbar over the empty margin")
+		}
+		// Left, the tools take no pointer (the input shape has them only
+		// while over); their size stays, to place them the next time.
+		if a.desk.over {
+			t.Fatalf("tools still live after leave: %+v", a.desk.toolsAt)
+		}
+	}
+}
+
+// Only the visible shapes and the crossing between them take clicks (#107).
+func TestDeskInputRegion(t *testing.T) {
+	in := deskInput{body: ui.Rect{X: 80, Y: 50, W: 100, H: 60}, radius: 26}
+	hit := func(x, y int) bool {
+		for _, r := range in.rects() {
+			if x >= r.X && y >= r.Y && x < r.X+r.Width && y < r.Y+r.Height {
+				return true
+			}
+		}
+		return false
+	}
+	if hit(80, 50) || hit(120, 20) || !hit(120, 80) {
+		t.Fatal("incorrect body region")
+	}
+	in.tools = ui.Rect{X: 40, Y: 12, W: 180, H: 30}
+	if !hit(120, 20) || !hit(120, 46) || hit(50, 46) || hit(40, 12) {
+		t.Fatal("incorrect toolbar region")
+	}
+	in.tools = ui.Rect{X: 188, Y: 20, W: 30, H: 120}
+	if !hit(184, 80) || hit(184, 30) || !hit(200, 30) {
+		t.Fatal("incorrect side toolbar region")
 	}
 }

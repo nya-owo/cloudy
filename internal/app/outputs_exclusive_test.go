@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/nya-owo/cloudy/internal/audio"
 )
 
 func TestExclusiveFormatLabel(t *testing.T) {

@@ -32,7 +32,7 @@ Cloudy is released from `nya-owo/cloudy`, the remote called `fork` in the local 
    gh release delete v1.2.7 --repo nya-owo/cloudy --yes
    ```
 
-4. `.github/workflows/release.yml` builds the Windows amd64 and arm64 apps, signs their updates with the `MYGO_UPDATER_PRIVATE_KEY` secret and uploads them to a draft release. Wait for it to pass:
+4. `.github/workflows/release.yml` builds the Windows amd64 and arm64 apps, signs their updates with the `MYGO_UPDATER_PRIVATE_KEY` secret and uploads them to a draft release. The secret is in the `release` environment, so this build and those of macOS and Linux below each wait until the owner approves them on the run's page (Review deployments). Wait for it to pass:
 
    ```bash
    gh run watch "$(gh run list --repo nya-owo/cloudy --workflow release.yml -L1 --json databaseId -q '.[0].databaseId')" --repo nya-owo/cloudy --exit-status
@@ -62,15 +62,23 @@ The `website/` directory is the original project's site and is not deployed.
 
 Listeners choose 稳定版 or 预览版 in 设置 → 关于 → 更新 (Windows, macOS and Linux, Windows alone until 1.5.0-preview.2; `internal/app/channel.go`). 稳定版 updates to the latest release, 预览版 to the newer of it and the newest preview. Going back to the release is offered only when a listener on a preview chose 稳定版 and asked for a check.
 
-- **Versions**: `NEXT_VERSION` holds the release that previews lead to, such as 1.4.5 after 1.4.2: previews are `1.4.5-preview.N`, N from 1 and one above the last tag of them, and the versions between (1.4.3, 1.4.4) are for fixes, made on a branch off the release's tag with the fix cherry-picked from main, so that previews stay newer than it. The fix must be on main too: previews get it from there. Raise `NEXT_VERSION` in the same commit that bumps `version` to it (1.4.5, then 1.4.10): `preview.yml` refuses one that is not above the release.
+- **Versions**: `NEXT_VERSION` holds the release that previews lead to, such as 1.4.5 after 1.4.2: previews are `1.4.5-preview.N`, N from 1 and one above the last tag of them, and the versions between (1.4.3, 1.4.4) are for fixes, made on a branch off the release's tag with the fix cherry-picked from main, so that previews stay newer than it. The fix must be on main too: previews get it from there. A tag runs the workflows of its own commit: a branch off v1.5.5 or before also needs `environment: release` in its `release*.yml`, or the build finds no signing key. Raise `NEXT_VERSION` in the same commit that bumps `version` to it (1.4.5, then 1.4.10): `preview.yml` refuses one that is not above the release.
 - **Release** what has been in previews, unchanged, for three to five days with no report of a crash or lost data, at the owner's yes.
 
-`preview.yml` publishes a preview of the newest commit of main whose tests passed, for Windows, macOS and Linux, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
+`preview.yml` publishes a preview of the newest commit of main whose tests passed, for Windows, macOS and Linux, started by hand when the owner says so: it no longer goes out by itself each night (the owner stopped that at 1.4.5-preview.5). Its builds wait for the owner's approval, as a release's do. Its notes are the titles of the commits since the last one (supporters on the thanks wall don't count), after what `notes` asks to try; with `replace`, `notes` is the whole of them, in Markdown, for a preview whose notes the owner wants written out; `commit` builds one of main's commits whose tests passed in place of the newest, to leave out what was merged after it:
 
 ```bash
 gh workflow run preview.yml --repo nya-owo/cloudy -f notes="要大家试什么"
 gh workflow run preview.yml --repo nya-owo/cloudy -f replace=true -f notes="$(cat notes.md)"
 gh workflow run preview.yml --repo nya-owo/cloudy -f commit=4fea990c   # leave out what came after it on main
+gh workflow run preview.yml --repo nya-owo/cloudy --ref claude/mygo-1.0 -f hold=true   # build only, into a draft
+```
+
+Until main takes the move to MyGo 1.0, its previews are of `claude/mygo-1.0`, started with `--ref`. Both share the previews' versions and manifests, so don't publish one of main after it: listeners would go back to the engine before, and cannot do that in the app (releases up to 1.5.4 lack the signature its updater asks for). With `hold`, the builds stay in the draft for a look and nothing is published; the next run deletes that draft and builds again, unless it is given the draft's version, to build macOS alone for it on another kind of machine when GitHub has none of the usual to give (start several, stop the rest once one has a machine), or to publish it as it is; `draft` also builds macOS for a preview published without it:
+
+```bash
+gh workflow run preview.yml --repo nya-owo/cloudy --ref claude/mygo-1.0 -f draft=1.5.5-preview.5 -f mac=macos-26 -f hold=true
+gh workflow run preview.yml --repo nya-owo/cloudy --ref claude/mygo-1.0 -f draft=1.5.5-preview.5 -f mac=none   # publish it
 ```
 
 A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of the commits, without those that only add supporters to the thanks wall: they reach listeners with the next change of the app. Installed previews find it by the manifests in the prerelease tagged `preview`: never delete that one, nor the last few previews, which its manifests name and the next deltas are made from. The three systems build at once into a draft, published once Windows is in: a macOS or Linux build that fails leaves its listeners on the preview before, with a warning in the run, and a failed Windows build publishes nothing and leaves the draft, which the next run deletes. A bad preview is replaced by the next, not withdrawn: revert on main, then start the workflow. Check what it offers:
@@ -78,6 +86,23 @@ A preview is the prerelease `preview-1.4.5-preview.N`, its notes the titles of t
 ```bash
 curl -sL https://github.com/nya-owo/cloudy/releases/download/preview/update-windows-amd64.json
 ```
+
+## The NetEase plugin
+
+Cloudy carries a release of the official NetEase plugin, `internal/app/bundled/netease.zip` and its signature `netease.sig`, built into the app of every system: a new listener signs in at once, without a download (`internal/app/ui_source_setup.go`). Installed plugins still update by themselves from nya-owo/cloudy-netease. Before a release or a preview, see that it is the plugin's latest; if not, take that, and let the test check its signature:
+
+```bash
+gh release view --repo nya-owo/cloudy-netease --json tagName -q .tagName
+unzip -p internal/app/bundled/netease.zip plugin.json | jq -r .version
+
+gh release download v0.1.2 --repo nya-owo/cloudy-netease --clobber -p '*.zip' -O internal/app/bundled/netease.zip
+gh release download v0.1.2 --repo nya-owo/cloudy-netease --clobber -p cloudy.sig -O internal/app/bundled/netease.sig
+go test ./internal/app -run TestBundledNetEase
+```
+
+A release (a version without `-preview.`) says nothing of plugins or other sources, only that more are to come, unless another plugin is installed (`showsPlugins`): leave them out of its notes too. Previews show them.
+
+Its `minVersion` must not be above the version being released, or the app cannot load it.
 
 ## The speech recognition libraries
 

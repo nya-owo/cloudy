@@ -2,17 +2,18 @@ package app
 
 import (
 	"slices"
+	"sync"
 	"time"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // likeEdit keeps a song in its old position if an unlike is refused. Rapid
 // clicks change desired while the requests for this song run in order.
 type likeEdit struct {
-	track                    netease.Track
+	track                    music.Track
 	confirmed, desired, busy bool
-	positions                map[int64]int
+	positions                map[music.Ref]int
 	timer                    *time.Timer
 }
 
@@ -21,31 +22,84 @@ const (
 	likeRequestGap = time.Second
 )
 
-func (a *app) newLikeEdit(tr *netease.Track) *likeEdit {
-	e := &likeEdit{track: *tr, confirmed: a.liked[tr.ID], positions: map[int64]int{}}
-	for id, pl := range a.playlists {
-		if a.isLikedPlaylist(id) {
-			e.positions[id] = slices.IndexFunc(pl.Tracks, func(t netease.Track) bool { return t.ID == tr.ID })
+// newLikeEdit is the edit of the heart of tr, a song of the account's
+// source.
+func (a *app) newLikeEdit(tr *music.Track) *likeEdit {
+	e := &likeEdit{track: *tr, confirmed: a.liked[tr.Ref()], positions: map[music.Ref]int{}}
+	for ref, pl := range a.playlists {
+		if a.isLikedPlaylist(ref) {
+			e.positions[ref] = slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.Ref() == tr.Ref() && !t.IsEpisode() })
 		}
 	}
 	return e
 }
 
-func (a *app) editLike(tr *netease.Track) {
+func (a *app) editLike(tr *music.Track) { a.editLikeTo(tr, !a.liked[tr.Ref()]) }
+
+// editLikeTo gives or takes back the heart of tr.
+func (a *app) editLikeTo(tr *music.Track, like bool) {
+	id := tr.Ref()
 	if a.likeEdits == nil {
-		a.likeEdits = map[int64]*likeEdit{}
+		a.likeEdits = map[music.Ref]*likeEdit{}
 	}
-	e := a.likeEdits[tr.ID]
+	e := a.likeEdits[id]
 	if e == nil {
 		e = a.newLikeEdit(tr)
-		a.likeEdits[tr.ID] = e
+		// The heart shown may be one a batch has not told the source of.
+		for _, b := range a.likeBatches {
+			if had, sending := b.drop(id); had {
+				e.confirmed, e.busy = !b.like, sending
+			}
+		}
+		a.likeEdits[id] = e
 	}
-	e.desired = !a.liked[tr.ID]
-	a.applyLike(e, e.desired)
-	a.sendLike(tr.ID, e)
+	e.desired = like
+	a.applyLike(e, like)
+	a.sendLike(id, e)
 }
 
-func (a *app) sendLike(id int64, e *likeEdit) {
+// likeBatch is the songs of a batch whose hearts are still to be told to the
+// source, which its own goroutine does one by one. One the listener changes
+// again meanwhile leaves it, and goes on as a likeEdit.
+type likeBatch struct {
+	like bool
+
+	mu   sync.Mutex
+	left map[music.Ref]bool // true while its request runs
+}
+
+// inLikeBatch reports whether a batch has yet to finish with the song id.
+func (a *app) inLikeBatch(id music.Ref) bool {
+	return slices.ContainsFunc(a.likeBatches, func(b *likeBatch) bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		_, ok := b.left[id]
+		return ok
+	})
+}
+
+// send reports whether the song id is still to be sent, and takes it to be.
+func (b *likeBatch) send(id music.Ref) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.left[id]
+	if ok {
+		b.left[id] = true
+	}
+	return ok
+}
+
+// drop takes the song id off the batch: whether it had it, and whether its
+// request runs, whose answer the batch still hands on.
+func (b *likeBatch) drop(id music.Ref) (had, sending bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sending, had = b.left[id]
+	delete(b.left, id)
+	return had, sending
+}
+
+func (a *app) sendLike(id music.Ref, e *likeEdit) {
 	if e.timer != nil {
 		e.timer.Stop()
 		e.timer = nil
@@ -69,7 +123,7 @@ func (a *app) sendLike(id int64, e *likeEdit) {
 	})
 }
 
-func (a *app) flushLike(id int64, e *likeEdit, now time.Time) {
+func (a *app) flushLike(id music.Ref, e *likeEdit, now time.Time) {
 	if a.likeEdits[id] != e || e.busy {
 		return
 	}
@@ -96,7 +150,7 @@ func (a *app) flushLike(id int64, e *likeEdit, now time.Time) {
 	a.likeNext = now.Add(likeRequestGap)
 	gen, like := a.accountGen, e.desired
 	go func() {
-		err := likeSong(id, like)
+		err := likeSong(e.track, like)
 		a.post(func() {
 			if a.likeEdits[id] == e {
 				a.likeAnswered(gen, id, like, err)
@@ -108,8 +162,8 @@ func (a *app) flushLike(id int64, e *likeEdit, now time.Time) {
 // applyLike changes just the liked lists' songs. Their object, route,
 // scroll state, sorting and search survive, as does the player's queue.
 func (a *app) applyLike(e *likeEdit, like bool) {
-	id := e.track.ID
-	if a.liked[id] == like {
+	id, song := e.track.Ref(), e.track.ID
+	if id.Source != accountSource() || a.liked[id] == like {
 		return
 	}
 	a.setLiked(id, like)
@@ -120,7 +174,7 @@ func (a *app) applyLike(e *likeEdit, like bool) {
 		delta = 1
 	}
 	for i := range a.mine {
-		if a.mine[i].SpecialType == 5 {
+		if a.mine[i].Fixed {
 			a.mine[i].TrackCount = max(0, a.mine[i].TrackCount+delta)
 		}
 	}
@@ -129,28 +183,28 @@ func (a *app) applyLike(e *likeEdit, like bool) {
 			continue
 		}
 		oldCount := max(pl.TrackCount, len(pl.Tracks))
-		at := slices.IndexFunc(pl.Tracks, func(t netease.Track) bool { return t.ID == id })
+		at := slices.IndexFunc(pl.Tracks, func(t music.Track) bool { return t.Ref() == id && !t.IsEpisode() })
 		if like && at < 0 {
 			pos, known := e.positions[pid]
 			if !known || pos < 0 {
 				pos = 0
 			}
 			pl.Tracks = slices.Insert(slices.Clone(pl.Tracks), min(pos, len(pl.Tracks)), e.track)
-			entry := struct {
-				ID int64 `json:"id"`
-			}{ID: id}
-			pl.TrackIDs = slices.Insert(slices.Clone(pl.TrackIDs), min(pos, len(pl.TrackIDs)), entry)
+			pl.TrackIDs = slices.Insert(slices.Clone(pl.TrackIDs), min(pos, len(pl.TrackIDs)), song)
 		} else if !like && at >= 0 {
 			pl.Tracks = slices.Delete(slices.Clone(pl.Tracks), at, at+1)
-			pl.TrackIDs = slices.DeleteFunc(slices.Clone(pl.TrackIDs), func(t struct {
-				ID int64 `json:"id"`
-			}) bool {
-				return t.ID == id
-			})
+			// TrackIDs can include songs that have not loaded yet.
+			index := at
+			if index >= len(pl.TrackIDs) || pl.TrackIDs[index] != song {
+				index = slices.Index(pl.TrackIDs, song)
+			}
+			if index >= 0 {
+				pl.TrackIDs = slices.Delete(slices.Clone(pl.TrackIDs), index, index+1)
+			}
 		}
 		pl.TrackCount = max(0, oldCount+delta)
 		if a.playlistAt == nil {
-			a.playlistAt = map[int64]time.Time{}
+			a.playlistAt = map[music.Ref]time.Time{}
 		}
 		a.playlistAt[pid] = time.Now()
 	}

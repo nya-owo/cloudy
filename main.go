@@ -4,8 +4,8 @@ import (
 	"log"
 	"os"
 
-	"netease-music-mygo/internal/app"
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/app"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 func main() {

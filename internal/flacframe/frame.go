@@ -34,11 +34,11 @@ import (
 	"io"
 	"log"
 
-	"netease-music-mygo/internal/flacframe/internal/bits"
-	"netease-music-mygo/internal/flacframe/internal/hashutil"
-	"netease-music-mygo/internal/flacframe/internal/hashutil/crc16"
-	"netease-music-mygo/internal/flacframe/internal/hashutil/crc8"
-	"netease-music-mygo/internal/flacframe/internal/utf8"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/bits"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/hashutil"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/hashutil/crc16"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/hashutil/crc8"
+	"github.com/nya-owo/cloudy/internal/flacframe/internal/utf8"
 )
 
 // A Frame contains the header and subframes of an audio frame. It holds the

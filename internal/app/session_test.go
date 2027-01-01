@@ -4,12 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/audio"
-
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/audio"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 func isolateSessionPath(t *testing.T) string {
@@ -32,7 +33,7 @@ func TestSessionRestsWhilePaused(t *testing.T) {
 
 	a := newTestApp()
 	a.pl.Changed = a.keepSession
-	a.pl.Cue([]netease.Track{{ID: 7, Name: "宝船", Duration: 200000}})
+	a.pl.Cue([]music.Track{fixtureTrack(7, music.Track{Name: "宝船", Duration: 200000})})
 	out := audio.NewPlayer(&silence{})
 	out.SetVolume(0)
 	out.Play()
@@ -68,9 +69,9 @@ func TestSessionClearInvalidatesSavedSession(t *testing.T) {
 	t.Cleanup(func() { sessionAfter = oldAfter })
 
 	dir := t.TempDir()
-	tracks := []netease.Track{
-		{ID: -1, Name: "第一首", Duration: 200000, LocalPath: filepath.Join(dir, "a.mp3")},
-		{ID: -2, Name: "第二首", Duration: 180000, LocalPath: filepath.Join(dir, "b.mp3")},
+	tracks := []music.Track{
+		fixtureTrack(-1, music.Track{Name: "第一首", Duration: 200000, LocalPath: filepath.Join(dir, "a.mp3")}),
+		fixtureTrack(-2, music.Track{Name: "第二首", Duration: 180000, LocalPath: filepath.Join(dir, "b.mp3")}),
 	}
 
 	// Normal save and restore keep the queued tracks across launches.
@@ -85,8 +86,8 @@ func TestSessionClearInvalidatesSavedSession(t *testing.T) {
 	b := newTestApp()
 	b.pl.Changed = b.keepSession
 	b.restoreSession()
-	if len(b.pl.Queue()) != 2 || b.pl.Current() == nil || b.pl.Current().ID != tracks[0].ID {
-		t.Fatalf("restored queue len=%d cur=%v, want 2 tracks starting at %d", len(b.pl.Queue()), b.pl.Current(), tracks[0].ID)
+	if len(b.pl.Queue()) != 2 || b.pl.Current() == nil || trackNum(b.pl.Current()) != neteaseNum(tracks[0].ID) {
+		t.Fatalf("restored queue len=%d cur=%v, want 2 tracks starting at %s", len(b.pl.Queue()), b.pl.Current(), tracks[0].ID)
 	}
 
 	// Clearing only upcoming tracks keeps the current song and its session file.
@@ -150,7 +151,7 @@ func TestSessionClearInvalidatesSavedSession(t *testing.T) {
 	d := newTestApp()
 	t.Cleanup(func() { d.pl.Clear() })
 	d.restoreSession()
-	if len(d.pl.Queue()) != 1 || d.pl.Current() == nil || d.pl.Current().ID != tracks[0].ID {
+	if len(d.pl.Queue()) != 1 || d.pl.Current() == nil || trackNum(d.pl.Current()) != neteaseNum(tracks[0].ID) {
 		t.Fatalf("re-queued session did not restore: len=%d cur=%v", len(d.pl.Queue()), d.pl.Current())
 	}
 }
@@ -164,9 +165,9 @@ func TestSessionClearGuardsAndFailureRetry(t *testing.T) {
 	sessionAfter = func(_ time.Duration, fn func()) {}
 	t.Cleanup(func() { sessionAfter = oldAfter })
 
-	tr := netease.Track{ID: -3, Name: "旧歌", Duration: 150000, LocalPath: filepath.Join(t.TempDir(), "old.mp3")}
+	tr := fixtureTrack(-3, music.Track{Name: "旧歌", Duration: 150000, LocalPath: filepath.Join(t.TempDir(), "old.mp3")})
 	seed := newTestApp()
-	seed.pl.Cue([]netease.Track{tr})
+	seed.pl.Cue([]music.Track{tr})
 	seed.saveSession()
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("seed session missing: %v", err)
@@ -181,7 +182,7 @@ func TestSessionClearGuardsAndFailureRetry(t *testing.T) {
 	}
 
 	booting.restoreSession()
-	if booting.pl.Current() == nil || booting.pl.Current().ID != tr.ID || booting.savedSession == "" {
+	if booting.pl.Current() == nil || trackNum(booting.pl.Current()) != neteaseNum(tr.ID) || booting.savedSession == "" {
 		t.Fatalf("restoreSession failed after early save: cur=%v saved=%q", booting.pl.Current(), booting.savedSession)
 	}
 
@@ -230,4 +231,99 @@ func TestSessionClearGuardsAndFailureRetry(t *testing.T) {
 	if booting.savedSession != "" {
 		t.Fatalf("savedSession not cleared for missing file: %q", booting.savedSession)
 	}
+}
+
+// A song opened with Cloudy may play before the listener's session is back:
+// it plays on, with the queue it was left with around it, as one opened
+// after that has. The queue took its place, paused.
+func TestSessionRestoredAroundOpenedSong(t *testing.T) {
+	isolateSessionPath(t)
+	isolateResumePath(t)
+	dir := t.TempDir()
+	song := func(id int64, name string) music.Track {
+		return fixtureTrack(id, music.Track{Name: name, Duration: 200000, LocalPath: filepath.Join(dir, name+".mp3")})
+	}
+	kept := []music.Track{song(-1, "a"), song(-2, "b"), song(-3, "c")}
+	names := func(a *app) (list []string) {
+		order, _ := a.pl.PlayOrder()
+		for _, i := range order {
+			list = append(list, a.pl.Queue()[i].Name)
+		}
+		return list
+	}
+	before := newTestApp()
+	before.pl.Cue(kept)
+	before.pl.SetMode(player.ModeLoop)
+	before.saveSession()
+
+	for _, c := range []struct {
+		name string
+		play func(a *app)
+		cur  string
+		want []string
+		mode player.PlayMode
+	}{
+		{"opened", func(a *app) { a.playDropped([]music.Track{song(-9, "new")}, 0) }, "new", []string{"a", "new", "b", "c"}, player.ModeLoop},
+		{"one of the queue opened", func(a *app) { a.playDropped([]music.Track{song(-2, "b")}, 0) }, "b", []string{"a", "b", "c"}, player.ModeLoop},
+		{"the one left opened", func(a *app) { a.playDropped([]music.Track{song(-1, "a")}, 0) }, "a", []string{"a", "b", "c"}, player.ModeLoop},
+		{"a list chosen", func(a *app) { a.playList([]music.Track{song(-7, "x"), song(-8, "y")}, false) }, "x", []string{"x", "y"}, player.ModeOrder},
+		{"a list chosen after", func(a *app) {
+			a.playDropped([]music.Track{song(-9, "new")}, 0)
+			a.playList([]music.Track{song(-7, "x"), song(-8, "y")}, false)
+		}, "x", []string{"x", "y"}, player.ModeOrder},
+		{"nothing", func(a *app) {}, "a", []string{"a", "b", "c"}, player.ModeLoop},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newTestApp()
+			t.Cleanup(func() { a.pl.Clear() })
+			c.play(a)
+			playing := a.pl.Playing()
+			a.restoreSession()
+			cur := a.pl.Current()
+			if cur == nil || cur.Name != c.cur || a.pl.Playing() != playing {
+				t.Fatalf("on %+v, playing %v, was %v", cur, a.pl.Playing(), playing)
+			}
+			if got := names(a); !slices.Equal(got, c.want) {
+				t.Errorf("queue %v, want %v", got, c.want)
+			}
+			order, at := a.pl.PlayOrder()
+			if a.pl.Queue()[order[at]].Name != c.cur {
+				t.Errorf("at %d of %v", at, names(a))
+			}
+			if a.pl.Mode() != c.mode {
+				t.Errorf("mode %v, want %v", a.pl.Mode(), c.mode)
+			}
+		})
+	}
+}
+
+// Without a network the account answers after minutes. What plays until then
+// is not saved over the queue of last time, which comes back around it.
+func TestSessionWaitsForTheAccount(t *testing.T) {
+	isolateSessionPath(t)
+	isolateResumePath(t)
+	dir := t.TempDir()
+	song := func(id int64, name string) music.Track {
+		return fixtureTrack(id, music.Track{Name: name, Duration: 200000, LocalPath: filepath.Join(dir, name+".mp3")})
+	}
+	before := newTestApp()
+	before.pl.Cue([]music.Track{song(-1, "a"), song(-2, "b"), song(-3, "c")})
+	before.saveSession()
+
+	a := newTestApp()
+	a.sessionWaits = true // as from its start
+	a.playDropped([]music.Track{song(-9, "new")}, 0)
+	a.saveSession() // half a minute on, or quitting
+	a.restoreSession()
+	if n := len(a.pl.Queue()); n != 4 {
+		t.Fatalf("%d songs back, want the three kept and the new one", n)
+	}
+	a.saveSession()
+	a.pl.Clear()
+	next := newTestApp()
+	next.restoreSession()
+	if n := len(next.pl.Queue()); n != 4 {
+		t.Errorf("%d songs at the next start, want 4", n)
+	}
+	next.pl.Clear()
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"hash/fnv"
-	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,18 +14,19 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/player"
-	"netease-music-mygo/internal/together"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
+	"github.com/nya-owo/cloudy/internal/together"
 )
 
-// togetherState is the listener's part in a NetEase 一起听 room: the room
-// itself, kept by a together.Session that goroutines drive, and what the
-// views show of it. Everything here is read and changed on the main thread;
-// the session, whose calls wait on NetEase, only from goroutines.
+// togetherState is the listener's part in a 一起听 room of the account's
+// source (its Together group): the room itself, kept by a together.Session
+// that goroutines drive, and what the views show of it. Everything here is read and changed on the main thread;
+// the session, whose calls wait on the room, only from goroutines.
 type togetherState struct {
-	s   *together.Session
-	gen int // counts rooms and accounts: what an older one answers is dropped
+	invite *roomInvite
+	s      *together.Session
+	gen    int // counts rooms and accounts: what an older one answers is dropped
 
 	in   bool
 	room together.Room
@@ -31,14 +34,14 @@ type togetherState struct {
 	stop chan struct{}
 	sent chan togetherReport // what the listener did here, to tell the room
 
-	// unstable is whether NetEase stopped answering for a while.
+	// unstable is whether the room stopped answering for a while.
 	unstable bool
 	// told is the local playback state already accounted for. Changes
 	// the listener makes from there are told to the room.
 	told togetherTold
 	// toldTrack is the selection behind told. Reopening the same song
 	// creates a new selection, so an earlier load cannot hide a later one.
-	toldTrack *netease.Track
+	toldTrack *music.Track
 	applying  bool // synchronous player changes are coming from the room
 	opening   bool // toldTrack is still opening for the room or after a skip
 	localOnly bool // local playback diverged without the listener asking
@@ -48,6 +51,20 @@ type togetherState struct {
 	// fresh is whether the next room state is the first, which is taken
 	// as it is, without telling the listener what changed.
 	fresh bool
+	// behind is whether the room's list is still to load here, follows
+	// counts what the room asked for, so that a load it went past is
+	// dropped, and missed how often in a row one failed.
+	behind  bool
+	follows int
+	missed  int
+	// ahead is the list on its way, nil for none, and loads counts the
+	// loads begun: only the last one's end counts, or two under way would
+	// have each other done again for ever.
+	ahead *together.Follow
+	loads int
+	// waited is whether a list came without the song to play in it, and the
+	// room was asked again.
+	waited bool
 	// natural is whether the song before ended by itself: only the
 	// leader tells the room to go on, the other waits for it.
 	natural bool
@@ -56,14 +73,14 @@ type togetherState struct {
 
 	// The panel.
 	open    bool
-	song    *netease.Track // the song its menu opened it on, to start from
+	song    *music.Track // the song its menu opened it on, to start from
 	pasting bool
-	linkBox ui.Handle
+	linkBox ui.Element
 	link    string // what was typed or pasted in it
 	clip    string // an invitation found on the clipboard as it opened
-	friends []netease.MessageUser
-	asked   bool // whether friends were asked for, this account
-	invited map[int64]bool
+	friends []music.User
+	asked   bool            // whether friends were asked for, this account
+	invited map[string]bool // by user ID
 
 	// The dialog that says the room ended.
 	endOpen bool
@@ -71,7 +88,7 @@ type togetherState struct {
 }
 
 type togetherTold struct {
-	song    int64
+	song    string // the room's song ID, "" for none
 	playing bool
 	pos     time.Duration
 	at      time.Time
@@ -89,6 +106,8 @@ func (t togetherTold) posAt(now time.Time) time.Duration {
 type togetherReport struct {
 	l    together.Local
 	seek bool
+	// merged is whether something the listener did before it is not told.
+	merged bool
 }
 
 // togetherEnd is what the dialog says of a room that ended.
@@ -97,25 +116,25 @@ type togetherEnd struct {
 	left    bool // the other member left, rather than the listener
 	songs   int64
 	length  time.Duration
-	total   time.Duration // all they listened to together, as NetEase counts
+	total   time.Duration // all they listened to together, as the room counts
 }
 
-// newTogetherSession is the session of an account; tests replace it.
-var newTogetherSession = func(me int64) *together.Session {
-	return together.New(together.NetEase(), me, time.Now)
+// newTogetherSession is the session of an account, in its source's rooms.
+var newTogetherSession = func(me string) *together.Session {
+	return together.New(accountExtensions().Together, me, time.Now)
 }
 
 // togetherSignedIn leaves the room of the account before, here only, and
 // finds the room the new one is in already, as after a restart.
-func (a *app) togetherSignedIn(prof *netease.Profile) {
+func (a *app) togetherSignedIn(prof *music.Account) {
 	t := &a.together
 	a.togetherStop()
 	t.gen++
 	*t = togetherState{gen: t.gen}
-	if prof == nil || isolatedProfile {
+	if prof == nil || isolatedProfile || accountExtensions().Together == nil {
 		return
 	}
-	t.s = newTogetherSession(prof.UserID)
+	t.s = newTogetherSession(prof.ID)
 	gen, s := t.gen, t.s
 	go func() {
 		room, ok, _ := s.Restore()
@@ -133,6 +152,7 @@ func (a *app) togetherSignedIn(prof *netease.Profile) {
 // togetherStop stops talking to the room, without leaving it.
 func (a *app) togetherStop() {
 	t := &a.together
+	t.sent, t.invite = nil, nil
 	if t.stop != nil {
 		close(t.stop)
 		t.stop = nil
@@ -143,50 +163,59 @@ func (a *app) togetherStop() {
 func (a *app) inTogether() bool { return a.together.in }
 
 // togetherPartner is the other member, if one has come in.
-func (a *app) togetherPartner() (netease.TogetherUser, bool) {
+func (a *app) togetherPartner() (music.User, bool) {
 	t := &a.together
 	if !t.in || !t.room.Connected {
-		return netease.TogetherUser{}, false
+		return music.User{}, false
 	}
 	for _, m := range t.room.Members {
-		if a.profile == nil || int64(m.UserID) != a.profile.UserID {
+		if a.profile == nil || m.ID != a.profile.ID {
 			return m, true
 		}
 	}
-	return netease.TogetherUser{}, false
+	return music.User{}, false
 }
 
 // togetherPartnerName is what the other member is called, for what is said.
 func (a *app) togetherPartnerName() string {
-	if m, ok := a.togetherPartner(); ok && m.Nickname != "" {
-		return m.Nickname
+	if m, ok := a.togetherPartner(); ok && m.Name != "" {
+		return m.Name
 	}
 	return "对方"
 }
 
-// shareable reports whether tr can be played in a room: a NetEase song,
-// not a file of the listener's own or a podcast's episode.
-func shareable(tr *netease.Track) bool {
-	return tr != nil && tr.ID > 0 && tr.ProgramID == 0
+// shareable reports whether tr can be played in a room: a song of the
+// account's source, the room's, not a file of the listener's own or a
+// podcast's episode.
+func shareable(tr *music.Track) bool {
+	return tr != nil && tr.Source == accountSource() && tr.ID != "" && !tr.IsEpisode()
+}
+
+// roomSong is tr's ID in the room, "" when it cannot be shared.
+func roomSong(tr *music.Track) string {
+	if !shareable(tr) {
+		return ""
+	}
+	return tr.ID
 }
 
 // togetherMode is the room's play mode for the player's.
 func togetherMode(m player.PlayMode) string {
 	switch m {
 	case player.ModeOne:
-		return netease.TogetherSingleLoop
+		return music.RoomSingleLoop
 	case player.ModeShuffle:
-		return netease.TogetherRandom
+		return music.RoomRandom
 	}
-	return netease.TogetherOrderLoop
+	return music.RoomOrderLoop
 }
 
 // playerMode is the player's mode for the room's.
 func playerMode(m string) player.PlayMode {
 	switch m {
-	case netease.TogetherSingleLoop:
+	case music.RoomSingleLoop:
 		return player.ModeOne
-	case netease.TogetherRandom:
+	case music.RoomRandom:
 		return player.ModeShuffle
 	}
 	return player.ModeLoop
@@ -207,7 +236,7 @@ func (a *app) togetherLocal() together.Local {
 		}
 	}
 	l.Mode = togetherMode(a.pl.Mode())
-	if l.Mode == netease.TogetherRandom {
+	if l.Mode == music.RoomRandom {
 		order, _ := a.pl.PlayOrder()
 		for _, i := range order {
 			if i >= 0 && i < len(queue) && shareable(&queue[i]) {
@@ -221,12 +250,9 @@ func (a *app) togetherLocal() together.Local {
 // localKey tells the lists of l apart, to share them only when changed.
 func localKey(l together.Local) uint64 {
 	h := fnv.New64a()
-	var b [8]byte
-	put := func(n int64) {
-		for i := range b {
-			b[i] = byte(n >> (8 * i))
-		}
-		h.Write(b[:])
+	put := func(id string) {
+		h.Write([]byte(id))
+		h.Write([]byte{0})
 	}
 	for _, id := range l.Queue {
 		put(id)
@@ -238,42 +264,29 @@ func localKey(l together.Local) uint64 {
 	return h.Sum64()
 }
 
-// togetherLeader reports whether me moves the room on when a song ends by
-// itself: the creator, or, the creator gone, the member of the lowest id.
-func togetherLeader(r together.Room, me int64) bool {
-	lowest := me
-	for _, m := range r.Members {
-		if int64(m.UserID) == r.Creator {
-			return r.Creator == me
-		}
-		lowest = min(lowest, int64(m.UserID))
-	}
-	return lowest == me
-}
-
 // togetherCreate opens a room that plays tr, or what plays when tr is nil,
-// and copies its link to send. invite, if not 0, is asked in at once.
-func (a *app) togetherCreate(tr *netease.Track, invite int64) {
+// and copies its link to send. invite, if not "", is asked in at once.
+func (a *app) togetherCreate(tr *music.Track, invite string) {
 	t := &a.together
 	if t.s == nil || t.busy != "" || t.in {
 		return
 	}
 	if tr != nil && shareable(tr) {
-		if cur := a.pl.Current(); cur == nil || cur.ID != tr.ID {
+		if cur := a.pl.Current(); cur == nil || cur.Ref() != tr.Ref() {
 			a.pl.PlayNow(*tr)
 		}
 	}
 	l := a.togetherLocal()
-	if l.Song == 0 {
-		a.say("together", "这首歌不能一起听，换一首网易云上的歌试试")
+	if l.Song == "" {
+		a.say("together", "这首歌不能一起听，换一首"+accountSourceName()+"上的歌试试")
 		return
 	}
 	t.busy = "create"
 	gen, s := t.gen, t.s
 	go func() {
 		room, err := s.Create(l)
-		if err == nil && invite != 0 {
-			err = netease.TogetherInvite(room.ID, invite)
+		if err == nil && invite != "" {
+			err = inviteToRoom(room.ID, invite)
 		}
 		a.post(func() {
 			if gen != a.together.gen {
@@ -285,7 +298,7 @@ func (a *app) togetherCreate(tr *netease.Track, invite int64) {
 				return
 			}
 			a.togetherEnter(room, false)
-			if invite != 0 {
+			if invite != "" {
 				if err != nil {
 					a.say("together", "邀请没发出去，可以复制链接发给对方")
 					return
@@ -300,27 +313,87 @@ func (a *app) togetherCreate(tr *netease.Track, invite int64) {
 	a.redraw()
 }
 
-// togetherLink is the link that asks somebody into the room.
-func (a *app) togetherLink() string {
+func inviteToRoom(room, user string) error {
+	group := accountExtensions().Together
+	if group == nil {
+		return music.ErrUnsupported
+	}
+	return group.Invite(context.Background(), room, user)
+}
+
+type roomInvite struct {
+	gen              int
+	room, user, song string
+	link             string
+	copy, done       bool
+}
+
+func (a *app) currentInvite(r *roomInvite) bool {
 	t := &a.together
-	if !t.in || a.profile == nil {
+	return r != nil && t.in && t.invite == r && t.gen == r.gen && t.room.ID == r.room &&
+		a.profile != nil && a.profile.ID == r.user && t.told.song == r.song
+}
+
+// A click while the link is loading shares the pending request.
+func (a *app) togetherLink(copyNow bool) string {
+	t := &a.together
+	if !t.in || a.profile == nil || t.busy == "leave" {
 		return ""
 	}
-	return netease.TogetherLink(t.room.ID, a.profile.UserID, t.told.song)
+	if r := t.invite; a.currentInvite(r) && !(copyNow && r.done && r.link == "") {
+		if copyNow {
+			if r.done {
+				a.copyInvite(r.link)
+			} else {
+				r.copy = true
+			}
+		}
+		return r.link
+	}
+	group := accountExtensions().Together
+	if group == nil {
+		return ""
+	}
+	r := &roomInvite{gen: t.gen, room: t.room.ID, user: a.profile.ID, song: t.told.song, copy: copyNow}
+	t.invite = r
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		link, err := group.Link(ctx, r.room, r.user, r.song)
+		a.post(func() { a.togetherLinkReady(r, link, err) })
+	}()
+	return ""
 }
 
-// togetherCopyLink copies the room's link, to send.
-func (a *app) togetherCopyLink() {
-	if link := a.togetherLink(); link != "" {
-		if copyText(link) == nil {
-			a.say("together", "邀请链接已复制，发给对方就能一起听")
+func (a *app) togetherLinkReady(r *roomInvite, link string, err error) {
+	if !a.currentInvite(r) {
+		if a.together.invite == r {
+			a.together.invite = nil
 		}
+		return
+	}
+	r.done = true
+	if err == nil {
+		r.link = link
+	}
+	if r.copy {
+		a.copyInvite(r.link)
 	}
 }
 
-// togetherInvite asks user in, by a private message from NetEase: into the
-// room, opened for it when there is none.
-func (a *app) togetherInvite(user int64) {
+func (a *app) copyInvite(link string) {
+	if link != "" && copyText(link) == nil {
+		a.say("together", "邀请链接已复制，发给对方就能一起听")
+	} else {
+		a.say("together", "邀请链接复制失败，请稍后再试")
+	}
+}
+
+func (a *app) togetherCopyLink() { a.togetherLink(true) }
+
+// togetherInvite asks user in, by a private message from the source: into
+// the room, opened for it when there is none.
+func (a *app) togetherInvite(user string) {
 	t := &a.together
 	if t.invited[user] || t.busy != "" {
 		return
@@ -332,7 +405,7 @@ func (a *app) togetherInvite(user int64) {
 	t.busy = "invite"
 	gen, room := t.gen, t.room.ID
 	go func() {
-		err := netease.TogetherInvite(room, user)
+		err := inviteToRoom(room, user)
 		a.post(func() {
 			if gen != a.together.gen {
 				return
@@ -354,17 +427,22 @@ func (a *app) togetherJoin(text string) {
 	if t.s == nil || t.busy != "" || t.in {
 		return
 	}
+	link := togetherCandidate(text)
+	if link == "" {
+		a.say("together", "请粘贴有效的一起听邀请链接")
+		return
+	}
 	t.busy = "join"
 	gen, s := t.gen, t.s
 	go func() {
-		room, err := s.Join(expandTogetherLink(text))
+		room, err := s.Join(link)
 		a.post(func() {
 			if gen != a.together.gen {
 				return
 			}
 			a.together.busy = ""
 			switch {
-			case errors.Is(err, netease.ErrTogetherMulti):
+			case errors.Is(err, music.ErrMultiRoom):
 				a.say("together", "这是多人房间的链接，Cloudy 只能加入两个人的一起听")
 			case err != nil && room.ID == "":
 				a.say("together", "加入失败：链接可能已经过期，请对方重新发一次")
@@ -378,28 +456,38 @@ func (a *app) togetherJoin(text string) {
 	a.redraw()
 }
 
-// expandTogetherLink turns the short link NetEase's apps share into the
-// full one it leads to; text with a full link, or none, comes back as it
-// is.
-func expandTogetherLink(text string) string {
-	if _, _, err := netease.ParseTogetherLink(text); err == nil || errors.Is(err, netease.ErrTogetherMulti) {
-		return text
+var togetherURLs = regexp.MustCompile(`https?://[^\s"'<>，。]+`)
+var togetherRoomID = regexp.MustCompile(`^[\w-]+$`)
+var togetherInviterID = regexp.MustCompile(`^[1-9][0-9]*$`)
+var togetherShortPath = regexp.MustCompile(`^/[\w-]+/?$`)
+
+// Only an invitation may cross the clipboard boundary, never the surrounding text.
+func togetherCandidate(text string) string {
+	for _, raw := range togetherURLs.FindAllString(text, -1) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.User != nil {
+			continue
+		}
+		u.Fragment = ""
+		switch strings.ToLower(u.Host) {
+		case "163cn.tv":
+			if togetherShortPath.MatchString(u.Path) {
+				u.RawQuery = ""
+				return u.String()
+			}
+		case "st.music.163.com":
+			path := strings.TrimSuffix(u.Path, "/")
+			if path != "/listen-together/share" && path != "/listen-together/multishare" {
+				continue
+			}
+			q := u.Query()
+			if togetherRoomID.MatchString(q.Get("roomId")) && togetherInviterID.MatchString(q.Get("inviterId")) {
+				u.RawQuery = url.Values{"roomId": {q.Get("roomId")}, "inviterId": {q.Get("inviterId")}}.Encode()
+				return u.String()
+			}
+		}
 	}
-	start := strings.Index(text, "http")
-	if start < 0 {
-		return text
-	}
-	raw := text[start:]
-	if end := strings.IndexAny(raw, " \t\r\n\"'<>，。"); end >= 0 {
-		raw = raw[:end]
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(raw)
-	if err != nil {
-		return text
-	}
-	resp.Body.Close()
-	return resp.Request.URL.String()
+	return ""
 }
 
 // togetherLeave leaves the room, which ends it, and says how long the two
@@ -410,13 +498,30 @@ func (a *app) togetherLeave() {
 		return
 	}
 	t.busy = "leave"
+	a.togetherStop()
+	t.gen++
 	gen, s := t.gen, t.s
 	end := a.togetherTally(false)
 	go func() {
-		totals, _ := s.Leave()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		done := make(chan music.RoomTotals, 1)
+		go func() {
+			totals, _ := s.Leave(ctx)
+			done <- totals
+		}()
+		var totals music.RoomTotals
+		select {
+		case totals = <-done:
+		case <-ctx.Done():
+		}
+		expired := ctx.Err() != nil
 		a.post(func() {
 			if gen != a.together.gen {
 				return
+			}
+			if expired {
+				a.together.s = newTogetherSession(a.profile.ID)
 			}
 			a.together.busy = ""
 			if totals.Seconds > 0 {
@@ -467,7 +572,7 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	a.togetherStop()
 	t.in, t.room, t.fresh, t.natural = true, room, true, false
 	if t.invited == nil {
-		t.invited = map[int64]bool{}
+		t.invited = map[string]bool{}
 	}
 	if room.Connected {
 		t.since, t.songs = time.Now(), 1
@@ -478,7 +583,8 @@ func (a *app) togetherEnter(room together.Room, quiet bool) {
 	t.toldTrack, t.opening, t.localOnly = a.pl.Current(), false, false
 	t.them = t.told
 	t.stop = make(chan struct{})
-	t.sent = make(chan togetherReport, 16)
+	t.behind, t.missed, t.waited = false, 0, false
+	t.sent = make(chan togetherReport, 1)
 	go a.togetherLoop(t.gen, t.s, t.stop, t.sent)
 	if quiet {
 		a.say("together", "一起听还在继续")
@@ -494,6 +600,14 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 		case <-stop:
 			return
 		case r := <-sent:
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if r.merged {
+				s.Missed()
+			}
 			s.Changed(r.l, r.seek)
 			continue
 		case <-time.After(s.Delay()):
@@ -516,6 +630,11 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 		case <-time.After(5 * time.Second):
 			continue
 		}
+		select {
+		case <-stop:
+			return
+		default:
+		}
 		f, err := s.Poll(l)
 		room, ok := s.Room()
 		slow := s.Delay() > 2*time.Second
@@ -527,7 +646,7 @@ func (a *app) togetherLoop(gen int, s *together.Session, stop <-chan struct{}, s
 // even if the player has not announced that it has opened yet.
 func (a *app) togetherForPoll() together.Local {
 	t := &a.together
-	if t.localOnly || (a.pl.SkippedUnplayable() && a.pl.Current() != t.toldTrack) {
+	if t.localOnly || t.behind || (a.pl.SkippedUnplayable() && a.pl.Current() != t.toldTrack) {
 		return together.Local{Song: t.them.song, Playing: t.them.playing, Position: t.them.posAt(time.Now())}
 	}
 	return a.togetherLocal()
@@ -539,7 +658,8 @@ func (a *app) togetherPolled(gen int, f *together.Follow, err error, room togeth
 	if gen != t.gen || !t.in {
 		return
 	}
-	if errors.Is(err, together.ErrEnded) {
+	if errors.Is(err, together.ErrEnded) || !ok {
+		// Not ok: telling it something, the session found the room gone.
 		a.togetherLeft(a.togetherTally(true))
 		return
 	}
@@ -590,35 +710,33 @@ func sameRoom(a, b together.Room) bool {
 
 // togetherFollow does what the room asks of the player here: plays its
 // list, and its song where the other member is. The tracks of the list
-// not in the queue are asked of NetEase first.
+// not in the queue are asked of the room's source first.
 func (a *app) togetherFollow(gen int, f *together.Follow, fresh bool) {
+	t := &a.together
+	t.follows++
 	if f.Queue != nil {
-		known := map[int64]netease.Track{}
+		known := map[string]music.Track{}
 		for _, tr := range a.pl.Queue() {
-			known[tr.ID] = tr
+			if shareable(&tr) {
+				known[tr.ID] = tr
+			}
 		}
-		var missing []int64
-		for _, id := range append(append([]int64(nil), f.Queue...), f.Song) {
-			if _, ok := known[id]; !ok && id > 0 {
+		var missing []string
+		for _, id := range append(append([]string(nil), f.Queue...), f.Song) {
+			if _, ok := known[id]; !ok && id != "" {
 				missing = append(missing, id)
 			}
 		}
 		if len(missing) > 0 {
+			t.behind, t.ahead = true, f
+			if f.Command {
+				t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: time.Now()}
+			}
+			t.loads++
+			follow, load, asked := t.follows, t.loads, time.Now()
 			go func() {
-				tracks, err := netease.SongDetails(missing)
-				a.post(func() {
-					if gen != a.together.gen {
-						return
-					}
-					if err != nil && len(tracks) == 0 {
-						a.say("together", "房间里的歌没能载入，稍后会再试")
-						return
-					}
-					for _, tr := range tracks {
-						known[tr.ID] = tr
-					}
-					a.togetherPlay(f, known, fresh)
-				})
+				tracks, err := roomDetails(accountSource(), missing)
+				a.post(func() { a.togetherLoaded(gen, load, follow, f, known, tracks, err, fresh, asked) })
 			}()
 			return
 		}
@@ -628,24 +746,101 @@ func (a *app) togetherFollow(gen int, f *together.Follow, fresh bool) {
 	a.togetherPlay(f, nil, fresh)
 }
 
-// togetherPlay does f, with the tracks of its list known.
-func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fresh bool) {
+// roomDetails is sourceDetails; tests replace it.
+var roomDetails = sourceDetails
+
+// togetherLoaded plays the room's list, tracks of it now loaded. Where that
+// failed, or the room asked for more meanwhile, the whole room is asked for
+// again; where the listener picked a song meanwhile, theirs stays.
+func (a *app) togetherLoaded(gen, load, follow int, f *together.Follow, known map[string]music.Track, tracks []music.Track, err error, fresh bool, asked time.Time) {
 	t := &a.together
+	if gen != t.gen || !t.behind {
+		return
+	}
+	if load != t.loads {
+		t.fresh = t.fresh || fresh
+		return // a later one is on its way
+	}
+	if err != nil && len(tracks) == 0 {
+		if t.missed++; t.missed == 1 {
+			a.say("together", "房间里的歌没能载入，稍后会再试")
+		}
+		t.fresh = t.fresh || fresh
+		wait := min(5*time.Second<<min(t.missed-1, 4), time.Minute)
+		time.AfterFunc(wait, func() {
+			a.post(func() {
+				if gen == t.gen && t.behind {
+					a.togetherAgain()
+				}
+			})
+		})
+		return
+	}
+	t.missed = 0
+	if follow != t.follows {
+		t.fresh = t.fresh || fresh
+		a.togetherAgain()
+		return
+	}
+	for _, tr := range tracks {
+		known[tr.ID] = tr
+	}
+	if f.Command && f.Playing {
+		f.Position += time.Since(asked)
+	}
+	a.togetherPlay(f, known, fresh)
+}
+
+// togetherAgain has the room handed over whole at the next poll. A poll
+// under way holds the session, so it is not waited for here.
+func (a *app) togetherAgain() {
+	if s := a.together.s; s != nil {
+		go s.Again()
+	}
+}
+
+// togetherWaits reports whether the room's list is to wait for the song to
+// play in it: it has not the one playing here, and comes with no other. The
+// other member going to a song of another list tells the room of the list
+// first, and of the song a moment after; the room is asked again, once.
+func (a *app) togetherWaits(f *together.Follow, known map[string]music.Track, playing *music.Track) bool {
+	t := &a.together
+	id := roomSong(playing)
+	_, theirs := known[f.Song]
+	if t.waited || id == "" || f.Command && theirs || slices.Contains(f.Queue, id) {
+		t.waited = false
+		return false
+	}
+	t.waited, t.behind, t.ahead = true, true, nil
+	if f.Command {
+		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: time.Now()}
+	}
+	a.togetherAgain()
+	return true
+}
+
+// togetherPlay does f, with the tracks of its list known.
+func (a *app) togetherPlay(f *together.Follow, known map[string]music.Track, fresh bool) {
+	t := &a.together
+	prev := a.pl.Current()
+	if f.Queue != nil {
+		if a.togetherWaits(f, known, prev) {
+			t.fresh = t.fresh || fresh
+			return
+		}
+		t.behind = false
+	}
 	t.applying = true
 	defer func() { t.applying = false }()
 	now := time.Now()
-	prev := a.pl.Current()
 	wasOpening := t.opening && prev == t.toldTrack
-	var prevSongID int64
-	if prev != nil {
-		prevSongID = prev.ID
-	}
+	prevSongID := roomSong(prev)
 	name := a.togetherPartnerName()
 	said := ""
 	shared, sharedCommand := false, false
 	if f.Queue != nil {
-		tracks := make([]netease.Track, 0, len(f.Queue))
-		index := map[int64]int{}
+		tracks := make([]music.Track, 0, len(f.Queue))
+		index := map[string]int{}
 		for _, id := range f.Queue {
 			if tr, ok := known[id]; ok {
 				if _, dup := index[id]; !dup {
@@ -654,6 +849,7 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 				}
 			}
 		}
+		listed := len(tracks)
 		if f.Command {
 			if _, ok := index[f.Song]; !ok {
 				if tr, ok := known[f.Song]; ok {
@@ -663,24 +859,32 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 			}
 		}
 		if len(tracks) > 0 {
-			var order []int
-			if f.Mode == netease.TogetherRandom {
-				for _, id := range f.Shuffled {
-					if i, ok := index[id]; ok {
-						order = append(order, i)
-					}
-				}
-			}
 			start, from, play := 0, a.pl.Position(), a.pl.Playing()
 			if f.Command {
 				start, sharedCommand = index[f.Song]
 			}
 			if sharedCommand {
 				from, play = f.Position, f.Playing
-			} else {
+			} else if i, ok := index[prevSongID]; ok {
 				// The list is the room's even when the song asked for is
 				// not known here: the song playing goes on in it.
-				start = index[prevSongID]
+				start = i
+			} else if prevSongID != "" {
+				start = len(tracks) // or after it, as none of it was asked for
+				tracks = append(tracks, *prev)
+			} else {
+				from = 0 // of something else
+			}
+			var order []int
+			if f.Mode == music.RoomRandom {
+				for _, id := range f.Shuffled {
+					if i, ok := index[id]; ok {
+						order = append(order, i)
+					}
+				}
+				for i := listed; i < len(tracks); i++ {
+					order = append(order, i)
+				}
 			}
 			a.pl.Share(tracks, order, playerMode(f.Mode), start, from, play)
 			shared = true
@@ -688,9 +892,9 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 	}
 	if f.Command {
 		cur := a.pl.Current()
-		if !sharedCommand && (cur == nil || cur.ID != f.Song) {
+		if !sharedCommand && roomSong(cur) != f.Song {
 			for i, tr := range a.pl.Queue() {
-				if tr.ID == f.Song {
+				if roomSong(&tr) == f.Song {
 					a.pl.Go(i, f.Position, f.Playing)
 					break
 				}
@@ -698,7 +902,7 @@ func (a *app) togetherPlay(f *together.Follow, known map[int64]netease.Track, fr
 			cur = a.pl.Current()
 		}
 		t.them = togetherTold{song: f.Song, playing: f.Playing, pos: f.Position, at: now}
-		t.localOnly = cur == nil || cur.ID != f.Song
+		t.localOnly = roomSong(cur) != f.Song
 		if t.localOnly && cur == prev && !shared {
 			// The command named a song missing from the local queue.
 			// Keep told where the player was, and show the room's song in them.
@@ -779,7 +983,7 @@ func (a *app) togetherNoteLocal() {
 	seek := false
 	switch {
 	case l.Song != t.told.song, l.Playing != t.told.playing, key != t.told.list:
-	case l.Song != 0 && !a.pl.Loading():
+	case l.Song != "" && !a.pl.Loading():
 		d := l.Position - t.told.posAt(now)
 		if d > 2500*time.Millisecond || d < -2500*time.Millisecond {
 			seek = true
@@ -789,11 +993,11 @@ func (a *app) togetherNoteLocal() {
 	default:
 		return
 	}
-	if l.Song != t.told.song && l.Song != 0 {
+	if l.Song != t.told.song && l.Song != "" {
 		if t.room.Connected {
 			t.songs++
 		}
-		if t.natural && a.profile != nil && !togetherLeader(t.room, a.profile.UserID) {
+		if t.natural && a.profile != nil && !together.Leads(t.room, a.profile.ID) {
 			// The song before ended by itself: the leader tells the
 			// room to go on, and this follows it.
 			t.natural = false
@@ -801,15 +1005,37 @@ func (a *app) togetherNoteLocal() {
 			return
 		}
 	}
+	if f := t.ahead; t.behind && f != nil && cur == t.toldTrack && l.Song != "" && l.Song == t.them.song && slices.Contains(f.Queue, l.Song) && !t.natural && !t.localOnly {
+		// The room plays this song too, and only its list is on its way:
+		// what is done to the song is told, in that list, and stays as the
+		// list comes.
+		l.Queue, l.Shuffled, l.Mode = f.Queue, f.Shuffled, f.Mode
+		f.Command = false
+	} else if t.behind {
+		if cur == t.toldTrack || l.Song == "" || t.natural {
+			// What plays here is not the room's yet: pausing it, or its
+			// going on, is nothing to the room.
+			t.told, t.toldTrack, t.natural = state, cur, false
+			return
+		}
+		// Another song picked: it is the room's from here on.
+		t.behind = false
+		t.follows++
+	}
 	t.natural, t.localOnly = false, false
 	t.told, t.toldTrack = state, cur
-	if l.Song != 0 {
+	if l.Song != "" {
 		t.them = t.told
 	}
+	// Only the latest is waited to be told, all there is to know: a list of
+	// them, full while the room was slow, dropped the last.
+	r := togetherReport{l: l, seek: seek}
 	select {
-	case t.sent <- togetherReport{l: l, seek: seek}:
+	case old := <-t.sent:
+		r.seek, r.merged = r.seek || old.seek, true
 	default:
 	}
+	t.sent <- r
 }
 
 // togetherCrossfade is how long songs fade into each other: not at all in a
@@ -822,7 +1048,7 @@ func (a *app) togetherCrossfade() time.Duration {
 }
 
 // openTogether opens the panel of 一起听, to start from tr if not in a room.
-func (a *app) openTogether(tr *netease.Track) {
+func (a *app) openTogether(tr *music.Track) {
 	t := &a.together
 	if a.profile == nil {
 		a.toast = "登录后才能一起听"
@@ -836,9 +1062,7 @@ func (a *app) openTogether(tr *netease.Track) {
 	t.clip = ""
 	if !t.in {
 		if d, err := mygo.Clipboard.ReadFormat(transfer.Text); err == nil {
-			if _, _, err := netease.ParseTogetherLink(string(d)); err == nil {
-				t.clip = string(d)
-			}
+			t.clip = togetherCandidate(string(d))
 		}
 	}
 	a.loadTogetherFriends()
@@ -857,11 +1081,14 @@ func (a *app) loadTogetherFriends() {
 		t.friends = friendsOf(a.dm.contacts)
 		return
 	}
-	gen, me := t.gen, a.profile.UserID
+	if accountExtensions().Messages == nil {
+		return
+	}
+	gen, client := t.gen, newPrivateMessageBackend()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		page, err := newPrivateMessageBackend(me).Conversations(ctx, 0)
+		page, err := client.Conversations(ctx, 0)
 		if err != nil {
 			return
 		}
@@ -874,12 +1101,12 @@ func (a *app) loadTogetherFriends() {
 }
 
 // friendsOf is the people of conversations, the latest first, up to four,
-// without NetEase's own accounts.
-func friendsOf(convs []netease.PrivateConversation) []netease.MessageUser {
-	var out []netease.MessageUser
+// without system accounts.
+func friendsOf(convs []music.Conversation) []music.User {
+	var out []music.User
 	for _, c := range convs {
 		u := c.User
-		if u.UserID <= 0 || u.Nickname == "" || officialAccount(u.UserID) {
+		if u.Name == "" || u.ID == "" || u.System {
 			continue
 		}
 		out = append(out, u)
@@ -888,12 +1115,6 @@ func friendsOf(convs []netease.PrivateConversation) []netease.MessageUser {
 		}
 	}
 	return out
-}
-
-// officialAccount reports whether id is one of NetEase's accounts that send
-// notices, which cannot listen.
-func officialAccount(id int64) bool {
-	return id == 1 || id == 9003 || id < 10000
 }
 
 // togetherSmart reports whether songs go into each other by how they end

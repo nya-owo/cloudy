@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/nya-owo/cloudy/internal/audio"
 )
 
 // A deck is the last of a track's sound before the audio player: a gain

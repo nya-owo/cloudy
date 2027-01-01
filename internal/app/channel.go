@@ -8,7 +8,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // Cloudy comes out on two channels: releases (1.4.5), and previews of the
@@ -59,6 +60,10 @@ var appVersion = func() string { return mygo.App.Version() }
 // isPreview reports whether version is one of the previews.
 func isPreview(version string) bool { return strings.Contains(version, "-preview.") }
 
+// isRelease reports whether version is out of the previews: a release, or a
+// test build of one. A development build has no version.
+func isRelease(version string) bool { return version != "" && !isPreview(version) }
+
 // releaseTag is the tag of the release on GitHub of version.
 func releaseTag(version string) string {
 	version = strings.TrimPrefix(version, "v")
@@ -73,7 +78,6 @@ func (s *settings) takesPreviews() bool { return previewsHere && s.UpdateChannel
 
 // applyUpdateChannel has the updater look on the channel chosen.
 func (a *app) applyUpdateChannel() {
-	mygo.Updater.SetPrereleaseTag(previewTag)
 	mygo.Updater.SetPrereleases(a.settings.takesPreviews())
 }
 
@@ -93,12 +97,13 @@ func (a *app) setUpdateChannel(channel string) {
 
 // backupSettings keeps a copy of the settings before an older version takes
 // over, which drops what it doesn't know of them as it saves: beside them,
-// named by the version that wrote them.
+// named by the version that wrote them. It is of the whole settings, not of
+// the copy for an older version, which lacks what that has no words for.
 func (a *app) backupSettings(version string) error {
-	path := a.settings.path
-	if path == "" {
+	if a.settings.path == "" {
 		return nil
 	}
+	path := store.Path(a.settings.path)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -109,120 +114,21 @@ func (a *app) backupSettings(version string) error {
 	return writeFileAtomic(filepath.Join(filepath.Dir(path), "settings-"+version+".json"), b, 0o600)
 }
 
-// channelAsk is the pane that asks once, after the update that brought the
-// channels, which of them the listener takes.
-type channelAsk struct {
-	open   bool
-	asking bool   // until they answer, or close it
-	chosen string // the channel picked in it
-	check  bool   // it was answered with a channel to look on at once
-}
-
-// askChannel opens that pane, unless it was answered or there is nothing to
-// choose. A first install isn't asked: it keeps to the channel it came
-// from. The pane before an answer leaves the channel as it is.
-func (a *app) askChannel(version string, updated bool) {
+// settleChannel settles, once, the channel of a listener who never chose
+// one: no pane asks it any more. A preview running keeps to the previews;
+// an update keeps the channel it came on, and a first install the
+// releases.
+func (a *app) settleChannel(version string) {
 	s := &a.settings
 	if s.ChannelAsked || !previewsHere || !a.updates {
 		return
 	}
-	channel := ""
 	if isPreview(version) {
-		channel = channelPreview // a preview they installed by hand
+		s.UpdateChannel = channelPreview
 	}
-	if !updated {
-		s.UpdateChannel, s.ChannelAsked = channel, true
-		a.applyUpdateChannel()
-		s.save()
-		return
-	}
-	if !updatesEnabled() {
-		return
-	}
-	a.channel = channelAsk{open: true, asking: true, chosen: channel}
-}
-
-// answerChannel takes what the pane was answered with; closed without one,
-// it is the channel of the version running.
-func (a *app) answerChannel(channel string) {
-	ask := &a.channel
-	ask.open, ask.asking = false, false
-	a.settings.ChannelAsked = true
-	// Not a channel they are on already: there is nothing to get yet.
-	ask.check = channel == channelPreview && !isPreview(appVersion())
-	a.setUpdateChannel(channel)
-	a.settings.save()
-}
-
-// channelSettled follows the pane: closed any way, it is answered; then
-// comes the check it asked for, and then what the update brought, which
-// waited for both.
-func (a *app) channelSettled() {
-	ask := &a.channel
-	if ask.asking && !ask.open {
-		channel := ""
-		if isPreview(appVersion()) {
-			channel = channelPreview
-		}
-		a.answerChannel(channel)
-	}
-	if ask.asking {
-		return
-	}
-	if ask.check {
-		ask.check = false
-		a.checkForUpdates()
-	}
-	if w := &a.whatsNew; w.held && !a.update.open {
-		w.held, w.open = false, true
-	}
-}
-
-// channelDialog is that pane: the two channels, each with what it is.
-func (a *app) channelDialog(c *ui.Context) {
-	ask := &a.channel
-	a.channelSettled()
-	ink := a.inkOn(false)
-	a.dialog(c, "channel", 0.35, &ask.open, func(panel ui.Element) {
-		a.dialogPane(panel, 26, false)
-		panel.Width(440).TextColor(ink.text).Label("选择发布渠道")
-		dialogHeader(c, ink, "选择发布渠道", "以后 Cloudy 会分两个渠道更新，选一个适合你的", func() { ask.open = false })
-		ui.Column(c).Padding(0, 20).Gap(4).Children(func() {
-			for _, ch := range updateChannels() {
-				on := ch.channel == ask.chosen
-				row := ui.ButtonBase(c.Key(ch.label)).Height(60).PaddingX(12).Gap(10).Radius(14).AlignItems(ui.Center).
-					Justify(ui.Start).FocusRing(false).Label(ch.label).Selected(on)
-				bg := ui.Transparent
-				switch {
-				case on:
-					bg = a.pal.accent.Alpha(0.12)
-				case row.Pressed():
-					bg = ink.press
-				case row.Hovered() || row.FocusVisible():
-					bg = ink.hover
-				}
-				row.Background(row.AnimateColor("bg", bg, motionHover))
-				row.Children(func() {
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, ch.label).FontSize(14).FontWeight(600).TextColor(ink.text).SingleLine()
-						ui.Text(c, ch.about).FontSize(12.5).TextColor(ink.muted).SingleLine()
-					})
-					if on {
-						ui.Icon(c, iconCheck).Size(16, 16).Shrink(0).TextColor(a.pal.accent)
-					}
-				})
-				if row.Clicked() {
-					ask.chosen = ch.channel
-				}
-			}
-			ui.Text(c, "之后可以在「设置 → 关于 → 更新」里更改").FontSize(12).TextColor(ink.muted).Margin(8, 0, 0, 12)
-		})
-		dialogFooter(c, func() {
-			if primaryButton(c.Key("ok"), "确定", nil, a.pal, false).Clicked() {
-				a.answerChannel(ask.chosen)
-			}
-		})
-	})
+	s.ChannelAsked = true
+	a.applyUpdateChannel()
+	s.save()
 }
 
 // channelRow is the settings' choice of a channel, each said as the pointer
@@ -231,17 +137,19 @@ func (a *app) channelRow(k *settingsKit) {
 	if !previewsHere {
 		return
 	}
-	k.row("发布渠道", "切换后点「检查更新」，就会更新到那个渠道的版本；从预览版也可以回到稳定版", func() {
+	k.row("发布渠道", "切换后点「检查更新」，就会更新到那个渠道的版本；回到 1.5.4 或更早的稳定版要重新下载安装", func() {
 		channels := updateChannels()
-		labels, tips, chosen := make([]string, len(channels)), make([]string, len(channels)), 0
+		labels, tips := make([]string, len(channels)), make([]string, len(channels))
 		for i, ch := range channels {
 			labels[i], tips[i] = ch.label, ch.about
-			if ch.channel == a.settings.UpdateChannel {
-				chosen = i
+		}
+		k.pickWithTips("update-channel", func() int {
+			for i, ch := range channels {
+				if ch.channel == a.settings.UpdateChannel {
+					return i
+				}
 			}
-		}
-		if k.pickTips("update-channel", &chosen, tips, labels...) {
-			a.setUpdateChannel(channels[chosen].channel)
-		}
+			return 0
+		}, tips, func(i int) { a.setUpdateChannel(channels[i].channel) }, labels...)
 	})
 }

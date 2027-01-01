@@ -7,7 +7,7 @@
 // http://www.ross.net/crc/download/crc_v3.txt for information.
 package crc8
 
-import "netease-music-mygo/internal/flacframe/internal/hashutil"
+import "github.com/nya-owo/cloudy/internal/flacframe/internal/hashutil"
 
 // Size of a CRC-8 checksum in bytes.
 const Size = 1

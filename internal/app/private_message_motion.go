@@ -1,28 +1,29 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"netease-music-mygo/internal/netease"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// IDs are authoritative; ID-less messages use the merge's time/from/raw identity.
-// Hashing raw keeps UI keys bounded without putting message text in diagnostics.
+// IDs are authoritative; ID-less messages use the merge's time/from/key
+// identity, the key being the source's (a hash of the message for NetEase),
+// which keeps UI keys bounded without putting message text in diagnostics.
 type privateMessageIdentity struct {
-	id, time, from int64
-	local          uint64
-	raw            [32]byte
+	id, from, key string
+	time          int64
+	local         uint64
 }
 
-func privateMessageID(msg netease.PrivateMessage) privateMessageIdentity {
-	if msg.ID != 0 {
+func privateMessageID(msg music.PrivateMessage) privateMessageIdentity {
+	if msg.ID != "" {
 		return privateMessageIdentity{id: msg.ID}
 	}
-	return privateMessageIdentity{time: msg.Time, from: msg.From.UserID, raw: sha256.Sum256([]byte(msg.Raw))}
+	return privateMessageIdentity{time: msg.Time, from: msg.From.ID, key: msg.Key}
 }
 
 type privateSendReveal struct {
@@ -48,20 +49,17 @@ func newPrivateSendReveal(chat *privateChat, text string) *privateSendReveal {
 	return r
 }
 
-func (r *privateSendReveal) confirmed(messages []netease.PrivateMessage, self int64, claimed map[privateMessageIdentity]bool) *privateMessageIdentity {
+func (r *privateSendReveal) confirmed(messages []music.PrivateMessage, self string, claimed map[privateMessageIdentity]bool) *privateMessageIdentity {
 	if r == nil {
 		return nil
 	}
 	var found *privateMessageIdentity
 	for _, msg := range messages {
 		key := privateMessageID(msg)
-		if msg.From.UserID != self || r.before[key] || claimed[key] || msg.Content().Media != nil {
+		if msg.From.ID != self || r.before[key] || claimed[key] || msg.Media != nil || msg.Sticker != nil {
 			continue
 		}
-		var body struct {
-			Text string `json:"msg"`
-		}
-		if json.Unmarshal([]byte(msg.Raw), &body) != nil || strings.TrimSpace(body.Text) != strings.TrimSpace(r.text) {
+		if text := strings.TrimSpace(msg.EchoText); text == "" || text != strings.TrimSpace(r.text) {
 			continue
 		}
 		if found != nil && *found != key {
@@ -96,28 +94,60 @@ func privateRowProgress(elapsed, duration time.Duration) float32 {
 	return 1 - t*t*t
 }
 
-func (in *privateRowEntrance) progress(c *ui.Context, key privateMessageIdentity, mode int) float32 {
-	if len(in.order) == 0 {
-		return 1
-	}
-	intervals := time.Duration(len(in.order) - 1)
-	step := min(rowStep, 360*time.Millisecond/max(1, intervals))
-	if mode == motionOff || c.Now().Sub(in.at) >= rowTime+intervals*step {
-		in.order = nil
-		return 1
-	}
-	i, ok := in.order[key]
-	if !ok {
-		return 1
-	}
-	elapsed := c.Now().Sub(in.at) - time.Duration(i)*step
-	if elapsed < rowTime {
-		c.AnimationFrame()
-	}
-	return privateRowProgress(elapsed, rowTime)
+func (in *privateRowEntrance) progress(key privateMessageIdentity, mode int) func() float32 {
+	c := ui.Current()
+	value := ui.NewSignal(float32(1))
+	var loop *ui.FrameLoop
+	follow(func() time.Time { return in.at }, func(start, _ time.Time) {
+		if loop != nil {
+			loop.Stop()
+		}
+		i, ok := in.order[key]
+		if !ok || mode == motionOff {
+			value.Set(1)
+			return
+		}
+		intervals := time.Duration(len(in.order) - 1)
+		step := min(rowStep, 360*time.Millisecond/max(1, intervals))
+		show := func(t time.Time) bool {
+			if _, ok := in.order[key]; !ok {
+				value.Set(1)
+				return false
+			}
+			// The batch is forgotten once its last row is in.
+			if t.Sub(start) >= rowTime+intervals*step {
+				in.order = nil
+				value.Set(1)
+				return false
+			}
+			elapsed := t.Sub(start) - time.Duration(i)*step
+			value.Set(privateRowProgress(elapsed, rowTime))
+			return elapsed < rowTime
+		}
+		if show(c.Now()) {
+			loop = ui.OnFrame(func(f ui.Frame) bool { return show(f.Now) })
+		}
+	})
+	ui.OnCleanup(func() {
+		if loop != nil {
+			loop.Stop()
+		}
+	})
+	return now(func() float32 {
+		if mode == motionOff {
+			return 1
+		}
+		if in.pending {
+			return 0
+		}
+		if in.order == nil {
+			return 1
+		}
+		return value.Get()
+	})
 }
 
-func (a *app) preparePrivateContactsIn(c *ui.Context, query string, keys []privateMessageIdentity, laidOut bool) {
+func (a *app) preparePrivateContactsIn(query string, keys []privateMessageIdentity, laidOut bool) {
 	d, in := &a.dm, &a.dm.contactsIn
 	if !in.pending {
 		if in.query != query {
@@ -133,14 +163,15 @@ func (a *app) preparePrivateContactsIn(c *ui.Context, query string, keys []priva
 		return
 	}
 	if !laidOut {
-		c.AnimationFrame()
+
 		return
 	}
 	in.query = query
-	in.start(keys, c.Now())
+	in.start(keys, ui.Current().Now())
 }
 
-func (a *app) preparePrivateMessagesIn(c *ui.Context, chat *privateChat, historyReady bool) {
+func (a *app) preparePrivateMessagesIn(chat *privateChat, historyReady bool) {
+	c := ui.Current()
 	in := &a.dm.messagesIn
 	if !in.pending || !a.dm.open {
 		return
@@ -160,7 +191,7 @@ func (a *app) preparePrivateMessagesIn(c *ui.Context, chat *privateChat, history
 		in.at = c.Now()
 	}
 	if !c.Now().After(in.at) {
-		c.After(time.Millisecond) // Same-frame rebuilds can still see the old viewport.
+		c.After(time.Millisecond, a.redraw) // Same-frame rebuilds can still see the old viewport.
 		return
 	}
 	last = min(last, len(chat.historyRows)-1)
@@ -186,24 +217,24 @@ func (a *app) preparePrivateMessagesIn(c *ui.Context, chat *privateChat, history
 	in.start(keys, at)
 }
 
-func (a *app) privateEntranceStyle(e ui.Element, shown, rise float32) {
-	if shown >= 1 {
-		return
-	}
+func (a *app) privateEntranceStyle(e ui.Element, shown func() float32, rise float32) {
+	e.Style(ui.LiveOpacity(shown))
 	if a.motion == motionFull {
-		e.Translate(0, rise*(1-shown))
+		e.Style(ui.LivePose(func() s.Transform { return s.Transform{Y: rise * (1 - shown())} }))
 	}
-	e.Opacity(shown)
 }
 
-func (a *app) privateMessageMotion(c *ui.Context, e ui.Element, chat *privateChat, msg netease.PrivateMessage) {
+func (a *app) privateMessageMotion(e ui.Element, chat *privateChat, msg music.PrivateMessage) {
 	key := privateMessageID(msg)
 	if in := chat.arriving[key]; in != nil {
-		a.privateBubbleMotion(c, e, in, &chat.history)
-		if in.done {
-			delete(chat.arriving, key)
-		}
+		a.privateBubbleMotion(e, in, &chat.history)
+		follow(func() bool { return in.done }, func(done, _ bool) {
+			if done {
+				delete(chat.arriving, key)
+				a.redraw()
+			}
+		})
 		return
 	}
-	a.privateEntranceStyle(e, a.dm.messagesIn.progress(c, key, a.motion), 8)
+	a.privateEntranceStyle(e, a.dm.messagesIn.progress(key, a.motion), 8)
 }

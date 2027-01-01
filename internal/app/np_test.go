@@ -7,18 +7,20 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	tr := netease.Track{ID: 1, Name: "宝船", Artists: []netease.Artist{{Name: "DOUDOU"}}, Duration: 200000}
-	a.pl.Cue([]netease.Track{tr})
+	tr := fixtureTrack(1, music.Track{Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}}, Duration: 200000})
+	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(nil)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(false)
 	a.nowPlaying = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -27,6 +29,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	}
 	// Mid-way out, it still covers the page and the sidebar alike.
 	a.nowPlaying = false
+	a.redraw()
 	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
 	tt.Frame()
@@ -47,17 +50,28 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 }
 
 // The sidebar must be out of view before lyrics appear over the shared
-// glass, and stay out until those lyrics have faded on the way back.
+// glass, and stay out until those lyrics have faded on the way back. Turned
+// on in a window already open, the glass left the page there until a restart.
 func TestGlobalGlassFadesPageBehindLyrics(t *testing.T) {
+	t.Run("on at start", func(t *testing.T) { testGlassFadesPage(t, false) })
+	t.Run("turned on later", func(t *testing.T) { testGlassFadesPage(t, true) })
+}
+
+func testGlassFadesPage(t *testing.T, later bool) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.settings.GlobalGlass = true
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "宝船", Duration: 200000}})
+	a.settings.GlobalGlass = !later
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "宝船", Duration: 200000})})
 	tt := ui.NewTester(a.view, 1100, 700)
 	tt.SetDark(true)
 	tt.SetVibrancy(true)
 	tt.Frame()
 	tt.Advance(time.Second)
+	if later {
+		a.settings.GlobalGlass = true
+		a.redraw()
+		tt.Frame()
+	}
 	nav, ok := tt.Find("最近播放")
 	if !ok {
 		t.Fatal("sidebar did not appear")
@@ -81,10 +95,11 @@ func TestGlobalGlassFadesPageBehindLyrics(t *testing.T) {
 	checkTransition := func(open bool) {
 		t.Helper()
 		a.nowPlaying = open
+		a.redraw()
 		tt.Frame()
-		for elapsed := time.Duration(0); elapsed < npSettle; elapsed += 16 * time.Millisecond {
+		for elapsed := time.Duration(0); elapsed < time.Second; elapsed += 16 * time.Millisecond {
 			tt.Advance(16 * time.Millisecond)
-			if a.npK > 0.55 && a.npK < 0.68 {
+			if k := a.npAt(); k > 0.55 && k < 0.68 {
 				if visible() {
 					t.Fatalf("sidebar text still shows while lyrics are visible (opening: %v)", open)
 				}
@@ -108,17 +123,18 @@ func TestGlobalGlassNowPlayingDoesNotFlash(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settings.GlobalGlass = true
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "宝船", Duration: 200000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "宝船", Duration: 200000})})
 	a.pl.SetLyrics(nil)
 	tt := ui.NewTester(a.view, 1100, 700)
 	tt.SetDark(true)
 	tt.SetVibrancy(true)
 	tt.Frame()
 	a.nowPlaying = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(600 * time.Millisecond)
-	if a.npK != 1 {
-		t.Fatalf("expected playback view at full size, got %v", a.npK)
+	if a.npAt() != 1 {
+		t.Fatalf("expected playback view at full size, got %v", a.npAt())
 	}
 	backdrop := func() uint8 {
 		img := tt.Image()
@@ -131,6 +147,7 @@ func TestGlobalGlassNowPlayingDoesNotFlash(t *testing.T) {
 		t.Errorf("the backdrop jumped as opening settled: %d to %d", before, after)
 	}
 	a.nowPlaying = false
+	a.redraw()
 	tt.Frame()
 	if first := backdrop(); first != after {
 		t.Errorf("the backdrop jumped on the first closing frame: %d to %d", after, first)
@@ -139,9 +156,9 @@ func TestGlobalGlassNowPlayingDoesNotFlash(t *testing.T) {
 
 func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 	a := newTestApp()
-	var tracks []netease.Track
+	var tracks []music.Track
 	for i := range 12 {
-		tracks = append(tracks, netease.Track{ID: int64(i + 1), Name: fmt.Sprintf("歌%02d", i), Duration: 200000})
+		tracks = append(tracks, fixtureTrack(int64(i+1), music.Track{Name: fmt.Sprintf("歌%02d", i), Duration: 200000}))
 	}
 	a.pl.Cue(tracks)
 	a.nowPlaying, a.npPane = true, paneQueue
@@ -178,7 +195,7 @@ func TestLyricsPaneBeforePlayer(t *testing.T) {
 func TestPrevGoesBackASong(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}, {ID: 2, Name: "二", Duration: 200000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 200000}), fixtureTrack(2, music.Track{Name: "二", Duration: 200000})})
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(30 * time.Second)
 	a.nowPlaying = true
@@ -190,8 +207,8 @@ func TestPrevGoesBackASong(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if id := a.pl.Current().ID; id != 2 {
-		t.Errorf("playing %d, want the one before, 2", id)
+	if id := a.pl.Current().ID; id != "2" {
+		t.Errorf("playing %v, want the one before, 2", id)
 	}
 }
 
@@ -202,12 +219,12 @@ func TestNowPlayingHoldsStillWithoutBadge(t *testing.T) {
 	a.settings = defaultSettings()
 	// Left alone it calms, which folds the column on purpose.
 	a.settings.NpCalm = false
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 200000})})
 	a.pl.SetLyrics(nil)
 	a.nowPlaying = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	var at []float32
-	for _, st := range []*netease.Stream{{Level: "lossless"}, nil} {
+	for _, st := range []*player.Stream{{Level: "lossless"}, nil} {
 		a.pl.SetStream(st)
 		tt.Frame()
 		tt.Advance(time.Second)
@@ -223,21 +240,64 @@ func TestNowPlayingHoldsStillWithoutBadge(t *testing.T) {
 	}
 }
 
+// The quality's badge keeps to the middle of the progress bar as the times
+// beside it change width: as the seconds turned, the spacers moved it by a
+// few pixels, and the glyphs of its label hopped (#639).
+func TestQualityBadgeKeepsItsMiddle(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.NpCalm = false
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 600000})})
+	a.pl.SetLyrics(nil)
+	// A Hi-Res badge shows without a decoded stream to tell its rate.
+	a.pl.SetStream(&player.Stream{Level: "hires"})
+	a.nowPlaying = true
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	var width, height float32
+	for _, size := range [][2]float32{{1200, 800}, {900, 760}, {1400, 900}} {
+		tt.Resize(size[0], size[1])
+		tt.Frame()
+		for _, pos := range []time.Duration{0, 9 * time.Second, 10 * time.Second, 59 * time.Second, time.Minute, 61 * time.Second, 600 * time.Second} {
+			a.pl.Hold(pos)
+			tt.Frame()
+			badge, ok := tt.Find("音质：Hi-Res")
+			if !ok {
+				t.Fatalf("%v in %v: no quality badge", pos, size)
+			}
+			bar, ok := tt.AccessByRole(ui.RoleSlider, "播放进度")
+			if !ok {
+				t.Fatalf("%v in %v: no progress bar", pos, size)
+			}
+			if got, want := badge.X+badge.W/2, bar.Bounds.X+bar.Bounds.W/2; abs32(got-want) > 0.01 {
+				t.Errorf("%v in %v: the badge's middle is at %v, the progress bar's at %v", pos, size, got, want)
+			}
+			if width == 0 {
+				width, height = badge.W, badge.H
+			} else if badge.W != width || badge.H != height {
+				t.Errorf("%v in %v: the badge is %vx%v, was %vx%v", pos, size, badge.W, badge.H, width, height)
+			}
+		}
+	}
+}
+
 // ⌘ and a number choose Now Playing's tab in that place, for a song and
 // for an episode, whose tabs are others: its last is the queue, wherever
 // the captions it may have put it.
 func TestCmdNumberChoosesTab(t *testing.T) {
 	for _, c := range []struct {
-		track netease.Track
+		track music.Track
 		keys  []int // from 1, 0 for the last tab
 		panes []int
 	}{
-		{netease.Track{ID: 1, Name: "宝船", Duration: 200000}, []int{5, 3, 2, 1}, []int{paneWall, paneAnalysis, paneStage, paneLyrics}},
-		{netease.Track{ID: 2, Name: "节目", ProgramID: 9, Duration: 200000}, []int{0, 1}, []int{paneQueue, paneProgram}},
+		{fixtureTrack(1, music.Track{Name: "宝船", Duration: 200000}), []int{5, 3, 2, 1}, []int{paneWall, paneAnalysis, paneStage, paneLyrics}},
+		{fixtureTrack(2, music.Track{Name: "节目", Duration: 200000, EpisodeID: "9"}), []int{0, 1}, []int{paneQueue, paneProgram}},
 	} {
 		a := newTestApp()
 		a.settings = defaultSettings()
-		a.pl.Cue([]netease.Track{c.track})
+		a.pl.Cue([]music.Track{c.track})
 		a.pl.SetLyrics(nil)
 		a.nowPlaying = true
 		tt := ui.NewTester(a.view, 1200, 800)
@@ -262,7 +322,7 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 func TestNowPlayingTabsStayPut(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 200000})})
 	a.pl.SetLyrics(nil)
 	a.nowPlaying = true
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -289,8 +349,10 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	for _, pane := range []int{paneStage, paneLyrics} {
 		a.npPane = pane
 		a.comments.loaded, a.comments.total = true, 0
+		a.redraw()
 		settle()
 		a.comments.total = 12345678
+		a.redraw()
 		settle()
 		if r, _ := tt.Find("歌词"); r.X != first.X || r.Y != first.Y {
 			t.Errorf("in pane %d, with the count, the 歌词 tab is at %v,%v, was at %v,%v", pane, r.X, r.Y, first.X, first.Y)

@@ -6,7 +6,7 @@ import (
 	"math"
 	"os"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 // Performance mode (#396): where it is on and the stems hand a join over,

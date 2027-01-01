@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,6 +59,7 @@ const supportRemote = supportRemoteDir + "supporters.json"
 // supportState is the support page: shown in place of 关于, the code
 // chosen, the wall as read, and the code shown large.
 type supportState struct {
+	stage   *ui.Canvas // the thanks wall's stage (hallStage)
 	page    bool
 	method  int // 0 微信, 1 支付宝
 	data    supportData
@@ -68,14 +70,14 @@ type supportState struct {
 	shown   bool // the code is uncovered: each visit asks for it again
 	name    int  // the seat whose name, cut short in its row, shows whole
 	hall    int  // the hall the whole wall shows; 0, the one open now
-	slide   int  // the hall just picked there: -1 from the left, 1 from the right
-	arrival supportArrival
-	avatars supportAvatars
-	counts  supportCounts
+	// pageHall is the hall the page shows, 0 the one open now, and seat
+	// the one whose ticket shows in either, 0 the next free.
+	pageHall int
+	seat     int
+	arrival  supportArrival
+	avatars  supportAvatars
+	counts   supportCounts
 }
-
-// supportWallRows is how many names the page shows before 查看全部.
-const supportWallRows = 12
 
 // supportRowSeats is how many seats a row of the seat map holds, and
 // supportBlock how many the wall offers at a time: the first 100, then,
@@ -302,9 +304,9 @@ func supportInitial(name string) string {
 }
 
 // supportTints are the colors of the rounds, chosen by the name.
-var supportTints = []ui.Color{ui.Hex("#5b7bd5"), ui.Hex("#c58a3a"), ui.Hex("#4a9a7a"), ui.Hex("#9a5bb5"), ui.Hex("#d0605e"), ui.Hex("#3f8fb0")}
+var supportTints = []style.Color{style.Hex("#5b7bd5"), style.Hex("#c58a3a"), style.Hex("#4a9a7a"), style.Hex("#9a5bb5"), style.Hex("#d0605e"), style.Hex("#3f8fb0")}
 
-func supportTint(name string) ui.Color {
+func supportTint(name string) style.Color {
 	h := uint32(2166136261)
 	for _, b := range []byte(name) {
 		h = (h ^ uint32(b)) * 16777619

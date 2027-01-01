@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,9 +11,9 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"netease-music-mygo/internal/download"
-	"netease-music-mygo/internal/local"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/download"
+	"github.com/nya-owo/cloudy/internal/local"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // localLibrary is the listener's own music, in the folders they chose
@@ -19,18 +21,30 @@ import (
 // again as the folders change.
 type localLibrary struct {
 	items  []download.Item
-	tracks []netease.Track // items as the player queues them
+	tracks []music.Track // items as the player queues them
 	loaded bool
 	err    string
 	// The folders being read: scanning is the scan's number while it runs,
 	// scanGen the last begun; scanned says how far it has read.
 	scanning, scanGen int
 	scanned           *scanCount
+	fresh             bool   // the scan reads every file, known or not
 	index             string // where the index is kept
 	artDir            string // where the covers of the files are kept
 	unwatch           []func()
-	changed           *time.Timer // a change in a folder, waiting for the rest
+	unwatched         bool          // a folder watched went away since they were
+	away              bool          // one could not be read, so is not watched
+	wait              time.Duration // how long until the folders that are away are looked for again
+	changed           *time.Timer   // a change in a folder, waiting for the rest
 }
+
+// libraryWait is how long until a folder of the library that is away, as a
+// drive not plugged in or a server not reached yet, is looked for again:
+// longer each time, to let what sleeps sleep.
+const (
+	libraryWait    = 30 * time.Second
+	libraryWaitMax = 10 * time.Minute
+)
 
 // localSettle is how long a folder has been still before it is read again:
 // a copy of an album changes it many times over.
@@ -65,12 +79,13 @@ func (a *app) loadLibrary(scan bool) {
 	}
 	first := !a.lib.loaded
 	if first {
+		// Whether each file is there, the scan sees, away from the window.
 		items, _ := a.libraryStore().Load()
-		a.setLibrary(existingDownloads(items))
+		a.setLibrary(items)
 		a.lib.loaded = true
 		a.watchLibrary()
 	}
-	a.scanLibraryLater()
+	a.scanLibraryLater(false)
 }
 
 // setLibrary shows items, sorted as the downloads are: newest first.
@@ -78,32 +93,30 @@ func (a *app) setLibrary(items []download.Item) {
 	sortDownloads(items)
 	a.applyOwnCovers(items)
 	a.lib.items = items
-	tracks := make([]netease.Track, 0, len(items))
-	for _, it := range items {
-		tr := it.Track
-		tr.LocalPath, tr.Privilege, tr.Fee, tr.ProgramID, tr.Reason = it.Path, nil, 0, 0, ""
-		tracks = append(tracks, tr)
-	}
-	a.lib.tracks = tracks
+	a.lib.tracks = fileTracks(items)
 	a.noteLocalFiles()
 }
 
-// scanLibraryLater reads the folders away from the window.
-func (a *app) scanLibraryLater() {
+// scanLibraryLater reads the folders away from the window: with fresh, as
+// the listener asks for it, every file, for some tag editors leave a file's
+// size and time as they were (#855).
+func (a *app) scanLibraryLater(fresh bool) {
+	// A scan that takes the place of a fresh one is fresh too.
+	a.lib.fresh = fresh || a.lib.scanning != 0 && a.lib.fresh
 	a.lib.scanGen++
 	gen := a.lib.scanGen
 	dirs := slices.Clone(a.settings.LocalFolders)
-	indexed := slices.Clone(a.lib.items)
+	indexed, reread := slices.Clone(a.lib.items), a.lib.fresh
 	count := &scanCount{}
 	a.lib.scanned = count
 	art := a.libraryArt()
-	run := func() ([]download.Item, error) {
-		return scanLibrary(dirs, indexed, art, func(n, all int) {
+	run := func() ([]download.Item, []string, error) {
+		return scanLibrary(dirs, indexed, reread, art, func(n, all int) {
 			count.all.Store(int64(all))
 			count.done.Store(int64(n))
 		})
 	}
-	finish := func(items []download.Item, err error) {
+	finish := func(items []download.Item, away []string, err error) {
 		if gen != a.lib.scanGen {
 			return // other folders, or another scan, since
 		}
@@ -113,7 +126,21 @@ func (a *app) scanLibraryLater() {
 			a.lib.err = "有文件夹无法读取：" + err.Error()
 		}
 		a.setLibrary(items)
-		a.libraryStore().Save(items)
+		a.saveSongIndex(a.libraryStore(), items, nil)
+		switch {
+		case len(away) > 0:
+			a.lib.away = true
+			a.awaitLibrary(gen, away)
+		case a.lib.away:
+			// Read by another scan than the one waiting for them: watched
+			// from now, and read once more for what changed before that.
+			a.watchLibrary()
+			a.scanLibraryLater(false)
+		case a.lib.unwatched:
+			a.awaitLibrary(gen, nil)
+		default:
+			a.lib.wait = 0
+		}
 		a.redraw()
 	}
 	a.lib.scanning = gen
@@ -122,29 +149,68 @@ func (a *app) scanLibraryLater() {
 		return
 	}
 	go func() {
-		items, err := run()
-		a.post(func() { finish(items, err) })
+		items, away, err := run()
+		a.post(func() { finish(items, away, err) })
 	}()
 	a.redraw()
 }
 
+// awaitLibrary looks for the folders away every so often, away from the
+// window, and has them all read and watched again once one is back; with
+// none away, or one there watched no more, soon. Scan gen is the last:
+// one since looks for them by itself.
+func (a *app) awaitLibrary(gen int, away []string) {
+	if a.win == nil {
+		return // tests
+	}
+	a.lib.wait = min(max(2*a.lib.wait, libraryWait), libraryWaitMax)
+	unwatched := len(away) == 0 || a.lib.unwatched
+	time.AfterFunc(a.lib.wait, func() {
+		back := unwatched
+		for _, dir := range away {
+			if d, err := os.Open(dir); err == nil {
+				d.Close()
+				back = true
+			}
+		}
+		a.post(func() {
+			switch {
+			case gen != a.lib.scanGen:
+			case back:
+				a.watchLibrary()
+				a.scanLibraryLater(false)
+			default:
+				a.awaitLibrary(gen, away)
+			}
+		})
+	})
+}
+
 // scanLibrary reads the songs in dirs and the folders below them. A file the
-// index knows, of the same size and time, is not read again. The first
-// folder that cannot be read is said, the others read all the same.
-func scanLibrary(dirs []string, indexed []download.Item, artDir string, progress func(done, all int)) ([]download.Item, error) {
+// index knows, of the same size and time, is not read again, unless all are
+// to be (reread). The first folder that cannot be read is said, the others
+// read all the same; what the index knows in those that cannot, away, stays:
+// a drive not plugged in comes back with its songs, and one taken out as it
+// is read too. So does what it knows in a folder below that cannot be read.
+func scanLibrary(dirs []string, indexed []download.Item, reread bool, artDir string, progress func(done, all int)) (items []download.Item, away []string, failed error) {
 	byPath := make(map[string]download.Item, len(indexed))
-	for _, it := range indexed {
-		byPath[downloadPathKey(it.Path)] = it
+	if !reread {
+		for _, it := range indexed {
+			byPath[downloadPathKey(it.Path)] = it
+		}
 	}
 	var paths []string
-	var failed error
 	seen := map[string]bool{}
+	gone := func(dir string, err error) {
+		if failed == nil {
+			failed = err
+		}
+		away = append(away, dir)
+	}
 	for _, dir := range dirs {
 		found, err := local.Paths(dir)
 		if err != nil {
-			if failed == nil {
-				failed = err
-			}
+			gone(dir, err)
 			continue
 		}
 		for _, p := range found {
@@ -155,29 +221,55 @@ func scanLibrary(dirs []string, indexed []download.Item, artDir string, progress
 		}
 	}
 	out := make([]download.Item, 0, len(paths))
+	listed := make(map[string]bool, len(paths))
+	lost := false // a file found a moment ago is not there
 	for n, path := range paths {
 		if progress != nil && n%16 == 0 {
 			progress(n, len(paths))
 		}
 		info, err := os.Stat(path)
 		if err != nil {
+			lost = true
 			continue
 		}
 		if it, ok := byPath[downloadPathKey(path)]; ok && it.Numbered && it.Keyed && it.Grouped && it.Size == info.Size() && it.At.Equal(info.ModTime()) {
 			it.Path = path
 			out = append(out, it)
+			listed[downloadPathKey(path)] = true
 			continue
 		}
+		listed[downloadPathKey(path)] = true
 		s, err := local.Read(path)
 		if err != nil {
-			continue
+			continue // no song, or none any more
 		}
 		out = append(out, download.Item{Track: downloadFileTrack(*s, artDir), Path: path, Size: info.Size(), At: info.ModTime(), Numbered: true, Keyed: true, Grouped: true})
+	}
+	if lost {
+		for _, dir := range dirs {
+			if _, err := os.ReadDir(dir); err != nil && !slices.Contains(away, dir) {
+				gone(dir, err)
+			}
+		}
+	}
+	for _, it := range indexed {
+		key := downloadPathKey(it.Path)
+		holds := func(dir string) bool { return pathWithin(dir, it.Path) }
+		if listed[key] || !slices.ContainsFunc(dirs, holds) {
+			continue
+		}
+		if !slices.ContainsFunc(away, holds) {
+			if _, err := os.Stat(it.Path); errors.Is(err, fs.ErrNotExist) {
+				continue // deleted, or named otherwise
+			}
+		}
+		listed[key] = true
+		out = append(out, it)
 	}
 	if progress != nil {
 		progress(len(paths), len(paths))
 	}
-	return out, failed
+	return out, away, failed
 }
 
 // scanningLibrary reports whether the folders are being read, and how far.
@@ -249,7 +341,7 @@ func (a *app) libraryFoldersChanged() {
 		return
 	}
 	a.watchLibrary()
-	a.scanLibraryLater()
+	a.scanLibraryLater(false)
 	a.redraw()
 }
 
@@ -276,12 +368,18 @@ func (a *app) watchLibrary() {
 	for _, off := range a.lib.unwatch {
 		off()
 	}
-	a.lib.unwatch = nil
+	a.lib.unwatch, a.lib.unwatched, a.lib.away = nil, false, false
 	if a.win == nil {
 		return // tests
 	}
 	for _, dir := range a.settings.LocalFolders {
-		if off := watchFolder(dir, func() { a.post(a.libraryChanged) }); off != nil {
+		lost := func() {
+			a.post(func() {
+				a.lib.unwatched = true
+				a.libraryChanged()
+			})
+		}
+		if off := watchFolder(dir, func() { a.post(a.libraryChanged) }, lost); off != nil {
 			a.lib.unwatch = append(a.lib.unwatch, off)
 		}
 	}
@@ -296,7 +394,7 @@ func (a *app) libraryChanged() {
 	a.lib.changed = time.AfterFunc(localSettle, func() {
 		a.post(func() {
 			a.lib.changed = nil
-			a.scanLibraryLater()
+			a.scanLibraryLater(false)
 		})
 	})
 }

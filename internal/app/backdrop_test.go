@@ -6,13 +6,15 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/picture"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // The drift eases in as the music plays and glides to a stop as it
@@ -62,12 +64,12 @@ func TestBackdropDriftFrames(t *testing.T) {
 	}
 	const w, h = 300, 420
 	var rows []*image.RGBA
-	for _, q := range []string{"春日影 MyGO", "晴天 周杰伦", "夜に駆ける"} {
-		hits, err := netease.Search(q, 1)
-		if err != nil || len(hits) == 0 {
-			t.Fatal(q, err)
-		}
-		img, err := fetchImage(netease.Sized(hits[0].Album.PicURL, 600))
+	covers := os.Getenv("NM_COVERS")
+	if covers == "" {
+		t.Skip("set NM_COVERS to covers' addresses, comma-separated")
+	}
+	for _, cover := range strings.Split(covers, ",") {
+		img, err := fetchImage(picture.Sized(cover, 600))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,8 +77,8 @@ func TestBackdropDriftFrames(t *testing.T) {
 		shots := []struct{ drift, bass float32 }{{0, 0}, {2, 0}, {4, 0}, {4, 0.9}}
 		row := image.NewRGBA(image.Rect(0, 0, w*len(shots), h))
 		for i, s := range shots {
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { drawFog(p, r, art.tint, s.drift, s.bass) })
+			tt := ui.NewTester(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { drawFog(p, r, art.tint, s.drift, s.bass) })
 			}, w, h)
 			tt.Frame()
 			shot := tt.Image()
@@ -97,10 +99,10 @@ func TestBackdropDriftFrames(t *testing.T) {
 // the cover's color that is dark enough for white to read over.
 func TestBackdropScenesPaint(t *testing.T) {
 	for _, sc := range backdropScenes {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				drawScene(p, r, sc.id, ui.RGB(40, 90, 220), 3, 0.5)
-				drawSceneOver(p, r, sc.id, ui.RGB(40, 90, 220), 3, 0.5, 1, nil, nil)
+		tt := ui.NewTester(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				drawScene(p, r, sc.id, style.RGB(40, 90, 220), 3, 0.5)
+				drawSceneOver(p, r, sc.id, style.RGB(40, 90, 220), 3, 0.5, 1, nil, nil)
 			})
 		}, 160, 120)
 		tt.Frame()
@@ -141,7 +143,7 @@ func TestBackdropSceneFrames(t *testing.T) {
 		t.Skip()
 	}
 	const w, h = 720, 450
-	tints := []ui.Color{ui.RGB(220, 60, 70), ui.RGB(40, 90, 220), ui.RGB(60, 190, 120), ui.RGB(120, 120, 120)}
+	tints := []style.Color{style.RGB(220, 60, 70), style.RGB(40, 90, 220), style.RGB(60, 190, 120), style.RGB(120, 120, 120)}
 	shots := []struct{ drift, bass float32 }{{0, 0}, {6.4, 0}, {6.4, 0.9}}
 	for _, sc := range backdropScenes {
 		if only := os.Getenv("NM_SCENE"); only != "" && sc.id != only {
@@ -150,8 +152,8 @@ func TestBackdropSceneFrames(t *testing.T) {
 		out := image.NewRGBA(image.Rect(0, 0, w*len(shots), h*len(tints)))
 		for j, tint := range tints {
 			for i, s := range shots {
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				tt := ui.NewTester(func() {
+					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 						drawScene(p, r, sc.id, tint, s.drift, s.bass)
 						drawSceneOver(p, r, sc.id, tint, s.drift, s.bass, 1, nil, nil)
 					})

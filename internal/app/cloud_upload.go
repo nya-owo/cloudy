@@ -15,16 +15,25 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"netease-music-mygo/internal/local"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/local"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // Songs from the listener's computer go up to their cloud drive one at a
 // time, as downloads come down: one uploading, those waiting behind it, and
 // those that failed, kept across launches to be tried again.
 
+var cloudUploadExts = []string{"mp3", "flac", "m4a", "ogg", "wav", "ape", "aac", "wma"}
+
 // uploadToCloud sends a file to the cloud drive; tests replace it.
-var uploadToCloud = netease.CloudUpload
+var uploadToCloud = func(ctx context.Context, path string, meta music.UploadMeta, progress func(sent, total int64)) (string, error) {
+	cloud := accountExtensions().Cloud
+	if cloud == nil {
+		return "", music.ErrUnsupported
+	}
+	return cloud.Upload(ctx, path, meta, progress)
+}
 
 // chooseUploadFiles asks for the songs to upload; tests replace it.
 var chooseUploadFiles = func(parent *mygo.Window) ([]string, error) {
@@ -33,7 +42,7 @@ var chooseUploadFiles = func(parent *mygo.Window) ([]string, error) {
 		Title:       "选择要上传到云盘的音乐",
 		ButtonLabel: "上传",
 		Multiple:    true,
-		Filters:     []mygo.FileFilter{{Name: "音乐", Extensions: netease.CloudUploadExts}},
+		Filters:     []mygo.FileFilter{{Name: "音乐", Extensions: cloudUploadExts}},
 	})
 }
 
@@ -46,6 +55,8 @@ type cloudUpload struct {
 	Album  string `json:"album,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 	Reason string `json:"reason,omitempty"` // why it failed, in the queue's file
+	// Lists are the playlists it goes into once it is up.
+	Lists []music.Ref `json:"lists,omitempty"`
 }
 
 // name is what the upload is listed as.
@@ -92,12 +103,15 @@ func readUpload(path string) (cloudUpload, error) {
 // uploadable reports whether the cloud drive takes a file of path's kind.
 func uploadable(path string) bool {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
-	return slices.Contains(netease.CloudUploadExts, ext)
+	return slices.Contains(cloudUploadExts, ext)
 }
 
 // pickUploads asks for songs, and queues those chosen. The dialog waits for
 // the main thread, which shows it.
 func (a *app) pickUploads() {
+	if accountExtensions().Cloud == nil {
+		return
+	}
 	if a.profile == nil {
 		a.toast = "登录后才能上传到云盘"
 		a.redraw()
@@ -135,14 +149,22 @@ func (a *app) queueUploads(items []cloudUpload, skipped int) {
 			return
 		}
 	}
-	added := 0
+	added, joined := 0, false
 	for _, u := range items {
 		u.Reason = ""
+		// Asked for before, for another playlist, it goes into both.
+		if was := a.up.queue.find(uploadKey(u.Path)); was != nil {
+			joined = joined || len(u.Lists) > 0
+			u.Lists = withLists(was.Lists, u.Lists)
+			was.Lists = u.Lists
+		}
 		if a.up.queue.add(u) {
 			added++
 		}
 	}
 	switch {
+	case added == 0 && joined:
+		a.toast = "上传完成后会加入歌单"
 	case added == 1 && skipped == 0:
 		a.toast = "已加入上传：" + items[len(items)-1].name()
 	case added > 0 && skipped > 0:
@@ -171,11 +193,23 @@ func (a *app) pumpUpload() {
 		}
 		return
 	}
-	meta := netease.CloudUploadMeta{Title: u.Title, Artist: u.Artist, Album: u.Album}
+	meta := music.UploadMeta{Title: u.Title, Artist: u.Artist, Album: u.Album}
 	upload := uploadToCloud
-	q.run(u, a.post, a.postQuiet(a.uploadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
-		_, err := upload(ctx, u.Path, meta, progress)
-		return func() { a.finishUpload(err) }
+	q.run(u, a.postUpload, a.postQuiet(a.uploadProgressShown), func(ctx context.Context, progress func(done, size int64)) func() {
+		id, err := upload(ctx, u.Path, meta, progress)
+		if err == nil {
+			err = listUploaded(ctx, id, u.Lists)
+		}
+		return func() {
+			// Asked into another playlist as it went up: once more, which
+			// takes no time for a file the drive has.
+			late := *q.running
+			late.Lists = slices.DeleteFunc(slices.Clone(late.Lists), func(r music.Ref) bool { return slices.Contains(u.Lists, r) })
+			a.finishUpload(err)
+			if err == nil && len(late.Lists) > 0 {
+				a.queueUploads([]cloudUpload{late}, 0)
+			}
+		}
 	})
 	q.size = u.Size
 }
@@ -190,18 +224,41 @@ func (a *app) uploadProgressShown() bool {
 func (a *app) finishUpload(err error) {
 	q := &a.up.queue
 	u := q.finish()
+	if err == nil {
+		q.went(u)
+	}
 	switch {
 	case err == nil:
 		a.toast = "已上传到云盘：" + u.name()
+		if len(u.Lists) > 0 {
+			a.toast = "已上传并加入歌单：" + u.name()
+			for _, list := range u.Lists {
+				a.playlistChanged(list)
+			}
+		}
 		a.up.sentSome = true
 	case errors.Is(err, context.Canceled):
 		a.toast = "已取消上传"
 	case errors.Is(err, os.ErrNotExist):
 		a.toast = "上传失败：找不到文件"
 		q.fail(u, "找不到文件")
-	case errors.Is(err, netease.ErrCloudFull):
+	case errors.Is(err, music.ErrPublishPending):
+		a.toast = "发布结果待确认，请先查看云盘：" + u.name()
+		q.fail(u, "发布结果待确认，请先查看云盘")
+	case errors.Is(err, music.ErrCloudFull):
 		a.toast = "云盘空间不足"
 		q.fail(u, "云盘空间不足")
+	case networkFailed(err) && q.hold(u, func() { a.post(a.pumpUpload) }):
+		if q.held == 1 {
+			a.toast = "网络不通，稍后接着上传"
+		}
+		a.saveUploadQueue()
+		a.redraw()
+		return
+	case errors.Is(err, errNotListed):
+		a.toast = "已上传到云盘，没能加入歌单：" + u.name()
+		a.up.sentSome = true
+		q.fail(u, "已上传，没能加入歌单")
 	default:
 		a.toast = "上传失败：" + u.name()
 		q.fail(u, uploadReason(err))
@@ -211,9 +268,13 @@ func (a *app) finishUpload(err error) {
 	a.redraw()
 }
 
-// uploadReason is why an upload failed, short enough for its row.
+// uploadReason is why an upload failed, short enough for its row: what the
+// source said of it, without the kind of error it is.
 func uploadReason(err error) string {
-	msg := err.Error()
+	msg := refusal(err)
+	if msg == "" {
+		msg = err.Error()
+	}
 	msg = strings.TrimPrefix(msg, "netease: ")
 	if r := []rune(msg); len(r) > 60 {
 		msg = string(r[:60]) + "…"
@@ -273,7 +334,25 @@ func (a *app) saveUploadQueue() {
 		u.Reason = f.reason
 		failed = append(failed, u)
 	}
-	saveQueueFile(a.uploadQueuePath(), a.up.queue.kept(), failed)
+	path := a.uploadQueuePath()
+	queue := a.up.queue.kept()
+	if store.Path(path) == path {
+		saveQueueFile(path, queue, failed)
+		return
+	}
+	account := neteaseRef(a.up.user)
+	current := store.UploadQueue{Account: &account}
+	for _, job := range queue {
+		current.Queue = append(current.Queue, store.UploadJob(job))
+	}
+	for _, job := range failed {
+		current.Failed = append(current.Failed, store.UploadJob(job))
+	}
+	store.Save(path, current, queueFile[cloudUpload, cloudUpload]{queue, failed})
+}
+
+func legacyUploads(q store.UploadQueue) queueFile[store.UploadJob, store.UploadJob] {
+	return queueFile[store.UploadJob, store.UploadJob]{q.Queue, q.Failed}
 }
 
 // restoreUploadQueue picks the queue of the account signed in up where the
@@ -285,24 +364,61 @@ func (a *app) restoreUploadQueue() {
 	if q.restored || path == "" {
 		return
 	}
-	if err := migrateOldUploadQueue(a.oldUploadQueuePath(), path, a.up.user); err != nil {
-		a.toast = "旧上传列表迁移失败，已保留旧列表"
-		a.redraw()
-		return
-	}
-	q.restored = true
-	kept, ok := readQueueFile[cloudUpload, cloudUpload](path)
-	if !ok {
-		return
-	}
+	old := a.oldUploadQueuePath()
+	var queue []cloudUpload
 	var failed []failedJob[cloudUpload]
-	for _, u := range kept.Failed {
-		reason := u.Reason
-		u.Reason = ""
-		failed = append(failed, failedJob[cloudUpload]{u, reason})
+	if store.Path(path) != path {
+		var kept store.UploadQueue
+		err := store.ReadJSON(store.Path(path), &kept)
+		if errors.Is(err, os.ErrNotExist) && store.Path(old) != old {
+			err = store.ReadJSON(store.Path(old), &kept)
+			if err == nil && (kept.Account == nil || *kept.Account == neteaseRef(a.up.user)) {
+				account := neteaseRef(a.up.user)
+				kept.Account = &account
+				if store.WriteJSON(store.Path(old), kept) != nil || store.Save(path, kept, legacyUploads(kept)) != nil {
+					return
+				}
+				store.Save(old, store.UploadQueue{Account: &account}, legacyUploads(store.UploadQueue{}))
+			}
+		}
+		q.restored = true
+		if err != nil || kept.Account == nil || *kept.Account != neteaseRef(a.up.user) {
+			return
+		}
+		for _, job := range kept.Queue {
+			if kept.Imported {
+				failed = append(failed, failedJob[cloudUpload]{cloudUpload(job), "已暂停"})
+			} else {
+				queue = append(queue, cloudUpload(job))
+			}
+		}
+		for _, job := range kept.Failed {
+			reason := job.Reason
+			job.Reason = ""
+			failed = append(failed, failedJob[cloudUpload]{cloudUpload(job), reason})
+		}
+	} else {
+		if store.Path(old) == old {
+			if err := migrateOldUploadQueue(old, path, a.up.user); err != nil {
+				a.toast = "旧上传列表迁移失败，已保留旧列表"
+				a.redraw()
+				return
+			}
+		}
+		q.restored = true
+		kept, ok := readQueueFile[cloudUpload, cloudUpload](path)
+		if !ok {
+			return
+		}
+		queue = kept.Queue
+		for _, u := range kept.Failed {
+			reason := u.Reason
+			u.Reason = ""
+			failed = append(failed, failedJob[cloudUpload]{u, reason})
+		}
 	}
-	q.restore(kept.Queue, failed)
-	if len(kept.Queue) > 0 {
+	q.restore(queue, failed)
+	if len(queue) > 0 {
 		a.toast = "继续上传上次没完成的歌曲"
 	}
 	a.pumpUpload()
@@ -369,10 +485,10 @@ func migrateOldUploadQueue(old, path string, user int64) error {
 // nobody. The songs of the account that was signed in stop going up, as
 // they would land on another's drive: they are kept for it, and go up
 // again once it signs back in.
-func (a *app) uploadsFor(prof *netease.Profile) {
+func (a *app) uploadsFor(prof *music.Account) {
 	var id int64
 	if prof != nil {
-		id = prof.UserID
+		id = neteaseNum(prof.ID)
 	}
 	if id != a.up.user {
 		if a.up.user != 0 {

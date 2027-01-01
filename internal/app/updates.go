@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"github.com/nya-owo/cloudy/internal/plugin"
 )
 
 // The update check and the install, which tests swap: they need a build
@@ -32,7 +34,10 @@ type updateState struct {
 	checked     bool // a check finished
 	up          *mygo.Update
 	err         string
+	byHand      bool // the release is one only its installer goes back to
 	downloading bool
+	installing  bool // err is of the installing, not of the check
+	later       bool // the app's own check is not the start's
 	got, total  int64
 	ready       bool // installed, waiting for the restart
 }
@@ -60,26 +65,19 @@ func updateSources() []struct{ source, label string } {
 	return sources
 }
 
-// applyUpdateSource has the updater fetch from the source the listener
-// chose. A mirror no longer in updateMirrors, kept from an older version,
-// counts as the automatic choice.
+// applyUpdateSource has the updater, and the plugins' downloads, fetch from
+// the source the listener chose.
 func (a *app) applyUpdateSource() {
-	switch src := a.settings.UpdateSource; {
-	case src == "github":
-		mygo.Updater.SetMirrors()
-		mygo.Updater.SetMirrorsOnly(false)
-	case src != "" && slices.Contains(updateMirrors, src):
-		mygo.Updater.SetMirrors(src)
-		mygo.Updater.SetMirrorsOnly(true)
-	default:
-		mygo.Updater.SetMirrors(updateMirrors...)
-		mygo.Updater.SetMirrorsOnly(false)
-	}
+	f := feedOf(a.settings.UpdateSource)
+	plugin.SetMirrors(f.mirrors...)
+	mygo.Updater.SetSource(f)
 }
 
 // checkForUpdates checks for updates as the listener asked, and shows what
-// it finds in the update pane.
+// it finds in the update pane, which is in the main window: asked for from
+// the tray, that may be hidden.
 func (a *app) checkForUpdates() {
+	a.showMain()
 	a.startCheck(false)
 }
 
@@ -104,6 +102,7 @@ func (a *app) startCheck(auto bool) {
 		return
 	}
 	u.checking, u.auto, u.err, u.ready = true, auto, "", false
+	u.byHand, u.installing = false, false
 	if !auto {
 		u.open = true
 		a.redraw()
@@ -138,11 +137,13 @@ func (a *app) startCheck(auto bool) {
 func (a *app) checkedUpdates(up *mygo.Update, err error) {
 	u := &a.update
 	u.checking, u.checked = false, true
-	a.settings.UpdateChecked = time.Now().Unix()
-	a.settings.save()
+	if err == nil {
+		a.settings.UpdateChecked = time.Now().Unix()
+		a.settings.save()
+	}
 	switch {
 	case err != nil:
-		u.up, u.err = nil, updateError(err)
+		u.up, u.err, u.byHand = nil, updateError(err), oldRelease(err)
 	case up == nil:
 		u.up, u.err = nil, ""
 	default:
@@ -154,6 +155,8 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 		// launch: nothing to ask. One the listener asked for offers the
 		// update, for them to choose to install it now or not.
 		a.installUpdate()
+	case u.up != nil && a.tellsLater(a.win == nil || a.win.IsVisible() && !a.win.IsMinimized()):
+		a.toast = "有新版本 " + u.up.Version + "，在「设置 › 关于」里更新"
 	case u.up != nil:
 		u.open = true
 	default:
@@ -164,13 +167,18 @@ func (a *app) checkedUpdates(up *mygo.Update, err error) {
 	a.redraw()
 }
 
+// tellsLater reports whether an update found is only told of in passing: hours
+// into listening, no pane comes up over what the listener does. With the
+// window out of sight nobody would read that, and the pane waits there.
+func (a *app) tellsLater(inSight bool) bool { return a.update.auto && a.update.later && inSight }
+
 // installUpdate downloads the update found, and installs it.
 func (a *app) installUpdate() {
 	u := &a.update
 	if u.up == nil || u.downloading || u.ready {
 		return
 	}
-	u.downloading, u.err, u.got, u.total = true, "", 0, 0
+	u.downloading, u.installing, u.err, u.got, u.total = true, true, "", 0, 0
 	up := u.up
 	if up.Older {
 		if err := a.backupSettings(appVersion()); err != nil {
@@ -211,25 +219,55 @@ func updateError(err error) string {
 	if errors.Is(err, mygo.ErrUpdatesDisabled) {
 		return "这个版本不能自动更新：开发版、用 .deb 安装的版本，或安装位置不可写。请到 GitHub 下载新版本。"
 	}
+	if oldRelease(err) {
+		return "现在的稳定版还是换界面引擎之前的，不能在这里直接换回去。要用它，请下载安装包，装在现在的版本上面。"
+	}
 	return "检查更新失败，请检查网络，或到设置里换一个下载源后重试。"
 }
 
+// oldRelease reports whether err is of a release from before MyGo 1.0
+// (Cloudy 1.5.4 and earlier), found by a listener going back from a preview:
+// it lacks the signature this updater asks for (signature2), or on Linux the
+// manifest (manifestName), and only its installer goes back to it.
+func oldRelease(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "has no signature2") || notFound(err))
+}
+
+// startSettles is how long the app is given to open, and the first page to
+// load, before it asks GitHub for updates, and to run before a start in the
+// tray counts as gone well.
+const startSettles = 12 * time.Second
+
 // autoCheckUpdates looks for updates soon after launch, and then once a day,
-// while the listener asked to be told of new versions.
+// while the listener asked to be told of new versions. One that failed, as
+// before the network is up, is tried again an hour later.
 func (a *app) autoCheckUpdates() {
-	if !a.settings.UpdateChecks {
-		return
+	for wait := startSettles; ; wait = time.Hour {
+		time.Sleep(wait)
+		mygo.RunOnMain(func() {
+			if a.updateCheckDue(time.Now()) {
+				a.update.later = wait != startSettles
+				a.startCheck(true)
+			}
+			if a.pluginCheckDue(time.Now(), !a.win.IsVisible() || a.win.IsMinimized()) {
+				a.checkInstalledPlugins()
+			}
+		})
 	}
-	if last := time.Unix(a.settings.UpdateChecked, 0); time.Since(last) < 20*time.Hour {
-		return
-	}
-	// Let the app open, and the first page load, before asking GitHub.
-	time.Sleep(12 * time.Second)
-	a.post(func() {
-		// Not while the listener is asked which channel to look on: the
-		// next launch does.
-		if !a.channel.asking {
-			a.startCheck(true)
-		}
-	})
+}
+
+// pluginCheckDue reports whether the plugins are to be looked for updates
+// again, as they are at each start: a day later, while the window is out of
+// sight, for the official one is taken at once and its pages load anew. Not
+// in a room, which the plugin taken anew would have to find again.
+func (a *app) pluginCheckDue(now time.Time, outOfSight bool) bool {
+	m := &a.plugins
+	return outOfSight && !isolatedProfile && !a.together.in && !m.checked.IsZero() && now.Sub(m.checked) >= 20*time.Hour
+}
+
+// updateCheckDue reports whether the app is to look for updates by itself.
+// Not while the pane shows, which it would change under the listener.
+func (a *app) updateCheckDue(now time.Time) bool {
+	since := now.Sub(time.Unix(a.settings.UpdateChecked, 0))
+	return a.settings.UpdateChecks && !a.update.open && (since >= 20*time.Hour || since < 0)
 }

@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // ← and → on Now Playing move 5 s, not before the song's start nor onto
@@ -14,7 +14,7 @@ import (
 func TestSeekByKeepsWithinSong(t *testing.T) {
 	a := newTestApp()
 	a.seekBy(seekStep) // nothing plays: nothing happens
-	a.pl.Cue([]netease.Track{{ID: 1, Name: "歌", Duration: 20000}})
+	a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "歌", Duration: 20000})})
 	a.pl.Seek(10 * time.Second)
 	for _, step := range []struct {
 		by, want time.Duration
@@ -54,6 +54,7 @@ func TestSeekKeysEverywhere(t *testing.T) {
 	}
 	// Now Playing, the focus on a button, then on nothing.
 	a.nowPlaying = true
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if err := tt.Click("播放/暂停"); err != nil {
@@ -64,7 +65,7 @@ func TestSeekKeysEverywhere(t *testing.T) {
 	if got := start - at(); got != 2*seekStep {
 		t.Fatalf("on Now Playing, a button focused, ← twice moved %v back", got)
 	}
-	tt.ClickAt(640, 200)
+	tt.ClickAt(ui.Point{X: 640, Y: 200})
 	tt.Frame()
 	start = at()
 	press(ui.KeyRight, 1)
@@ -73,6 +74,7 @@ func TestSeekKeysEverywhere(t *testing.T) {
 	}
 	a.nowPlaying = false
 	a.settingsView.open = true
+	a.redraw()
 	tt.Advance(time.Second)
 	tt.Frame()
 	start = at()

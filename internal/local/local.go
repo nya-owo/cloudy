@@ -8,13 +8,17 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Song is a file of the listener's folder, as its tags describe it, or as
@@ -31,9 +35,11 @@ type Song struct {
 	Duration    time.Duration
 	Picture     []byte
 	PictureMIME string
-	// NeteaseID is the NetEase song the file was downloaded as, which Cloudy
-	// writes into what it downloads, or 0.
-	NeteaseID int64
+	// Ref is the song the file was downloaded as, as its tags say: Cloudy's
+	// CLOUDY_SOURCE and CLOUDY_TRACK_ID, else the NETEASE_ID of Cloudy
+	// before sources, else the song NetEase's own app wrote into its
+	// comment; zero for none.
+	Ref music.Ref
 	// Track and Disc are where the song sits in its album, as its tags
 	// number it, or 0.
 	Track, Disc int
@@ -42,6 +48,35 @@ type Song struct {
 	Lyrics string
 
 	pictureType byte
+	// What the tags say of the song, put together as Ref once all are read.
+	source, id string
+	neteaseID  int64
+	keyID      int64
+}
+
+// identify puts together what the tags say of the song as its Ref.
+func (s *Song) identify() {
+	switch {
+	case s.source != "" && s.id != "" && music.ValidSource(s.source):
+		s.Ref = music.Ref{Source: s.source, ID: s.id}
+	case s.neteaseID > 0:
+		s.Ref = music.Ref{Source: "netease", ID: strconv.FormatInt(s.neteaseID, 10)}
+	case s.keyID > 0:
+		s.Ref = music.Ref{Source: "netease", ID: strconv.FormatInt(s.keyID, 10)}
+	}
+}
+
+// text keeps a text tag of the song's own, by its key.
+func (s *Song) text(key, value string) {
+	value = strings.TrimSpace(value)
+	switch strings.ToUpper(key) {
+	case "CLOUDY_SOURCE":
+		s.source = value
+	case "CLOUDY_TRACK_ID":
+		s.id = value
+	case "NETEASE_ID":
+		s.neteaseID, _ = strconv.ParseInt(value, 10, 64)
+	}
 }
 
 // LyricsOf returns the lyrics the tags of the song at path carry, or "".
@@ -122,31 +157,47 @@ func Read(path string) (*Song, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Song{Path: path}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".mp3":
-		readMP3(f, info.Size(), s)
-	case ".flac":
-		readFLAC(f, info.Size(), s)
-	case ".wav":
-		readWAV(f, info.Size(), s)
-	case ".m4a", ".m4b":
-		readMP4(f, info.Size(), s)
-	case ".aac":
-		readADTS(f, info.Size(), s)
-	case ".dsf":
-		readDSF(f, info.Size(), s)
-	case ".dff":
-		readDFF(f, info.Size(), s)
-	case ".aif", ".aiff", ".aifc":
-		readAIFF(f, info.Size(), s)
-	case ".wma":
-		readWMA(f, info.Size(), s)
-	default:
+	if !Playable(filepath.Ext(path)) {
 		return nil, fmt.Errorf("local: %s is not a song the player plays", path)
 	}
+	s := &Song{Path: path}
+	readTags(f, info.Size(), s)
+	s.identify()
 	infer(s)
 	return s, nil
+}
+
+// readTags reads what the file of s says of it. The files are anyone's: one
+// broken in a way its reader does not know keeps what was read so far, and
+// does not end the app, again at each launch, as the library is scanned.
+func readTags(r io.ReaderAt, size int64, s *Song) {
+	defer func() {
+		if e := recover(); e != nil {
+			log.Printf("local: tags of %s: %v\n%s", s.Path, e, debug.Stack())
+		}
+	}()
+	switch strings.ToLower(filepath.Ext(s.Path)) {
+	case ".mp3":
+		readMP3(r, size, s)
+	case ".flac":
+		readFLAC(r, size, s)
+	case ".wav":
+		readWAV(r, size, s)
+	case ".m4a", ".m4b":
+		readMP4(r, size, s)
+	case ".aac":
+		readADTS(r, size, s)
+	case ".dsf":
+		readDSF(r, size, s)
+	case ".dff":
+		readDFF(r, size, s)
+	case ".aif", ".aiff", ".aifc":
+		readAIFF(r, size, s)
+	case ".wma":
+		readWMA(r, size, s)
+	case ".ogg", ".oga":
+		readOGG(r, size, s)
+	}
 }
 
 // infer fills what the tags left empty from the file's name.
@@ -231,7 +282,9 @@ func readID3v2(b []byte, s *Song) {
 		return
 	}
 	version, flags := b[3], b[5]
-	b = b[10 : 10+syncsafe(b[6:10])]
+	// A WAV or an AIFF holds the tag in a chunk, which a broken one says it
+	// is longer than.
+	b = b[10:min(10+syncsafe(b[6:10]), int64(len(b)))]
 	if flags&0x80 != 0 {
 		b = deunsynchronize(b)
 	}
@@ -301,8 +354,8 @@ func readID3v2(b []byte, s *Song) {
 			readTXXX(body, s)
 		case "COMM", "COM":
 			// NetEase's own app's details of the song, in a comment.
-			if s.NeteaseID == 0 && len(body) > 4 {
-				s.NeteaseID = neteaseKeyID(id3Text(append([]byte{body[0]}, body[4:]...)))
+			if s.keyID == 0 && len(body) > 4 {
+				s.keyID = neteaseKeyID(id3Text(append([]byte{body[0]}, body[4:]...)))
 			}
 		case "APIC":
 			readAPIC(body, s)
@@ -636,6 +689,7 @@ func readVorbisComment(b []byte, s *Song) {
 	}
 	count := int(binary.LittleEndian.Uint32(b[:4]))
 	b = b[4:]
+	named := false // by ALBUMARTIST
 	for range count {
 		v, ok := read()
 		if !ok {
@@ -652,15 +706,21 @@ func readVorbisComment(b []byte, s *Song) {
 			s.Artist = first(s.Artist, value)
 		case "ALBUM":
 			s.Album = first(s.Album, value)
-		case "ALBUMARTIST", "ALBUM ARTIST":
+		case "ALBUMARTIST":
+			// It wins over ALBUM ARTIST, wherever that comes: tag editors
+			// show and change this one, and leave the other as it was (#855).
+			if !named && value != "" {
+				s.AlbumArtist, named = value, true
+			}
+		case "ALBUM ARTIST":
 			s.AlbumArtist = first(s.AlbumArtist, value)
-		case "NETEASE_ID":
-			s.NeteaseID, _ = strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		case "CLOUDY_SOURCE", "CLOUDY_TRACK_ID", "NETEASE_ID":
+			s.text(key, value)
 		case "DESCRIPTION", "COMMENT":
 			// NetEase's own app's details of the song (#84). Cloudy's
-			// NETEASE_ID, wherever it comes, wins.
-			if id := neteaseKeyID(value); id > 0 && s.NeteaseID == 0 {
-				s.NeteaseID = id
+			// own tags, wherever they come, win.
+			if id := neteaseKeyID(value); id > 0 && s.keyID == 0 {
+				s.keyID = id
 			}
 		case "TRACKNUMBER":
 			if s.Track == 0 {
@@ -670,6 +730,8 @@ func readVorbisComment(b []byte, s *Song) {
 			if s.Disc == 0 {
 				s.Disc = number(value)
 			}
+		case "METADATA_BLOCK_PICTURE":
+			readCommentPicture(value, s)
 		case "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "SYNCEDLYRICS":
 			// Timed lyrics win over plain ones.
 			if s.Lyrics == "" || !timed(s.Lyrics) && timed(value) {
@@ -714,15 +776,17 @@ func flacBytes(b []byte) ([]byte, []byte) {
 	return b[4 : 4+n], b[4+n:]
 }
 
-// readTXXX reads a user text frame: Cloudy keeps the NetEase song a file
-// was downloaded as in one, as NETEASE_ID, in Latin-1 or UTF-8.
+// readTXXX reads a user text frame: Cloudy keeps the song a file was
+// downloaded as in some, as CLOUDY_SOURCE and CLOUDY_TRACK_ID, and before
+// sources as NETEASE_ID.
 func readTXXX(b []byte, s *Song) {
-	if len(b) < 2 || b[0] != 0 && b[0] != 3 {
+	if len(b) < 2 {
 		return
 	}
-	desc, value, ok := bytes.Cut(b[1:], []byte{0})
-	if !ok || string(desc) != "NETEASE_ID" {
+	value, ok := cutDescription(b[1:], b[0])
+	if !ok {
 		return
 	}
-	s.NeteaseID, _ = strconv.ParseInt(strings.TrimSpace(strings.TrimRight(string(value), "\x00")), 10, 64)
+	desc := id3Text(b[:len(b)-len(value)])
+	s.text(desc, id3Text(append([]byte{b[0]}, value...)))
 }

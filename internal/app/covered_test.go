@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The page under Now Playing is not built while Now Playing covers it, and
@@ -15,34 +15,38 @@ import (
 func TestCoveredPageKeepsItsPlace(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	tracks := make([]netease.Track, 200)
+	tracks := make([]music.Track, 200)
 	for i := range tracks {
-		tracks[i] = netease.Track{ID: int64(i + 1), Name: fmt.Sprintf("曲目%d", i+1)}
+		tracks[i] = namedSong(int64(i+1), fmt.Sprintf("曲目%d", i+1))
 	}
-	a.playlists[42] = &netease.Playlist{ID: 42, Name: "飙升榜", Tracks: tracks}
+	a.playlists[neteaseRef(42)] = new(fixtureList(music.Playlist{ID: "42", Name: "飙升榜", Tracks: tracks}))
 	for i := range 40 {
-		a.charts = append(a.charts, netease.Playlist{ID: int64(100 + i), Name: fmt.Sprintf("榜单%d", i+1)})
+		a.charts = append(a.charts, music.Playlist{ID: fmt.Sprint(100 + i), Name: fmt.Sprintf("榜单%d", i+1)})
 	}
-	a.pl.Cue([]netease.Track{{ID: 9999, Name: "一张相片"}})
+	a.pl.Cue([]music.Track{namedSong(9999, "一张相片")})
 	tt := ui.NewTester(a.view, 1200, 800)
 
-	for _, r := range []route{{page: pagePlaylist, id: 42}, {page: pageCharts}} {
+	for _, r := range []route{{page: pagePlaylist, ref: neteaseRef(42)}, {page: pageCharts}} {
 		a.open(r)
+		a.redraw()
 		tt.Frame()
-		tt.Wheel(700, 400, 0, 2400)
+		tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2400)
 		tt.Advance(time.Second)
 		tt.Frame()
 		before := shown(tt)
 
 		a.nowPlaying = true
+		a.redraw()
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.HasText("为你推荐") {
-			t.Errorf("%+v: the sidebar is built under Now Playing", r)
+		// The page is kept, not painted.
+		if !a.npCovers() {
+			t.Errorf("%+v: the page is painted under Now Playing", r)
 		}
 
 		a.nowPlaying = false
+		a.redraw()
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -69,7 +73,8 @@ func shown(tt *ui.Tester) string {
 // firstShown returns what a's page shows unscrolled.
 func firstShown(a *app) string {
 	b := *a
-	b.trackList, b.pageScroll = ui.ListState{}, ui.ScrollState{}
+	b.trackList, b.pageScroll = trackListAt{}, ui.NewScrollState()
+	b.live = nil // a window of its own
 	tt := ui.NewTester(b.view, 1200, 800)
 	tt.Frame()
 	return shown(tt)

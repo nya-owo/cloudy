@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"netease-music-mygo/internal/onnx"
+	"github.com/nya-owo/cloudy/internal/onnx"
 )
 
 // readWav reads a 16-bit or float PCM WAV, as interleaved samples.

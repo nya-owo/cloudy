@@ -1,6 +1,7 @@
 /build/
 /.mygo/
 mygo_windows_*.syso
-/netease-music-mygo
+/cloudy
+/cloudy.exe
 /node_modules/
 .DS_Store

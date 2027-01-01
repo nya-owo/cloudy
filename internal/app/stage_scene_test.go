@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/scene"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/scene"
 )
 
 // A song is cut into sections end to end, each opening on a shot of no
@@ -99,17 +100,32 @@ func TestSceneSameFrame(t *testing.T) {
 	}
 	var sp sceneSprites
 	at, group, still, off := 0.0, 0, false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Draw(func(p *ui.Painter, r ui.Rect) {
+	var box ui.Element
+	draws := 0
+	tt := ui.NewTester(func() {
+		box = ui.Box()
+		box.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).Draw(func(p *ui.Painter, r ui.Rect) {
 			plan.size(float64(r.W), float64(r.H), "", 1)
 			g := &sceneG{p: p, W: float64(r.W), H: float64(r.H), a: 1, t: at, still: still, off: off,
-				plan: plan, group: group, from: group, lyricA: 1, pal: scenePalette(ui.RGB(90, 140, 220)), art: &artwork{}, sp: &sp, beat: 1}
+				plan: plan, group: group, from: group, lyricA: 1, pal: scenePalette(mygostyle.RGB(90, 140, 220)), art: &artwork{}, sp: &sp, beat: 1}
+			draws++
 			g.frame()
 		})
 	}, 480, 320)
 	frame := func(t float64) *image.RGBA {
 		at = t
+		// What it draws from is plain variables: have it drawn again.
+		drawn := draws
+		box.Repaint()
 		tt.Frame()
+		if draws == drawn {
+			panic("the stage was not drawn again")
+		}
+		// Text whose scale changed since the last frame settles on the
+		// pixels over the next few.
+		for range 8 {
+			tt.Frame()
+		}
 		im := *tt.Image()
 		im.Pix = bytes.Clone(im.Pix)
 		return &im
@@ -151,7 +167,8 @@ func TestSceneMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.settings.StageStyle = "scene"
-	a.more.wiki = wikiState{track: 7} // none to fetch
+	a.more.wiki = wikiState{track: neteaseRef(7)} // none to fetch
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -162,7 +179,7 @@ func TestSceneMenu(t *testing.T) {
 	if err := chooseItem(tt, "这首用", "复古纸感"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Texts())
 	}
-	if g, ok := a.settings.SceneSong[7]; !ok || g != 1 {
+	if g, ok := a.settings.SceneSong[neteaseRef(7)]; !ok || g != 1 {
 		t.Errorf("chose 复古纸感 for the song: %v", a.settings.SceneSong)
 	}
 	tr := a.pl.Current()
@@ -178,7 +195,7 @@ func TestSceneMenu(t *testing.T) {
 	if err := chooseItem(tt, "这首用", auto); err != nil {
 		t.Fatalf("%v; no 自动 in %q", err, tt.Texts())
 	}
-	if _, ok := a.settings.SceneSong[7]; ok {
+	if _, ok := a.settings.SceneSong[neteaseRef(7)]; ok {
 		t.Errorf("chose 自动: the song keeps %v", a.settings.SceneSong)
 	}
 }
@@ -194,7 +211,7 @@ func TestSceneOpenGroups(t *testing.T) {
 		}
 	}
 	a, _, _ := playingApp()
-	a.settings.SceneSong = map[int64]int{7: 0}
+	a.settings.SceneSong = savedMap[int]{neteaseRef(7): 0}
 	if g, ok := a.sceneOwnGroup(a.pl.Current()); ok {
 		t.Errorf("安静 saved for the song while closed: its own group is %d", g)
 	}
@@ -215,14 +232,16 @@ func BenchmarkSceneFrame(b *testing.B) {
 			a, tt, _ := playingApp()
 			a.nowPlaying, a.npPane = true, paneStage
 			a.settings.StageStyle = style
-			a.more.wiki = wikiState{track: 7} // none to fetch
+			a.more.wiki = wikiState{track: neteaseRef(7)} // none to fetch
 			a.pl.Seek(12 * time.Second)
+			a.redraw()
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame()
 			b.ResetTimer()
 			for i := range b.N {
 				a.pl.Seek(12*time.Second + time.Duration(i%60)*50*time.Millisecond)
+				a.redraw()
 				tt.Frame()
 			}
 		})
@@ -248,21 +267,30 @@ func TestSceneEdges(t *testing.T) {
 		}
 		var sp sceneSprites
 		at := 0.0
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+		var box ui.Element
+		draws := 0
+		tt := ui.NewTester(func() {
+			box = ui.Box()
+			box.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Bottom(0)).Draw(func(pt *ui.Painter, r ui.Rect) {
 				p.size(float64(r.W), float64(r.H), "", 1)
 				g := &sceneG{p: pt, W: float64(r.W), H: float64(r.H), a: 1, t: at, plan: p, lyricA: 1,
-					pal: scenePalette(ui.RGB(200, 80, 90)), art: &artwork{}, sp: &sp, beat: 1}
+					pal: scenePalette(mygostyle.RGB(200, 80, 90)), art: &artwork{}, sp: &sp, beat: 1}
+				draws++
 				g.frame()
 			})
 		}, 240, 160)
 		for _, at = range []float64{0, 0.5, 1, 1.5, 1.99, 2} {
+			drawn := draws
+			box.Repaint()
 			tt.Frame()
+			if draws == drawn {
+				t.Fatalf("%.2f s was not drawn", at)
+			}
 		}
 	}
 	a, _, _ := playingApp()
-	a.settings.SceneSong = map[int64]int{7: 4}
-	a.settings.SceneArtist = map[int64]int{}
+	a.settings.SceneSong = savedMap[int]{neteaseRef(7): 4}
+	a.settings.SceneArtist = savedMap[int]{}
 	if g, ok := a.sceneOwnGroup(a.pl.Current()); ok {
 		t.Errorf("group 4 saved for the song: its own group is %d", g)
 	}

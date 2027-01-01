@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // editTestApp is signed in, with liked songs, two playlists of their own
@@ -18,18 +18,18 @@ import (
 func editTestApp() *app {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.profile = &netease.Profile{UserID: 1, Nickname: "小明"}
-	a.mine = []netease.Playlist{
-		{ID: 5, Name: "小明喜欢的音乐", SpecialType: 5},
-		{ID: 10, Name: "通勤"},
-		{ID: 11, Name: "睡前"},
+	a.profile = &music.Account{ID: "1", Name: "小明"}
+	a.mine = []music.Playlist{
+		fixtureList(music.Playlist{ID: "5", Name: "小明喜欢的音乐", Fixed: true}),
+		fixtureList(music.Playlist{ID: "10", Name: "通勤"}),
+		fixtureList(music.Playlist{ID: "11", Name: "睡前"}),
 	}
-	a.saved = []netease.Playlist{{ID: 20, Name: "飙升榜"}}
-	a.playlists[10] = &netease.Playlist{ID: 10, Name: "通勤", Tracks: []netease.Track{
-		{ID: 1, Name: "一张相片", Artists: []netease.Artist{{Name: "林宥嘉"}}, Duration: 200000},
-		{ID: 2, Name: "宝船", Artists: []netease.Artist{{Name: "DOUDOU"}}, Duration: 200000},
-	}}
-	a.route = route{page: pagePlaylist, id: 10}
+	a.saved = []music.Playlist{fixtureList(music.Playlist{ID: "20", Name: "飙升榜"})}
+	a.playlists[neteaseRef(10)] = new(fixtureList(music.Playlist{ID: "10", Name: "通勤", Tracks: []music.Track{
+		fixtureTrack(1, music.Track{Name: "一张相片", Artists: []music.Artist{{Name: "林宥嘉"}}, Duration: 200000}),
+		fixtureTrack(2, music.Track{Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}}, Duration: 200000}),
+	}}))
+	a.route = route{page: pagePlaylist, ref: neteaseRef(10)}
 	return a
 }
 
@@ -39,8 +39,8 @@ func editTestApp() *app {
 func TestAddSongToPlaylist(t *testing.T) {
 	type add struct{ pid, song int64 }
 	calls := make(chan add, 1)
-	addToPlaylist = func(pid int64, songs ...int64) error { calls <- add{pid, songs[0]}; return nil }
-	defer func() { addToPlaylist = netease.AddToPlaylist }()
+	addToPlaylist = numEdit(func(pid int64, songs ...int64) error { calls <- add{pid, songs[0]}; return nil })
+	defer func() { addToPlaylist = addSourceTracks }()
 
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -80,10 +80,10 @@ func TestAddSongToPlaylist(t *testing.T) {
 func TestAddSongToSameNamePlaylists(t *testing.T) {
 	for _, second := range []bool{false, true} {
 		calls := make(chan int64, 2)
-		addToPlaylist = func(pid int64, songs ...int64) error { calls <- pid; return nil }
+		addToPlaylist = numEdit(func(pid int64, songs ...int64) error { calls <- pid; return nil })
 
 		a := editTestApp()
-		a.mine = append(a.mine, netease.Playlist{ID: 12, Name: "睡前"})
+		a.mine = append(a.mine, music.Playlist{ID: "12", Name: "睡前"})
 		a.mineCollapsed = true // the sidebar names them too: only the menu's here
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
@@ -104,7 +104,7 @@ func TestAddSongToSameNamePlaylists(t *testing.T) {
 			// The next row: rows are 38 high, a gap of 1 between them.
 			want, y = 12, y+39
 		}
-		tt.ClickAt(r.X+r.W/2, y)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: y})
 		tt.Frame()
 		select {
 		case got := <-calls:
@@ -118,7 +118,7 @@ func TestAddSongToSameNamePlaylists(t *testing.T) {
 			t.Errorf("second %v: one click added the song twice", second)
 		}
 	}
-	addToPlaylist = netease.AddToPlaylist
+	addToPlaylist = addSourceTracks
 }
 
 // Rows of one label in any menu are rows of their own.
@@ -132,12 +132,13 @@ func TestMenuRowsOfOneLabel(t *testing.T) {
 		{label: "同名", do: func() { chose = append(chose, 1) }},
 		{label: "同名", do: func() { chose = append(chose, 2) }},
 	}}, nil)
+	a.redraw()
 	settle(tt) // it panicked here, two keys one
 	r, ok := tt.Find("同名")
 	if !ok {
 		t.Fatalf("no row in %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2+39)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2 + 39})
 	tt.Frame()
 	if len(chose) != 1 || chose[0] != 2 {
 		t.Errorf("chose %v, want the second row", chose)
@@ -149,12 +150,12 @@ func TestMenuRowsOfOneLabel(t *testing.T) {
 func TestRemoveSongFromPlaylist(t *testing.T) {
 	type del struct{ pid, song int64 }
 	calls := make(chan del, 1)
-	removeFromPlaylist = func(pid int64, songs ...int64) error { calls <- del{pid, songs[0]}; return nil }
-	defer func() { removeFromPlaylist = netease.RemoveFromPlaylist }()
+	removeFromPlaylist = numEdit(func(pid int64, songs ...int64) error { calls <- del{pid, songs[0]}; return nil })
+	defer func() { removeFromPlaylist = removeSourceTracks }()
 
 	a := editTestApp()
 	// Playing the id: the queue keeps the song.
-	a.pl.Cue(a.playlists[10].Tracks)
+	a.pl.Cue(a.playlists[neteaseRef(10)].Tracks)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
@@ -163,14 +164,14 @@ func TestRemoveSongFromPlaylist(t *testing.T) {
 	if err := chooseItem(tt, "从歌单中移除"); err != nil {
 		t.Fatalf("%v; the menu shows %q", err, tt.Texts())
 	}
-	tt.Frame()
+	settle(tt) // the menu that goes still names the song
 	if got := <-calls; got != (del{10, 2}) {
 		t.Errorf("removed %+v, want song 2 from playlist 10", got)
 	}
 	if _, ok := tt.Find("宝船"); ok {
 		t.Error("the song's row is still listed")
 	}
-	if q := a.pl.Queue(); len(q) != 2 || q[1].ID != 2 {
+	if q := a.pl.Queue(); len(q) != 2 || q[1].ID != "2" {
 		t.Errorf("removing the song changed the queue playing: %v", q)
 	}
 }
@@ -178,8 +179,8 @@ func TestRemoveSongFromPlaylist(t *testing.T) {
 // A playlist the listener saved, not made, offers no removing.
 func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 	a := editTestApp()
-	a.playlists[20] = &netease.Playlist{ID: 20, Name: "飙升榜", Tracks: a.playlists[10].Tracks}
-	a.route = route{page: pagePlaylist, id: 20}
+	a.playlists[neteaseRef(20)] = &music.Playlist{ID: "20", Name: "飙升榜", Tracks: a.playlists[neteaseRef(10)].Tracks}
+	a.route = route{page: pagePlaylist, ref: neteaseRef(20)}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
@@ -194,11 +195,11 @@ func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 // named.
 func TestCreatePlaylist(t *testing.T) {
 	names := make(chan string, 1)
-	createPlaylist = func(name string) (*netease.Playlist, error) {
+	createPlaylist = numCreate(func(name string) (*music.Playlist, error) {
 		names <- name
-		return &netease.Playlist{ID: 12, Name: name}, nil
-	}
-	defer func() { createPlaylist = netease.CreatePlaylist }()
+		return new(fixtureList(music.Playlist{ID: "12", Name: name})), nil
+	})
+	defer func() { createPlaylist = createAccountPlaylist }()
 
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -229,7 +230,7 @@ func TestCreatePlaylistForSong(t *testing.T) {
 		t.Fatalf("%v; the menu shows %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != 2 {
+	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != "2" {
 		t.Fatalf("the dialog is %+v, want it open to add song 2", a.naming)
 	}
 }
@@ -242,8 +243,8 @@ func TestRenamePlaylist(t *testing.T) {
 		name string
 	}
 	calls := make(chan rename, 1)
-	renamePlaylist = func(id int64, name string) error { calls <- rename{id, name}; return nil }
-	defer func() { renamePlaylist = netease.RenamePlaylist }()
+	renamePlaylist = numRename(func(id int64, name string) error { calls <- rename{id, name}; return nil })
+	defer func() { renamePlaylist = renameSourcePlaylist }()
 
 	a := editTestApp()
 	a.route = route{page: pageHome}
@@ -292,13 +293,13 @@ func TestNoRenamingLikedSongs(t *testing.T) {
 // and goes back to the page before, with no way forward to it.
 func TestDeletePlaylist(t *testing.T) {
 	ids := make(chan int64, 1)
-	deletePlaylist = func(id int64) error { ids <- id; return nil }
-	defer func() { deletePlaylist = netease.DeletePlaylist }()
+	deletePlaylist = numDelete(func(id int64) error { ids <- id; return nil })
+	defer func() { deletePlaylist = deleteSourcePlaylist }()
 
 	a := editTestApp()
 	a.homeLoading = true
 	a.route = route{page: pageCharts}
-	a.open(route{page: pagePlaylist, id: 10})
+	a.open(route{page: pagePlaylist, ref: neteaseRef(10)})
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("更多"); err != nil {
@@ -322,7 +323,7 @@ func TestDeletePlaylist(t *testing.T) {
 	if got := <-ids; got != 10 {
 		t.Errorf("deleted playlist %d, want 10", got)
 	}
-	if a.editable(10) != nil {
+	if a.editable(neteaseRef(10)) != nil {
 		t.Error("the sidebar still lists it")
 	}
 	if a.route.page != pageCharts || len(a.history) != 0 || len(a.forward) != 0 {
@@ -332,8 +333,8 @@ func TestDeletePlaylist(t *testing.T) {
 
 // Cancelling the confirmation deletes nothing.
 func TestCancelDeletingPlaylist(t *testing.T) {
-	deletePlaylist = func(int64) error { t.Error("deleted the playlist"); return nil }
-	defer func() { deletePlaylist = netease.DeletePlaylist }()
+	deletePlaylist = numDelete(func(int64) error { t.Error("deleted the playlist"); return nil })
+	defer func() { deletePlaylist = deleteSourcePlaylist }()
 
 	a := editTestApp()
 	a.route = route{page: pageHome}
@@ -353,7 +354,7 @@ func TestCancelDeletingPlaylist(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.editable(11) == nil {
+	if a.editable(neteaseRef(11)) == nil {
 		t.Error("the playlist left the sidebar")
 	}
 }
@@ -382,12 +383,36 @@ func TestPlaylistEditFrames(t *testing.T) {
 		tt.SetDark(dark)
 		save("playlist" + suffix)
 		a.newPlaylist(nil)
+		a.redraw()
 		save("create" + suffix)
+		a.newPlaylistOf(a.playlists[neteaseRef(10)].Tracks)
+		a.naming.name, a.naming.failed = "周末", "周末"
+		a.redraw()
+		save("create-songs" + suffix)
 		a.naming.open = false
-		a.startRename(a.editable(11))
+		for _, size := range []string{"", "large", "huge"} {
+			a.settings.SidebarSize = size
+			a.newPlaylistInSide()
+			a.redraw()
+			save("side" + size + suffix)
+			a.naming.name, a.naming.busy = "适合深夜一个人开车听的歌单", true
+			a.redraw()
+			save("side-busy" + size + suffix)
+			a.naming.busy, a.naming.failed = false, a.naming.name
+			a.redraw()
+			save("side-err" + size + suffix)
+			a.startRename(a.editable(neteaseRef(11)), true)
+			a.redraw()
+			save("side-rename" + size + suffix)
+			a.naming.shut()
+		}
+		a.settings.SidebarSize = ""
+		a.startRename(a.editable(neteaseRef(11)), false)
+		a.redraw()
 		save("rename" + suffix)
 		a.naming.open = false
-		a.confirmDelete(a.editable(11))
+		a.confirmDelete(a.editable(neteaseRef(11)))
+		a.redraw()
 		save("delete" + suffix)
 		a.deleting.open = false
 	}
@@ -399,10 +424,10 @@ func TestPlaylistEditFrames(t *testing.T) {
 // open; 清空待播 empties the whole queue, the song playing too.
 func TestQueueAddPlaylistAndClear(t *testing.T) {
 	a := editTestApp()
-	a.playlists[11] = &netease.Playlist{ID: 11, Name: "睡前", Tracks: []netease.Track{
-		{ID: 7, Name: "晚安", Duration: 200000}, {ID: 8, Name: "月光", Duration: 200000},
-	}}
-	a.pl.PlayQueue(a.playlists[10].Tracks, 0)
+	a.playlists[neteaseRef(11)] = new(fixtureList(music.Playlist{ID: "11", Name: "睡前", Tracks: []music.Track{
+		fixtureTrack(7, music.Track{Name: "晚安", Duration: 200000}), fixtureTrack(8, music.Track{Name: "月光", Duration: 200000}),
+	}}))
+	a.pl.PlayQueue(a.playlists[neteaseRef(10)].Tracks, 0)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	if err := tt.Click("播放列表"); err != nil {
@@ -423,7 +448,7 @@ func TestQueueAddPlaylistAndClear(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	q := a.pl.Queue()
-	if len(q) != 4 || q[2].ID != 7 || q[3].ID != 8 || a.pl.Current().ID != 1 {
+	if len(q) != 4 || q[2].ID != "7" || q[3].ID != "8" || a.pl.Current().ID != "1" {
 		t.Fatalf("queue %d, playing %v", len(q), a.pl.Current())
 	}
 	if !a.more.queue.open || a.queueAdding {
@@ -457,7 +482,7 @@ func TestQueueEmptyPlaysAPlaylist(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if cur := a.pl.Current(); cur == nil || cur.ID != 1 || len(a.pl.Queue()) != 2 {
+	if cur := a.pl.Current(); cur == nil || cur.ID != "1" || len(a.pl.Queue()) != 2 {
 		t.Fatalf("playing %v of %d", cur, len(a.pl.Queue()))
 	}
 }
@@ -466,9 +491,9 @@ func TestQueueEmptyPlaysAPlaylist(t *testing.T) {
 // where it lands, and once the list under it scrolls (1.3.12).
 func TestSongMenuClosesOnRightClickAndScroll(t *testing.T) {
 	a := editTestApp()
-	pl := a.playlists[10]
+	pl := a.playlists[neteaseRef(10)]
 	for i := 0; i < 80; i++ {
-		pl.Tracks = append(pl.Tracks, netease.Track{ID: int64(100 + i), Name: fmt.Sprintf("填充%d", i), Duration: 200000})
+		pl.Tracks = append(pl.Tracks, fixtureTrack(int64(100+i), music.Track{Name: fmt.Sprintf("填充%d", i), Duration: 200000}))
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
@@ -492,6 +517,7 @@ func TestSongMenuClosesOnRightClickAndScroll(t *testing.T) {
 	if a.menu.open {
 		t.Fatal("a second right click opened another menu rather than close it")
 	}
+	a.menu.closedAt = time.Time{} // long since: a Tester's clock is not this one
 	if err := tt.RightClick("填充2"); err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +526,7 @@ func TestSongMenuClosesOnRightClickAndScroll(t *testing.T) {
 		t.Fatal("a right click after the menu closed did not open it again")
 	}
 	r, _ := tt.Find("填充3")
-	tt.Wheel(r.X+r.W/2, r.Y+r.H/2, 0, 240)
+	tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 240)
 	settle()
 	if a.menu.open {
 		t.Error("the menu stayed open as the list scrolled")

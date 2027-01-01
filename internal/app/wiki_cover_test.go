@@ -2,10 +2,13 @@ package app
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"netease-music-mygo/internal/netease"
+
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The wiki's song and playlist cards keep the one cover they asked for as
@@ -14,17 +17,21 @@ import (
 // blank meanwhile, so the covers flickered (#201).
 func TestWikiCardsKeepTheirCoverAcrossWidths(t *testing.T) {
 	a := newTestApp()
-	song := netease.WikiSong{ID: 1, Name: "相似", Artist: "某人", CoverURL: "http://127.0.0.1:9/song.jpg"}
-	list := netease.WikiPlaylist{ID: 2, Name: "歌单", CoverURL: "http://127.0.0.1:9/list.jpg"}
+	song := music.WikiSong{ID: "1", Name: "相似", Artist: "某人", ImageURL: "http://127.0.0.1:9/song.jpg"}
+	list := music.WikiPlaylist{ID: "2", Name: "歌单", ImageURL: "http://127.0.0.1:9/list.jpg"}
 	width := float32(120)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.pal = paletteFor(c.Theme())
-		ui.Row(c).Children(func() {
-			a.wikiSong(c.Key("song"), song, false, width)
-			a.wikiPlaylist(c.Key("list"), list, width)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.pal = paletteFor(ui.Untrack(ui.Current().Theme))
+		by(func() float32 { return width }, func(width float32) {
+			ui.Row().Children(func() {
+				a.wikiSong(song, just(false), width)
+				a.wikiPlaylist(list, width)
+			})
 		})
 	}, 640, 400)
 	for ; width <= 260; width += 7 {
+		a.redraw()
 		tt.Frame()
 	}
 	asked := map[string]bool{}
@@ -49,21 +56,24 @@ func TestWikiSimilarRowsStayWhole(t *testing.T) {
 
 func similarRowsStayWhole(t *testing.T, scale float32) {
 	a := newTestApp()
-	var songs []netease.WikiSong
+	var songs []music.WikiSong
 	for i := range 6 {
-		songs = append(songs, netease.WikiSong{ID: int64(i + 1), Name: fmt.Sprintf("相似 %d", i+1), Artist: "人"})
+		songs = append(songs, music.WikiSong{ID: strconv.Itoa(i + 1), Name: fmt.Sprintf("相似 %d", i+1), Artist: "人"})
 	}
 	pane := float32(300)
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.pal = paletteFor(c.Theme())
-		ui.Box(c).Width(pane).Height(900).Children(func() {
-			ui.Scroll(c.Key("wiki")).Grow(1).Padding(4, 8, 48, 0).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					_, cardW := wikiGrid(pane)
-					ui.Row(c.Key("similar")).Wrap().Gap(10).Padding(0, 12).Children(func() {
-						for _, s := range songs {
-							a.wikiSong(c.Key(s.ID), s, false, cardW)
-						}
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.pal = paletteFor(ui.Untrack(ui.Current().Theme))
+		by(func() float32 { return pane }, func(pane float32) {
+			ui.Box().Style(style.Width(pane), style.Height(900)).Children(func() {
+				ui.ScrollView().Style(style.Grow(1), style.Padding(4, 8, 48, 0)).Children(func() {
+					ui.Column().Style(style.Gap(2)).Children(func() {
+						_, cardW := wikiGrid(pane)
+						ui.Row().Style(style.Wrap(true), style.Gap(10), style.Padding(0, 12)).Children(func() {
+							for _, s := range songs {
+								a.wikiSong(s, just(false), cardW)
+							}
+						})
 					})
 				})
 			})
@@ -72,6 +82,7 @@ func similarRowsStayWhole(t *testing.T, scale float32) {
 	tt.SetScale(scale)
 	bad := 0
 	for pane = 300; pane < 1300; pane += 3.71 {
+		a.redraw()
 		tt.Frame()
 		cols, _ := wikiGrid(pane)
 		ys := map[float32]bool{}

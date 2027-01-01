@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 // mostOf is the color showing most of all in the box.
@@ -30,7 +32,7 @@ func mostOf(img *image.RGBA, box ui.Rect) color.RGBA {
 }
 
 // near reports whether the pixel is c, give or take a step of rounding.
-func near(px color.RGBA, c ui.Color) bool {
+func near(px color.RGBA, c s.Color) bool {
 	d := func(a, b uint8) bool { return int(a)-int(b) <= 1 && int(b)-int(a) <= 1 }
 	return d(px.R, c.R) && d(px.G, c.G) && d(px.B, c.B)
 }
@@ -57,12 +59,13 @@ func TestTheCommentsDrawerIsThePane(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	a.settings.GlassPanels, a.settings.LiquidGlass = false, false
 	a.settings.SidebarGlass, a.settings.MainGlass = false, false
-	a.comments = commentState{track: 2, loaded: true, total: 3}
+	a.comments = commentState{track: neteaseKey(2), loaded: true, total: 3}
 	a.npComments, a.npPane = true, paneLyrics
 	box := ui.Rect{X: 600, Y: 90, W: 230, H: 420} // in the drawer, past its head
 	tt.SetDark(true)
 	for _, accent := range []string{"", "#3D7BD9", "#E0A526"} {
 		a.settings.Accent = accent
+		a.redraw()
 		tt.Advance(400 * time.Millisecond)
 		tt.Frame()
 		if c := mostOf(tt.Image(), box); !near(c, a.pal.pane) {
@@ -77,15 +80,16 @@ func TestTheCommentsDrawerIsThePane(t *testing.T) {
 func TestFollowingTheCoverLeavesTheSurfaces(t *testing.T) {
 	a, tt, _ := coverApp(t)
 	url := "http://cover/2.jpg"
-	a.pl.Cue([]netease.Track{
-		{ID: 1, Name: "一"},
-		{ID: 2, Name: "二", Album: netease.Album{PicURL: url}},
+	a.pl.Cue([]music.Track{
+		namedSong(1, "一"),
+		fixtureTrack(2, music.Track{Name: "二", Album: music.Album{ImageURL: url}}),
 	})
 	a.pl.Next()
-	warm := ui.Hex("#E0A526")
-	a.art.add(netease.Sized(url, 600)+"#backdrop", &artwork{tint: warm})
+	warm := s.Hex("#E0A526")
+	a.art.add(picture.Sized(url, 600)+"#backdrop", &artwork{tint: warm})
 	a.settings.Accent, a.settings.AccentCover = "#3D7BD9", true
 	tt.SetDark(true)
+	a.redraw()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 

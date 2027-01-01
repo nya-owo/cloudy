@@ -12,8 +12,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 func playerBarLayoutApp() *app {
@@ -21,19 +21,18 @@ func playerBarLayoutApp() *app {
 	a.settings = defaultSettings()
 	a.dl.loaded = true
 	a.route = route{page: pageRecent}
-	song := netease.Track{ID: 7, Name: "Only Love", Artists: []netease.Artist{{Name: "Ben Howard"}},
-		Album: netease.Album{PicURL: "bar-cover"}, Duration: 249000}
-	a.pl.Cue([]netease.Track{song})
+	song := fixtureTrack(7, music.Track{Name: "Only Love", Artists: []music.Artist{{Name: "Ben Howard"}}, Album: music.Album{ImageURL: "bar-cover"}, Duration: 249000})
+	a.pl.Cue([]music.Track{song})
 	a.pl.Seek(84 * time.Second)
 	a.pl.SetLyrics(nil)
-	a.redCounts = map[int64]*redCountState{7: {known: true, value: netease.RedCount{Count: 230000, Description: "23w+"}}}
-	a.comments = commentState{track: 7, loaded: true, total: 9999}
+	a.redCounts = map[music.Ref]*redCountState{neteaseRef(7): {known: true, value: music.RedCount{Count: 230000, Description: "23w+"}}}
+	a.comments = commentState{track: neteaseKey(7), loaded: true, total: 9999}
 	a.art.add("bar-cover", &artwork{bmp: ui.NewBitmap(coverTestImage()), used: time.Now(), size: 1})
 	return a
 }
 
 func playerBarTester(a *app, width int) *ui.Tester {
-	tt := ui.NewTester(a.view, width, 780)
+	tt := ui.NewTester(a.view, float32(width), 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -68,8 +67,8 @@ func TestPlayerBarKeepsReadableCredits(t *testing.T) {
 			// Use a title and credits that cannot fit without truncation.
 			tr := *a.pl.Current()
 			tr.Name = strings.Repeat("那些你很冒险的梦 ", 5)
-			tr.Artists = []netease.Artist{{Name: strings.Repeat("林俊杰 JJ Lin ", 4)}}
-			a.pl.Cue([]netease.Track{tr})
+			tr.Artists = []music.Artist{{Name: strings.Repeat("林俊杰 JJ Lin ", 4)}}
+			a.pl.Cue([]music.Track{tr})
 			tt := playerBarTester(a, tc.width)
 			info := barElement(t, tt, "打开正在播放")
 			cover := barElement(t, tt, "播放栏封面")
@@ -93,7 +92,7 @@ func TestPlayerBarKeepsReadableCredits(t *testing.T) {
 				t.Fatalf("overlapping or clipped bar: info=%+v title=%+v heart=%+v comments=%+v prev=%+v play=%+v next=%+v progress=%+v more=%+v", info, title, heart, comments, prev, play, next, progress, more)
 			}
 			// The credits remain a useful target, not just painted text.
-			tt.ClickAt(title.X+title.W/2, title.Y+title.H/2)
+			tt.ClickAt(ui.Point{X: title.X + title.W/2, Y: title.Y + title.H/2})
 			if !a.nowPlaying {
 				t.Fatal("clicking the title did not open Now Playing")
 			}
@@ -106,26 +105,26 @@ func TestPlayerBarKeepsReadableCredits(t *testing.T) {
 func TestPlayerBarCompactCounts(t *testing.T) {
 	a := playerBarLayoutApp()
 	tt := playerBarTester(a, 1180)
-	if !tt.HasText("230000 人喜欢") || !tt.HasText("999+") {
+	if !tt.HasText("230000 人喜欢") || !tt.HasText("9999") {
 		t.Fatalf("wide bar lost counts: %q", tt.Texts())
 	}
-	tt.SetSize(880, 780)
+	tt.Resize(880, 780)
 	tt.Frame()
-	if tt.HasText("230000 人喜欢") || tt.HasText("999+") {
+	if tt.HasText("230000 人喜欢") || tt.HasText("9999") {
 		t.Fatal("narrow bar still spends space on badges")
 	}
 	for _, tip := range []struct{ button, text string }{{"喜欢", "230000 人喜欢"}, {"评论", "9999 条评论"}} {
 		r := barElement(t, tt, tip.button)
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(time.Second)
 		if !tt.HasText(tip.text) {
 			t.Fatalf("hovering %s did not reveal its count: %q", tip.button, tt.Texts())
 		}
 	}
-	tt.Move(800, 100)
-	tt.SetSize(1180, 780)
+	tt.MoveTo(ui.Point{X: 800, Y: 100})
+	tt.Resize(1180, 780)
 	tt.Frame()
-	if !tt.HasText("230000 人喜欢") || !tt.HasText("999+") {
+	if !tt.HasText("230000 人喜欢") || !tt.HasText("9999") {
 		t.Fatal("widening did not restore counts")
 	}
 }
@@ -138,7 +137,7 @@ func TestPlayerBarCentered(t *testing.T) {
 		tt := playerBarTester(a, width)
 		play := barElement(t, tt, "播放/暂停")
 		progress := barElement(t, tt, "播放进度")
-		bar := a.barBox
+		bar := a.barBox.Bounds()
 		if d := play.X + play.W/2 - (bar.X + bar.W/2); width >= 1440 && (d > 4 || d < -4) {
 			t.Fatalf("%d: play is %.1f off the bar's center (bar=%+v play=%+v)", width, d, bar, play)
 		}
@@ -153,8 +152,8 @@ func TestPlayerBarCentered(t *testing.T) {
 // the page.
 func TestPlayerBarCompactActions(t *testing.T) {
 	a := playerBarLayoutApp()
-	a.profile = &netease.Profile{UserID: 1}
-	a.mine = []netease.Playlist{{ID: 42, Name: "收藏测试"}}
+	a.profile = &music.Account{ID: "1"}
+	a.mine = []music.Playlist{fixtureList(music.Playlist{ID: "42", Name: "收藏测试"})}
 	tt := playerBarTester(a, 880)
 	if err := tt.Click("歌曲详情"); err != nil {
 		t.Fatal(err)
@@ -168,6 +167,7 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	// Let the menu's close guard expire on the test clock by reopening via
 	// a context-independent frame, rather than relying on a wall-clock wait.
 	a.menu.closedAt = time.Time{}
+	a.redraw()
 	if err := tt.Click("歌曲详情"); err != nil {
 		t.Fatal(err)
 	}
@@ -175,21 +175,22 @@ func TestPlayerBarCompactActions(t *testing.T) {
 	// scrolls to 添加到歌单, at its foot.
 	tt.Frame()
 	if r, ok := tt.Find("复制链接"); ok {
-		tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 600)
+		tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 600)
 		tt.Frame()
 	}
 	if err := chooseItem(tt, "添加到歌单", "新建歌单…"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != 7 {
+	if !a.naming.open || a.naming.add == nil || a.naming.add.ID != "7" {
 		t.Fatal("playlist action lost the current song")
 	}
 	a.naming.open = false
+	a.redraw()
 	tt.Frame()
 	if err := tt.Click("评论"); err != nil {
 		t.Fatal(err)
 	}
-	if a.nowPlaying || !a.songCommentsOut(7) {
+	if a.nowPlaying || !a.songCommentsOut(neteaseKey(7)) {
 		t.Fatal("comment button no longer opens comments over the page")
 	}
 }
@@ -249,7 +250,7 @@ func TestPlayerBarEvenSteps(t *testing.T) {
 				t.Fatalf("%d: %q still has its old size: %+v", width, name, r)
 			}
 		}
-		if !tt.HasText("999+") {
+		if !tt.HasText("9999") {
 			t.Fatalf("%d: roomy bar lost its comment count", width)
 		}
 	}

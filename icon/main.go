@@ -1,16 +1,16 @@
 // Command icon draws Cloudy's icons from the shape and colours in
 // internal/cloudmark (the C with a cloud in it, 2026-12-09):
 //
-//   - resources/icon.png, the icon of Windows, Linux and older macOS, on
-//     the 944 of 1024 macOS icons keep; resources/icon-dev.png, the warm
-//     one, for builds that are not the release;
+//   - resources/icon.png, the icon of Windows and Linux, on 944 of 1024; resources/icon-dev.png, the warm
+//     one, for builds that are not the release; resources/icon-mac.png, the
+//     release's on Apple's grid, which the macOS workflows build with;
 //   - icon/AppIcon.icon/Assets/cloudy.png, the art full bleed, for the Icon
 //     Composer document of macOS 26;
 //   - internal/app/brand: icon-<look>.png for every look the settings offer
-//     and the warm ones (the about card, the start, the window's icon);
-//   - internal/app/tray: the C alone, black and white for the notification
-//     area as the taskbar is light or dark, and black as the menu bar's
-//     template on macOS;
+//     and the warm ones (the about card, the start, the window's icon, the
+//     notification area's);
+//   - internal/app/tray: the C alone, black as the menu bar's template on
+//     macOS;
 //   - website/public: icon.png and favicon.png.
 //
 // Every size is the same drawing scaled: the small ones too (24 px looks
@@ -27,7 +27,7 @@ import (
 	"os"
 	"strconv"
 
-	"netease-music-mygo/internal/cloudmark"
+	"github.com/nya-owo/cloudy/internal/cloudmark"
 )
 
 func must(err error) {
@@ -111,6 +111,7 @@ func main() {
 	big := icon(cloudmark.Gradient, 1024, cloudmark.OnGrid(1024, 944), false)
 	save("resources/icon.png", big)
 	save("resources/icon-dev.png", icon(cloudmark.Test, 1024, cloudmark.OnGrid(1024, 944), false))
+	save("resources/icon-mac.png", icon(cloudmark.Gradient, 1024, cloudmark.OnGrid(1024, 824), false))
 	save("website/public/icon.png", big)
 	save("website/public/favicon.png", icon(cloudmark.Gradient, 128, cloudmark.OnGrid(128, 128), false))
 	bleed := 1024 / cloudmark.TileW
@@ -124,9 +125,6 @@ func main() {
 		save("internal/app/brand/icon-"+name+".png", icon(l, 512, cloudmark.OnGrid(512, 472), false))
 	}
 
-	black, white := color.NRGBA{0x1b, 0x1b, 0x1f, 255}, color.NRGBA{255, 255, 255, 255}
-	save("internal/app/tray/tray-light.png", glyph(64, 3, black))
-	save("internal/app/tray/tray-dark.png", glyph(64, 3, white))
 	save("internal/app/tray/tray-template.png", glyph(36, 2, color.NRGBA{0, 0, 0, 255}))
 
 }

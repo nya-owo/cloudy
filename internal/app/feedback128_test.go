@@ -11,8 +11,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Credits leave the lyrics shown once hidden, and come back when shown.
@@ -102,7 +102,7 @@ func TestNowPlayingWordsSwitch(t *testing.T) {
 func TestLoginDialogCookieFace(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.login = loginState{open: true, gen: 1}
+	a.login = loginState{open: true, gen: 1, pick: accountSource()}
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Advance(time.Second)
 	if err := tt.Click("没有手机 App？使用 Cookie 登录"); err != nil {
@@ -129,7 +129,7 @@ func TestLoginDialogCookieFace(t *testing.T) {
 func TestHotCommentsAllAlong(t *testing.T) {
 	a, tr, lines := quietApp(0)
 	if cm, _ := a.quietComment(&tr, lines, true, 22*time.Second); cm != nil {
-		t.Fatalf("quiet parts only, showed %q in the singing", cm.Content)
+		t.Fatalf("quiet parts only, showed %q in the singing", cm.Text)
 	}
 	a.settings.HotAll = true
 	cm, next := a.quietComment(&tr, lines, true, 22*time.Second)
@@ -148,7 +148,7 @@ func TestHotCommentsSettings(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.open, a.settingsView.tab = true, settingsLyrics
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := ui.NewTester(a.view, 1100, 1200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Advance(time.Second)
 	toggle := func(label, desc string) {
@@ -159,7 +159,7 @@ func TestHotCommentsSettings(t *testing.T) {
 		if !ok1 || !ok3 {
 			t.Fatalf("no %s control: %v %v", label, ok1, ok3)
 		}
-		tt.ClickAt(pane.X+pane.W-30-14-22, title.Y+title.H/2)
+		tt.ClickAt(ui.Point{X: pane.X + pane.W - 30 - 14 - 22, Y: title.Y + title.H/2})
 		tt.Advance(time.Second)
 	}
 	if !tt.HasText("热评模式") || tt.HasText("仅在间奏时显示热评") {
@@ -181,9 +181,9 @@ func TestHotCommentsSettings(t *testing.T) {
 func TestRadarSection(t *testing.T) {
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
-	a.recPlaylists[1] = netease.Playlist{ID: radars[0].id, Name: "私人雷达"}
-	a.radar.lists = map[int64]netease.Playlist{radars[0].id: {ID: radars[0].id, Name: "今天从《喵》听起|私人雷达"}}
+	a.profile = &music.Account{ID: "1", Name: "听众"}
+	a.recPlaylists[1] = music.Playlist{ID: radars[0].id, Name: "私人雷达"}
+	a.radar.lists = map[string]music.Playlist{radars[0].id: {ID: radars[0].id, Name: "今天从《喵》听起|私人雷达"}}
 	// The calendar's page of 私人雷达 names it too.
 	a.settings.DeckOff = []string{"radar"}
 	tt := ui.NewTester(a.view, 1200, 1500)
@@ -210,7 +210,7 @@ func TestRadarSection(t *testing.T) {
 	if err := tt.Click("时光雷达"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.page != pagePlaylist || a.route.id != 5320167908 {
+	if a.route.page != pagePlaylist || a.route.neteaseID() != 5320167908 {
 		t.Fatalf("route %+v", a.route)
 	}
 }
@@ -223,16 +223,16 @@ func TestRadarSection(t *testing.T) {
 func TestHomeCalendar(t *testing.T) {
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
+	a.profile = &music.Account{ID: "1", Name: "听众"}
 	// The two pages alone; TestCalendarBookmarks has all of them.
 	a.settings.DeckOff = []string{"fm", "radar", "week"}
-	var songs []netease.Track
+	var songs []music.Track
 	for i, name := range []string{"Best Part", "Location", "Japanese Denim", "第四首"} {
-		songs = append(songs, netease.Track{ID: int64(100 + i), Name: name, Duration: 200000, Artists: []netease.Artist{{Name: "歌手"}}, Album: netease.Album{PicURL: fmt.Sprintf("cover-%d", i+1)}})
+		songs = append(songs, fixtureTrack(int64(100+i), music.Track{Name: name, Duration: 200000, Artists: []music.Artist{{Name: "歌手"}}, Album: music.Album{ImageURL: fmt.Sprintf("cover-%d", i+1)}}))
 	}
-	a.style.songs = netease.StyleSongs{Songs: songs, Picked: netease.StyleCategory{ID: 1000, Tags: []netease.StyleTag{{ID: 1, Name: "R&B"}, {ID: 2, Name: "欧美流行"}}}}
+	a.style.songs = music.StyleSongs{Picked: music.StyleCategory{ID: "1000", Tags: []music.StyleTag{{ID: "1", Name: "R&B", Category: "0"}, {ID: "2", Name: "欧美流行", Category: "0"}}}, Tracks: songs}
 	a.style.loaded = true
-	a.style.cats = []netease.StyleCategory{{ID: 1000, Name: "曲风"}}
+	a.style.cats = []music.StyleCategory{{ID: "1000", Name: "曲风"}}
 	tt := ui.NewTester(a.view, 1700, 1100)
 	tt.Advance(time.Second)
 	dir := os.Getenv("NM_FRAMES")
@@ -251,13 +251,13 @@ func TestHomeCalendar(t *testing.T) {
 	if !ok {
 		t.Fatal("no strip to flip")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(400 * time.Millisecond)
 	shot("deck-lift")
 	if err := tt.Click("翻到风格推荐"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Advance(120 * time.Millisecond)
+	tt.Advance(80 * time.Millisecond)
 	shot("deck-flip-1")
 	if !a.deck.flipping || a.deck.front != deckStyle {
 		t.Fatalf("flipping %v, front %v", a.deck.flipping, a.deck.front)
@@ -272,7 +272,7 @@ func TestHomeCalendar(t *testing.T) {
 	if err := tt.Click("Location"); err != nil {
 		t.Fatal(err)
 	}
-	if cur := a.pl.Current(); cur == nil || cur.ID != 101 || len(a.pl.Queue()) != 4 {
+	if cur := a.pl.Current(); cur == nil || cur.ID != "101" || len(a.pl.Queue()) != 4 {
 		t.Fatalf("playing %v", cur)
 	}
 	if a.route.page == pageStyle {
@@ -282,14 +282,14 @@ func TestHomeCalendar(t *testing.T) {
 	// pointer is off the page, the page stays up, never falling back to
 	// start again; let go, it flips.
 	// The pointer leaves the strip first, which lifts the page while hovered.
-	tt.Move(5, 5)
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	tt.Advance(time.Second)
 	r, _ = tt.Find("R&B · 欧美流行")
 	x, y := r.X+400, r.Y+140
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	last := float32(0)
 	for i := 1; i <= 22; i++ {
-		tt.Move(x, y-float32(i)*14)
+		tt.MoveTo(ui.Point{X: x, Y: y - float32(i)*14})
 		tt.Advance(16 * time.Millisecond)
 		if i == 8 {
 			shot("deck-pull")
@@ -302,7 +302,7 @@ func TestHomeCalendar(t *testing.T) {
 	if last < 0.99 {
 		t.Fatalf("pulled to %v", last)
 	}
-	tt.Release(x, y-22*14)
+	tt.Release(ui.Point{X: x, Y: y - 22*14})
 	tt.Advance(1500 * time.Millisecond)
 	if a.deck.front != deckDaily || a.deck.flipping || a.route.page == pageStyle {
 		t.Fatalf("let go: front %v, flipping %v, page %v", a.deck.front, a.deck.flipping, a.route.page)
@@ -327,6 +327,7 @@ func TestHomeCalendar(t *testing.T) {
 	b.deck = deckState{front: deckStyle, chosen: true}
 	b.settings.DeckOff = a.settings.DeckOff
 	tt = ui.NewTester(b.view, 1200, 1100)
+	b.redraw()
 	tt.Advance(time.Second)
 	if err := tt.Click("R&B · 欧美流行"); err != nil {
 		t.Fatal(err)
@@ -335,13 +336,14 @@ func TestHomeCalendar(t *testing.T) {
 		t.Fatal("the page did not open the songs' page")
 	}
 
-	// Signed out there is one page, and nothing to flip.
+	// Signed out, as in 1.x: the source's daily songs show, the styles
+	// picked for an account don't.
 	o := newTestApp()
 	accentHome(o)
 	tt = ui.NewTester(o.view, 1200, 1100)
 	tt.Advance(time.Second)
-	if _, ok := tt.Find("翻到风格推荐"); ok || !tt.HasText("每日推荐") {
-		t.Fatal("want the daily card alone")
+	if _, ok := tt.Find("翻到风格推荐"); ok || !o.deckHas(deckDaily) {
+		t.Fatal("signed-out calendar differs from 1.x")
 	}
 }
 
@@ -350,13 +352,13 @@ func TestHomeCalendar(t *testing.T) {
 func TestCardPicksToggle(t *testing.T) {
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
-	var songs, day []netease.Track
+	a.profile = &music.Account{ID: "1", Name: "听众"}
+	var songs, day []music.Track
 	for i, name := range []string{"Best Part", "Location", "Japanese Denim", "第四首"} {
-		songs = append(songs, netease.Track{ID: int64(100 + i), Name: name, Duration: 200000, Artists: []netease.Artist{{Name: "歌手"}}})
-		day = append(day, netease.Track{ID: int64(200 + i), Name: "日" + name, Duration: 200000, Artists: []netease.Artist{{Name: "歌手"}}})
+		songs = append(songs, fixtureTrack(int64(100+i), music.Track{Name: name, Duration: 200000, Artists: []music.Artist{{Name: "歌手"}}}))
+		day = append(day, fixtureTrack(int64(200+i), music.Track{Name: "日" + name, Duration: 200000, Artists: []music.Artist{{Name: "歌手"}}}))
 	}
-	a.style.songs = netease.StyleSongs{Songs: songs, Picked: netease.StyleCategory{ID: 1000, Tags: []netease.StyleTag{{ID: 1, Name: "R&B"}}}}
+	a.style.songs = music.StyleSongs{Picked: music.StyleCategory{ID: "1000", Tags: []music.StyleTag{{ID: "1", Name: "R&B", Category: "0"}}}, Tracks: songs}
 	a.style.loaded = true
 	a.daily = day
 	a.settings.DeckOff = []string{"fm", "radar", "week"}
@@ -368,7 +370,7 @@ func TestCardPicksToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if cur := a.pl.Current(); cur == nil || cur.ID != id {
+		if cur := a.pl.Current(); cur == nil || trackNum(cur) != id {
 			t.Fatalf("%s: playing %v", name, cur)
 		}
 		was := a.pl.Playing()
@@ -380,7 +382,7 @@ func TestCardPicksToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if cur := a.pl.Current(); cur == nil || cur.ID != id || a.pl.Playing() == was {
+		if cur := a.pl.Current(); cur == nil || trackNum(cur) != id || a.pl.Playing() == was {
 			t.Fatalf("%s: clicked again, playing %v %v", name, cur, a.pl.Playing())
 		}
 	}
@@ -394,7 +396,7 @@ func TestCardPicksToggle(t *testing.T) {
 	toggle("", "Location", 101)
 	if dir := os.Getenv("NM_FRAMES"); dir != "" {
 		r, _ := tt.Find("R&B")
-		tt.Move(r.X+40, r.Y+60)
+		tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + 60})
 		tt.Advance(300 * time.Millisecond)
 		f, _ := os.Create(filepath.Join(dir, "picks.png"))
 		png.Encode(f, tt.Image())
@@ -404,17 +406,17 @@ func TestCardPicksToggle(t *testing.T) {
 
 // The calendar holds the FM, 私人雷达 and 听歌周报 too, a bookmark each at
 // its right: a bookmark flips the pages before its own by, one after the
-// other, to its page; the bookmark under them opens what the calendar
-// holds, where a page goes out of it, and its bookmark with it.
+// other, to its page; the settings' drawer says what the calendar holds,
+// where a page goes out of it, and its bookmark with it.
 func TestCalendarBookmarks(t *testing.T) {
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
-	var songs []netease.Track
+	a.profile = &music.Account{ID: "1", Name: "听众"}
+	var songs []music.Track
 	for i, name := range []string{"Best Part", "Location", "Japanese Denim"} {
-		songs = append(songs, netease.Track{ID: int64(100 + i), Name: name, Duration: 200000, Artists: []netease.Artist{{Name: "歌手"}}, Album: netease.Album{PicURL: fmt.Sprintf("cover-%d", i+1)}})
+		songs = append(songs, fixtureTrack(int64(100+i), music.Track{Name: name, Duration: 200000, Artists: []music.Artist{{Name: "歌手"}}, Album: music.Album{ImageURL: fmt.Sprintf("cover-%d", i+1)}}))
 	}
-	a.style.songs = netease.StyleSongs{Songs: songs, Picked: netease.StyleCategory{ID: 1000, Tags: []netease.StyleTag{{ID: 1, Name: "R&B"}}}}
+	a.style.songs = music.StyleSongs{Picked: music.StyleCategory{ID: "1000", Tags: []music.StyleTag{{ID: "1", Name: "R&B", Category: "0"}}}, Tracks: songs}
 	a.style.loaded = true
 	var plays []listenEntry
 	now := time.Now()
@@ -460,7 +462,7 @@ func TestCalendarBookmarks(t *testing.T) {
 	if err := tt.Click("播放 Location"); err != nil {
 		t.Fatal(err)
 	}
-	if cur := a.pl.Current(); cur == nil || cur.ID != 101 {
+	if cur := a.pl.Current(); cur == nil || cur.ID != "101" {
 		t.Fatalf("playing %v", cur)
 	}
 
@@ -473,11 +475,31 @@ func TestCalendarBookmarks(t *testing.T) {
 		t.Fatalf("front %v", a.deck.front)
 	}
 
-	if err := tt.Click("编辑台历"); err != nil {
+	// The settings say what it holds as the pointer rests on its name;
+	// their drawer changes it.
+	a.openSettings()
+	a.settingsView.query = "台历"
+	a.redraw()
+	tt.Frame()
+	tt.Advance(time.Second)
+	const summary = "5 页：日推 · 风格 · 雷达 · FM · 周报"
+	if tt.HasText(summary) || tt.HasText("最近 7 天听得最多的歌") {
+		t.Fatal("want the row's name alone")
+	}
+	name, ok := tt.Find("台历内容")
+	if !ok {
+		t.Fatal("no row of the calendar")
+	}
+	tt.MoveTo(name.Center())
+	tt.Advance(2 * time.Second)
+	if !tt.HasText(summary) {
+		t.Fatal("the pointer on its name does not say what it holds")
+	}
+	if err := tt.Click("管理台历内容"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	shot("tabs-edit")
+	shot("deck-settings")
 	if err := tt.Click("删除 私人 FM"); err != nil {
 		t.Fatal(err)
 	}
@@ -496,13 +518,13 @@ func TestCalendarBookmarks(t *testing.T) {
 		t.Fatal("no row to drag")
 	}
 	x, y := r.X+16, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 8; i++ {
-		tt.Move(x, y+float32(i)*7)
+		tt.MoveTo(ui.Point{X: x, Y: y + float32(i)*7})
 		tt.Advance(16 * time.Millisecond)
 	}
 	shot("deck-drag")
-	tt.Release(x, y+56)
+	tt.Release(ui.Point{X: x, Y: y + 56})
 	tt.Advance(time.Second)
 	if got := a.deckKept(); !slices.Equal(got, []deckPage{deckStyle, deckDaily, deckRadar, deckWeek}) {
 		t.Fatalf("kept %v", got)
@@ -515,20 +537,6 @@ func TestCalendarBookmarks(t *testing.T) {
 		t.Fatalf("kept %v", got)
 	}
 
-	// The settings name what it holds; their drawer changes it too.
-	a.deck.editing = false
-	a.openSettings()
-	a.settingsView.query = "台历"
-	tt.Frame()
-	tt.Advance(time.Second)
-	if !tt.HasText("5 页：风格 · 日推 · 雷达 · 周报 · FM") || tt.HasText("最近 7 天听得最多的歌") {
-		t.Fatal("want the summary alone")
-	}
-	if err := tt.Click("管理台历内容"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(time.Second)
-	shot("deck-settings")
 	if err := tt.Click("删除 听歌周报"); err != nil {
 		t.Fatal(err)
 	}
@@ -542,11 +550,11 @@ func TestCalendarBookmarks(t *testing.T) {
 func TestCalendarFMAndWeek(t *testing.T) {
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
+	a.profile = &music.Account{ID: "1", Name: "听众"}
 	var plays []listenEntry
 	now := time.Now()
 	for i, name := range []string{"FIRESTARTER", "Come Around Me", "Forever", "第四首"} {
-		tr := netease.Track{ID: int64(300 + i), Name: name, Duration: 180000, Artists: []netease.Artist{{Name: fmt.Sprint("歌手", i%2)}}, Album: netease.Album{PicURL: fmt.Sprintf("cover-%d", i)}}
+		tr := fixtureTrack(int64(300+i), music.Track{Name: name, Duration: 180000, Artists: []music.Artist{{Name: fmt.Sprint("歌手", i%2)}}, Album: music.Album{ImageURL: fmt.Sprintf("cover-%d", i)}})
 		// The first and third on a phone, the others here.
 		dev := ""
 		if i%2 == 0 {
@@ -605,9 +613,9 @@ func TestCalendarNarrowFrames(t *testing.T) {
 	}
 	a := newTestApp()
 	accentHome(a)
-	a.profile = &netease.Profile{UserID: 1, Nickname: "听众"}
-	songs := []netease.Track{{ID: 100, Name: "Best Part", Duration: 200000, Album: netease.Album{PicURL: "cover-1"}}}
-	a.style.songs = netease.StyleSongs{Songs: songs, Picked: netease.StyleCategory{ID: 1000, Tags: []netease.StyleTag{{ID: 1, Name: "R&B"}}}}
+	a.profile = &music.Account{ID: "1", Name: "听众"}
+	songs := []music.Track{fixtureTrack(100, music.Track{Name: "Best Part", Duration: 200000, Album: music.Album{ImageURL: "cover-1"}})}
+	a.style.songs = music.StyleSongs{Picked: music.StyleCategory{ID: "1000", Tags: []music.StyleTag{{ID: "1", Name: "R&B", Category: "0"}}}, Tracks: songs}
 	a.style.loaded = true
 	withPlays(a, playAt(songs[0], time.Now(), 200, ""))
 	for _, pg := range deckAll {

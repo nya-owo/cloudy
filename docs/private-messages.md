@@ -114,7 +114,7 @@ reject stale responses via account/epoch/request generations.
 
 ## State and privacy
 
-`internal/netease/private_messages.go` owns transport/parsing;
+The source's `music.Messages` (the NetEase plugin's) owns transport/parsing;
 `internal/app/private_messages.go` owns memory-only state;
 `internal/app/ui_private_messages.go` owns presentation. The backend factory can
 be replaced by tests. Blocking work runs in goroutines; results go through

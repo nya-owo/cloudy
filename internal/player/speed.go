@@ -3,12 +3,12 @@ package player
 import (
 	"time"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // speedOf is how fast t plays: an episode at PodcastSpeed, a song as it is.
-func (p *Player) speedOf(t *netease.Track) float64 {
-	if t == nil || t.ProgramID == 0 || p.PodcastSpeed <= 0 {
+func (p *Player) speedOf(t *music.Track) float64 {
+	if t == nil || !t.IsEpisode() || p.PodcastSpeed <= 0 {
 		return 1
 	}
 	return min(max(p.PodcastSpeed, 0.5), 3)
@@ -46,7 +46,10 @@ func (p *Player) SetPodcastSpeed(speed float64) {
 	p.stretcher.setSpeed(next)
 	p.curSpeed = next
 	// The seek applies the speed: frames of what plays count from the
-	// start at the speed now.
+	// start at the speed now, and there are as many more or fewer of them.
+	if n := p.layer.Len(); n >= 0 {
+		p.out.SetLength(int64(float64(n) / next))
+	}
 	p.out.Seek(p.heard(at))
 	p.sync()
 }

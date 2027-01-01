@@ -6,7 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 type waitingCaptionAudio struct {
@@ -25,7 +25,7 @@ func TestFixCaptionSeekOffUIThread(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := newTestApp()
 		closed := make(chan struct{})
-		a.transcribeAudio(7, time.Minute, 0, "unused", func(ctx context.Context) (player.Audio, error) {
+		a.transcribeAudio(neteaseRef(7), time.Minute, 0, "unused", func(ctx context.Context) (player.Audio, error) {
 			return &waitingCaptionAudio{ctx: ctx, closed: closed}, nil
 		})
 		synctest.Wait()

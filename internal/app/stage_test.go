@@ -7,8 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // The stage scales its motion only when full motion is on.
@@ -37,16 +37,18 @@ func TestStageAmp(t *testing.T) {
 // Choosing an intensity in any style saves it and checks it in the next menu.
 func TestStageIntensityMenu(t *testing.T) {
 	a := newTestApp()
-	a.pl.Cue([]netease.Track{{ID: 7}})
+	a.pl.Cue([]music.Track{fixtureSong(7)})
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { a.stageStyleButton(c) })
-		a.menuOverlay(c)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		ui.Row().Children(func() { a.stageStyleButton() })
+		a.menuOverlay()
 	}, 960, 640)
 	levels := []struct{ label, id string }{{"平静", "calm"}, {"混乱", "chaotic"}, {"标准", ""}}
 	wantChecked := "标准"
 	for i, style := range stageStyles {
 		a.settings.StageStyle = style.id
+		a.redraw()
 		settle(tt)
 		if err := tt.Click("律动效果"); err != nil {
 			t.Fatal(err)
@@ -83,6 +85,7 @@ func TestStageStyleMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.pl.Seek(2 * time.Second)
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -107,6 +110,7 @@ func TestStageSparksMenu(t *testing.T) {
 	a, tt, _ := playingApp()
 	a.nowPlaying, a.npPane = true, paneStage
 	a.settings.StageStyle = "tilt"
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -178,5 +182,34 @@ func TestTiltSplitsAtPunctuation(t *testing.T) {
 	}
 	if parts := splitParts(ws, units, 2); parts[0].to != 7 {
 		t.Errorf("split at %d, not after 星，", parts[0].to)
+	}
+}
+
+// Every style draws a line whatever time it starts at: below 0, as a plugin
+// or an edited file may say, and where a random number rounds up to 1.
+func TestStageAnyStart(t *testing.T) {
+	for ms := range 20 * 60 * 1000 {
+		if r := lineRandom(float64(ms), 200); r < 0 || r >= 1 {
+			t.Fatalf("lineRandom at %d ms = %v", ms, r)
+		}
+	}
+	for _, s := range stageStyles {
+		for _, start := range []time.Duration{-1700, -800, -400, 656084, 825730} {
+			a := newTestApp()
+			a.settings = defaultSettings()
+			a.settings.StageStyle = s.id
+			at := start * time.Millisecond
+			text := "I never show weakness first, 我从不主动示弱"
+			a.pl.Cue([]music.Track{fixtureTrack(7, music.Track{Name: "n", Duration: 1200000})})
+			a.pl.SetLyrics([]lyrics.Line{{At: at, End: at + 5*time.Second, Text: text, Words: lyrics.SpreadWords(text, at, at+5*time.Second)}})
+			a.nowPlaying, a.npPane = true, paneStage
+			tt := ui.NewTester(a.view, 1200, 800)
+			for _, into := range []time.Duration{2 * time.Second, 3 * time.Second} {
+				a.pl.Seek(max(at+into, 0))
+				a.redraw()
+				tt.Advance(16 * time.Millisecond)
+				tt.Frame()
+			}
+		}
 	}
 }

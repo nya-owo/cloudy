@@ -3,31 +3,41 @@ package app
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// deleteCloud deletes files from the cloud drive; tests replace it.
-var deleteCloud = netease.CloudDelete
+// deleteCloud deletes files, by their IDs, from the drive of the account's
+// source; tests replace it.
+var deleteCloud = func(ids []string) ([]string, error) {
+	cloud := accountExtensions().Cloud
+	if cloud == nil {
+		return nil, music.ErrUnsupported
+	}
+	ctx, cancel := sourceContext()
+	defer cancel()
+	return cloud.Delete(ctx, ids)
+}
 
 // cloudDelete is the dialog that asks before songs leave the cloud drive
 // for good (#75): from a song's menu on the drive's page, or its batch.
 type cloudDelete struct {
 	open   bool
-	tracks []netease.Track
+	tracks []music.Track
 	size   int64 // the bytes of their files
-	busy   bool  // NetEase is deleting them
+	busy   bool  // the source is deleting them
 }
 
 // confirmCloudDelete asks before the files of tracks, those of them in the
 // drive, are deleted from it.
-func (a *app) confirmCloudDelete(tracks []netease.Track) {
+func (a *app) confirmCloudDelete(tracks []music.Track) {
 	d := cloudDelete{open: true}
 	for _, tr := range tracks {
-		if id, size := a.cloud.drive.File(tr); id != 0 {
+		if f, ok := a.cloud.drive.File(tr); ok {
 			d.tracks = append(d.tracks, tr)
-			d.size += size
+			d.size += f.Size
 		}
 	}
 	if len(d.tracks) == 0 {
@@ -47,10 +57,10 @@ func (a *app) cloudDeleteConfirmed() {
 		return
 	}
 	drive := a.cloud.drive
-	ids := make([]int64, 0, len(d.tracks))
+	ids := make([]string, 0, len(d.tracks))
 	for _, tr := range d.tracks {
-		if id, _ := drive.File(tr); id != 0 {
-			ids = append(ids, id)
+		if f, ok := drive.File(tr); ok {
+			ids = append(ids, f.ID)
 		}
 	}
 	d.busy = true
@@ -88,11 +98,11 @@ func (a *app) cloudDeleteConfirmed() {
 	a.redraw()
 }
 
-func (a *app) cloudDeleteDialog(c *ui.Context) {
+func (a *app) cloudDeleteDialog() {
 	d := &a.cloud.deletion
-	a.dialog(c, "cloud-delete", 0.35, &d.open, func(panel ui.Element) {
+	a.dialog("cloud-delete", 0.35, &d.open, func(panel ui.Element) {
 		ink := a.inkOn(false)
-		panel.Width(420).TextColor(ink.text)
+		panel.Style(s.Width(420), s.TextColor(ink.text))
 		a.dialogPane(panel, 26, false)
 		panel.Children(func() {
 			body := fmt.Sprintf("确定从音乐云盘删除选中的 %d 首吗？", len(d.tracks))
@@ -104,22 +114,21 @@ func (a *app) cloudDeleteDialog(c *ui.Context) {
 				body += "，共 " + cloudBytes(d.size)
 			}
 			body += "。"
-			dialogHeader(c, ink, "从云盘删除", body, func() {
+			shut := func() {
 				if !d.busy {
 					d.open = false
 				}
-			})
-			dialogFooter(c, func() {
-				if settingButton(c.Key("cancel"), ink, "取消", nil, d.busy, false).Clicked() && !d.busy {
-					d.open = false
-				}
-				label := "删除"
-				if d.busy {
-					label = "正在删除…"
-				}
-				if dangerButton(c.Key("delete"), label, iconTrash, d.busy).Clicked() {
-					a.cloudDeleteConfirmed()
-				}
+			}
+			dialogHeader(ink, "从云盘删除", body, shut)
+			dialogFooter(func() {
+				by(func() bool { return d.busy }, func(busy bool) {
+					settingButton(ink, "取消", nil, busy, false).OnClick(shut)
+					label := "删除"
+					if busy {
+						label = "正在删除…"
+					}
+					dangerButton(label, iconTrash).Disabled(busy).OnClick(a.cloudDeleteConfirmed)
+				})
 			})
 		})
 	})

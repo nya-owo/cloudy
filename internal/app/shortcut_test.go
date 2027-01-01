@@ -1,8 +1,6 @@
 package app
 
 import (
-	"time"
-
 	"errors"
 	"fmt"
 	"image/png"
@@ -10,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,9 +29,9 @@ func TestShortcutFromEvent(t *testing.T) {
 		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Mods: ui.Ctrl}, "", false},
 		// The keypad's keys are their own (#93).
 		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.Key1, Mods: ui.Ctrl | ui.Alt}, "Ctrl+Alt+1", true},
-		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.Key1, Keypad: true, Mods: ui.Ctrl | ui.Alt}, "Ctrl+Alt+Num1", true},
-		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEqual, Keypad: true, Mods: ui.Ctrl}, "Ctrl+NumAdd", true},
-		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySlash, Keypad: true, Mods: ui.Alt}, "Alt+NumDiv", true},
+		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.Key1, Code: ui.CodeNumpad1, Mods: ui.Ctrl | ui.Alt}, "Ctrl+Alt+Num1", true},
+		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEqual, Code: ui.CodeNumpadAdd, Mods: ui.Ctrl}, "Ctrl+NumAdd", true},
+		{ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySlash, Code: ui.CodeNumpadDivide, Mods: ui.Alt}, "Alt+NumDiv", true},
 	}
 	for _, c := range cases {
 		got, ok := shortcutFromEvent(c.ev)
@@ -146,7 +146,7 @@ func TestShortcutRecordedInItsRow(t *testing.T) {
 	unregisterShortcut = func(string) {}
 	defer func() { registerShortcut, unregisterShortcut = oldRegister, oldUnregister }()
 	a.applyGlobalKeys()
-	a.openSettingsAt(settingsSystem)
+	a.openSettingsAt(settingsShortcuts)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if !tt.HasText("再听一遍") {
@@ -193,8 +193,8 @@ func TestShortcutRowsFrames(t *testing.T) {
 					a.keys.taken = map[string]bool{"volume-up": true, "volume-down": true, "show": true}
 					a.keys.holder = "另一个 Cloudy"
 				}
-				a.openSettingsAt(settingsSystem)
-				tt := ui.NewTester(a.view, size.w, size.h)
+				a.openSettingsAt(settingsShortcuts)
+				tt := ui.NewTester(a.view, float32(size.w), float32(size.h))
 				tt.SetDark(dark)
 				tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 				tt.Frame()
@@ -305,5 +305,55 @@ func TestKeyLabelKeypad(t *testing.T) {
 		if got := keyLabel(acc); got != want {
 			t.Errorf("keyLabel(%q) = %q, want %q", acc, got, want)
 		}
+	}
+}
+
+// While the listener types, Ctrl+← and Ctrl+→ are the text's: the menu's
+// items for them are off, and the others on, also after a recording.
+func TestTypingHasTheCaretKeys(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.GlobalKeys = false // none are asked of the system
+	next, like := &mygo.MenuItem{Label: "下一首", Accelerator: "CmdOrCtrl+Right"}, &mygo.MenuItem{Label: "喜欢", Accelerator: "CmdOrCtrl+D"}
+	a.keys.items = []*mygo.MenuItem{next, like}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	on := func(when string, nextOn, likeOn bool) {
+		t.Helper()
+		tt.Frame()
+		if next.IsEnabled() != nextOn || like.IsEnabled() != likeOn {
+			t.Errorf("%s: 下一首 %v, 喜欢 %v", when, next.IsEnabled(), like.IsEnabled())
+		}
+	}
+	on("at first", true, true)
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	on("in the search field", false, true)
+	a.pauseKeys(true)
+	on("recording a key", false, false)
+	a.pauseKeys(false)
+	on("after recording it", false, true)
+	tt.SetFocused(false)
+	a.redraw()
+	on("in another window", true, true)
+}
+
+// The window leaving ends a recording, and the global keys work again.
+func TestWindowLeavingEndsRecording(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.GlobalKeys = true
+	oldRegister, oldUnregister := registerShortcut, unregisterShortcut
+	held := map[string]bool{}
+	registerShortcut = func(acc string, fn func()) error { held[acc] = true; return nil }
+	unregisterShortcut = func(acc string) { delete(held, acc) }
+	defer func() { registerShortcut, unregisterShortcut = oldRegister, oldUnregister }()
+	a.applyGlobalKeys()
+	a.recordFor("prev")
+	a.pauseKeys(true)
+	a.endRecording()
+	if a.keys.setup.recording != "" || !held["Ctrl+Alt+Left"] {
+		t.Fatalf("still recording %q, held %v", a.keys.setup.recording, held)
 	}
 }

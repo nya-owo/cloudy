@@ -3,17 +3,16 @@ package player
 import (
 	"time"
 
-	"github.com/egoist/mygo/audio"
-
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/audio"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // These set a player up as it would be after loading, without loading
 // anything, for the tests of the views that show it.
 
 // Cue makes tracks the queue, in order, with the first current.
-func (p *Player) Cue(tracks []netease.Track) {
+func (p *Player) Cue(tracks []music.Track) {
 	p.queue = tracks
 	p.order = make([]int, len(tracks))
 	for i := range p.order {
@@ -42,4 +41,4 @@ func (p *Player) Attach(out *audio.Player) {
 }
 
 // SetStream makes st what the current track streams.
-func (p *Player) SetStream(st *netease.Stream) { p.info = st }
+func (p *Player) SetStream(st *Stream) { p.info = st }

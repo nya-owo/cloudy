@@ -96,7 +96,10 @@ func TestPageImageSettings(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.tab = settingsAppearance
-	tt := ui.NewTester(a.settingsBody, 640, 4000)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 640, 4000)
 	tt.Frame()
 	if !tt.HasText("自定义背景") || !tt.HasText("未使用") {
 		t.Fatal("no row for the background")
@@ -106,6 +109,7 @@ func TestPageImageSettings(t *testing.T) {
 	}
 	withPageImage(t, a, redPicture(t, 8, 8), false)
 	a.settings.PageImageLabel = "夕阳.jpg"
+	a.redraw()
 	tt.Frame()
 	for _, s := range []string{"夕阳.jpg", "图片显示程度", "模糊图片"} {
 		if !tt.HasText(s) {
@@ -121,6 +125,21 @@ func TestPageImageSettings(t *testing.T) {
 	}
 	if !a.pageGallery.open || !tt.HasText("添加图片") || !tt.HasText("不使用") {
 		t.Fatal("the gallery did not open")
+	}
+	// Opens inline downward right under the 自定义背景 row, matching 自定义材质.
+	a.redraw()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	row, ok := tt.Find("自定义背景")
+	if !ok {
+		t.Fatal("no 自定义背景 row")
+	}
+	add, ok := tt.Find("添加图片")
+	if !ok {
+		t.Fatal("no 添加图片 in the gallery")
+	}
+	if add.Y < row.Y+row.H {
+		t.Errorf("inline gallery opened at Y=%v above row bottom %v", add.Y, row.Y+row.H)
 	}
 	a.setPageImage("")
 	if a.settings.PageImage != "" || a.settings.PageImageLabel != "" || a.pageImg.bmp != nil {
@@ -148,7 +167,10 @@ func TestPageGallery(t *testing.T) {
 		t.Fatalf("added two: chose %q of %d", a.settings.PageImage, len(a.pageImages()))
 	}
 	a.pageGallery.open = true
-	tt := ui.NewTester(func(c *ui.Context) { a.pageGalleryPane(c, ui.Rect{}) }, 900, 700)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.pageGalleryPane(ui.Rect{})
+	}, 900, 700)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("背景：two.png"); err != nil {
@@ -163,7 +185,7 @@ func TestPageGallery(t *testing.T) {
 	if !ok {
 		t.Fatal("no card")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if err := tt.Click("删除 two.png"); err != nil {
 		t.Fatal(err)
@@ -185,6 +207,7 @@ func TestPageGallery(t *testing.T) {
 	}
 	// 不使用 chooses none.
 	a.choosePageImage(one.Path)
+	a.redraw()
 	tt.Frame()
 	if err := tt.Click("背景：不使用"); err != nil {
 		t.Fatal(err)
@@ -209,7 +232,7 @@ func TestPageImageFrames(t *testing.T) {
 		t.Skip("NM_FRAMES not set")
 	}
 	os.MkdirAll(dir, 0o755)
-	pic, _ := filepath.Abs(filepath.Join("..", "..", "docs", "media", "backdrops.jpg"))
+	pic, _ := filepath.Abs(filepath.Join("..", "..", "docs", "media", "desktop.jpg"))
 	for _, dark := range []bool{false, true} {
 		theme := "light"
 		if dark {
@@ -255,7 +278,10 @@ func TestPageImageSettingsFrames(t *testing.T) {
 		a.settingsView.tab = settingsAppearance
 		withPageImage(t, a, redPicture(t, 8, 8), false)
 		a.settings.PageImageLabel = "夕阳.jpg"
-		tt := ui.NewTester(a.settingsBody, 640, 1500)
+		tt := ui.NewTester(func() {
+			a.liveHere()
+			a.settingsBody()
+		}, 640, 1500)
 		tt.SetDark(dark)
 		tt.Frame()
 		tt.Frame()
@@ -284,6 +310,37 @@ func TestPageImageWaitsForTheWindow(t *testing.T) {
 	}
 }
 
+// Found by a search, 自定义背景 opens its pictures as it does on its page;
+// a search that finds only the rows after it leaves them out, open or not.
+func TestPageGalleryOpensInASearch(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settingsView.query = "自定义背景"
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 900, 900)
+	tt.Frame()
+	if err := tt.Click("自定义背景"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("添加图片") {
+		t.Error("searched for, the row opened nothing")
+	}
+	a.settingsView.query = "模糊图片"
+	a.redraw()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("模糊图片") {
+		t.Fatal("模糊图片 not found")
+	}
+	if tt.HasText("添加图片") {
+		t.Error("the pictures show without their row")
+	}
+}
+
 // With NM_FRAMES set, saves the gallery open over the settings, light and
 // dark, with pictures of the repository's own, the second chosen.
 func TestPageGalleryFrames(t *testing.T) {
@@ -293,7 +350,7 @@ func TestPageGalleryFrames(t *testing.T) {
 	}
 	os.MkdirAll(dir, 0o755)
 	var items []pageImageItem
-	for _, name := range []string{"backdrops.jpg", "cover-colors.jpg", "settings.jpg"} {
+	for _, name := range []string{"desktop.jpg", "settings.jpg", "desktop.jpg"} {
 		p, _ := filepath.Abs(filepath.Join("..", "..", "docs", "media", name))
 		items = append(items, pageImageItem{Path: p, Label: name})
 	}
@@ -308,10 +365,12 @@ func TestPageGalleryFrames(t *testing.T) {
 			a.pageGallery.thumbs[it.Path] = readPageThumb(it.Path)
 		}
 		a.pageGallery.open = true
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			a.liveHere()
+			c := ui.Current()
 			a.pal = paletteFor(c.Theme())
-			a.settingsBody(c)
-		}, 900, 760)
+			a.settingsBody()
+		}, 900, 1280)
 		tt.SetDark(dark)
 		for range 5 {
 			tt.Frame()
@@ -333,7 +392,10 @@ func TestPageGalleryRowToggles(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.settingsView.tab = settingsAppearance
-	tt := ui.NewTester(a.settingsBody, 900, 1400)
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.settingsBody()
+	}, 900, 1900)
 	tt.Frame()
 	r, ok := tt.Find("自定义背景")
 	if !ok {
@@ -341,10 +403,10 @@ func TestPageGalleryRowToggles(t *testing.T) {
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	click := func() {
-		tt.Press(x, y)
+		tt.Press(ui.Point{X: x, Y: y}, 0)
 		tt.Frame()
 		tt.Advance(60 * time.Millisecond)
-		tt.Release(x, y)
+		tt.Release(ui.Point{X: x, Y: y})
 		for range 4 {
 			tt.Frame()
 			tt.Advance(100 * time.Millisecond)

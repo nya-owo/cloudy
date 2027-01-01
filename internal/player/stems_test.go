@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 // pcmDecoder plays pcm, two channels interleaved, at rate.

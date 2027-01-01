@@ -12,7 +12,7 @@ import (
 	"slices"
 	"testing"
 
-	"netease-music-mygo/internal/onnx"
+	"github.com/nya-owo/cloudy/internal/onnx"
 )
 
 // clicks is seconds of a click track at bpm, at BeatRate: a short burst of

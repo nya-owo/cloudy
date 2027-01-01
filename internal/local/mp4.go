@@ -10,10 +10,11 @@ import (
 // Playable reports whether a file with extension ext (".mp3") is one the
 // player plays: MP3 and FLAC, and since 1.3.3 AAC (in an M4A or bare, and
 // ALAC in an M4A, which Windows decodes) and DSD (DSF and DSDIFF), and
-// WAV (#54), and since 1.3.10 AIFF and WMA, which Windows decodes (#65).
+// WAV (#54), and since 1.3.10 AIFF and WMA, which Windows decodes (#65),
+// and Ogg Vorbis (#668).
 func Playable(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".dsf", ".dff", ".aif", ".aiff", ".aifc", ".wma":
+	case ".mp3", ".flac", ".wav", ".m4a", ".m4b", ".aac", ".dsf", ".dff", ".aif", ".aiff", ".aifc", ".wma", ".ogg", ".oga":
 		return true
 	}
 	return false
@@ -44,7 +45,7 @@ func mp4Atoms(r io.ReaderAt, off, end int64) []mp4Atom {
 			}
 			size, head = int64(binary.BigEndian.Uint64(h[8:16])), 16
 		}
-		if size < head || off+size > end {
+		if size < head || size > end-off {
 			break
 		}
 		out = append(out, mp4Atom{typ: string(h[4:8]), body: off + head, size: size - head})
@@ -223,9 +224,12 @@ func readDFF(r io.ReaderAt, size int64, s *Song) {
 		}
 		id, n := string(ch[:4]), int64(binary.BigEndian.Uint64(ch[4:12]))
 		body := off + 12
+		if n < 0 {
+			break // more than a file can hold
+		}
 		switch id {
 		case "PROP":
-			for p := body + 4; p+12 <= body+n; {
+			for p, end := body+4, body+min(n, size-body); p+12 <= end; {
 				var sub [16]byte
 				if _, err := r.ReadAt(sub[:], p); err != nil {
 					break
@@ -237,10 +241,16 @@ func readDFF(r io.ReaderAt, size int64, s *Song) {
 				case "CHNL":
 					channels = int(binary.BigEndian.Uint16(sub[12:14]))
 				}
+				if sn < 0 || sn > end-p {
+					break
+				}
 				p += 12 + sn + sn&1
 			}
 		case "DSD ":
 			data = n
+		}
+		if n > size-body {
+			break
 		}
 		off = body + n + n&1
 	}

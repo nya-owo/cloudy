@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // With NM_SCENE=motion, the app goes through what moves, for the frame log
@@ -84,8 +84,8 @@ func motionScene(a *app) {
 		if want("lists") {
 			var lists []route
 			mygo.RunOnMain(func() {
-				for _, pl := range a.mine[:min(len(a.mine), 8)] {
-					lists = append(lists, route{page: pagePlaylist, id: pl.ID})
+				for i := range a.mine[:min(len(a.mine), 8)] {
+					lists = append(lists, route{page: pagePlaylist, ref: listRef(&a.mine[i])})
 				}
 			})
 			for _, r := range lists {

@@ -2,13 +2,17 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/egoist/mygo"
 
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/player"
+	"github.com/nya-owo/cloudy/internal/store"
 )
 
 // settings are the listener's choices, kept in settings.json in the user
@@ -36,6 +40,18 @@ type settings struct {
 	// Quality is the level of the streams: standard, higher, exhigh,
 	// lossless or hires.
 	Quality string `json:"quality"`
+	// SourceQuality is the level of each other source's songs, by the
+	// source's own name for it: Quality is the account source's.
+	SourceQuality map[string]string `json:"sourceQuality,omitempty"`
+	// SignInMethods is the way of signing in last picked at each source with
+	// several, by the source's ID.
+	SignInMethods map[string]string `json:"signInMethods,omitempty"`
+	// SourceStates are how each source plugin runs, by its ID: matching
+	// or off. One on has none (source_states.go).
+	SourceStates map[string]string `json:"sourceStates,omitempty"`
+	// MainSource is the ID of the source chosen as the main one, "" for
+	// NetEase's (main_source.go).
+	MainSource string `json:"mainSource,omitempty"`
 	// Appearance is light, dark, or system to follow the system.
 	Appearance string `json:"appearance"`
 	// Font is the font of the app's text (uiFonts): empty for the default.
@@ -62,7 +78,11 @@ type settings struct {
 	// TopVeil keeps a veil of the scroll edge over the top of a page with a
 	// cover at rest, for the window's own buttons to read over the cover's
 	// colors (#35, PR #40 by mengzi0771). Off, the top shows the cover clear.
-	TopVeil bool `json:"topVeil,omitempty"`
+	// TopVeilBlur switches the top veil from a background-colored fade to a
+	// progressive backdrop blur so it blends over cover-colored and glass
+	// backgrounds without showing a pale band.
+	TopVeil     bool `json:"topVeil,omitempty"`
+	TopVeilBlur bool `json:"topVeilBlur,omitempty"`
 	// NpGear is which of 播放页 and 歌词 Now Playing's gear opens at:
 	// "nowPlaying" or "lyrics", the one last looked at from there, or ""
 	// for the one of the tab showing (a viewer, 2026-12-10).
@@ -72,6 +92,11 @@ type settings struct {
 	NpLight bool `json:"npLight"`
 	// GlowLevel is how strong that glow is, from 0 to 1.
 	GlowLevel float64 `json:"glowLevel"`
+	// GlassLook is which liquid glass is drawn, wherever it is: an id of
+	// glassLooks.
+	GlassLook string `json:"glassLook"`
+	// GlassTunes is how the listener has set the looks out, by id.
+	GlassTunes map[string]*glassTune `json:"glassTunes,omitempty"`
 	// GlassClear is how clear the glass of the player bar is, from 0 to 1,
 	// and GlassBend how far it bends what shows through.
 	GlassClear float64 `json:"glassClear"`
@@ -163,6 +188,9 @@ type settings struct {
 	// GroupNoticed is set once the listener was told, at the first launch
 	// after an update, of the QQ group.
 	GroupNoticed bool `json:"groupNoticed,omitempty"`
+	// SourcesCalled is set once the board asked, at the first launch after
+	// an update, for help with sources.
+	SourcesCalled bool `json:"sourcesCalled,omitempty"`
 	// WallHall is the hall of the thanks wall the support page last showed;
 	// a later one, opened since, is shown arriving once.
 	WallHall int `json:"wallHall,omitempty"`
@@ -184,6 +212,12 @@ type settings struct {
 	// LyricBlur blurs the lines of Now Playing's lyrics other than the one
 	// sung, the more the farther, as the perspective lyrics always did.
 	LyricBlur bool `json:"lyricBlur"`
+	// LyricHeld has the letters of a word held grow and rise as they are
+	// sung (lyric_held.go).
+	LyricHeld bool `json:"lyricHeld"`
+	// LyricStagger moves Now Playing's lines on one after another, not as
+	// one block.
+	LyricStagger bool `json:"lyricStagger"`
 	// NpCalm fades Now Playing's controls while it is left alone.
 	NpCalm bool `json:"npCalm"`
 	// LyricBlurLevel is how strongly those lines blur, 0 to 1; 0.5 is as
@@ -195,15 +229,15 @@ type settings struct {
 	// Zero is meaningful for both sliders, so keep it when saving.
 	LyricTilt   float64 `json:"lyricTilt"`
 	LyricBounce float64 `json:"lyricBounce"`
-	// LyricShift is how many milliseconds a song's lyrics run early, by its
-	// ID, where they don't keep time with it.
-	LyricShift map[int64]int `json:"lyricShift,omitempty"`
+	// LyricShift is how many milliseconds a song's lyrics run early, where
+	// they don't keep time with it.
+	LyricShift savedMap[int] `json:"lyricShift,omitempty"`
 	// SceneSong and SceneArtist are the group of sets 换景 sets a song in,
-	// as the listener chose it for the song or for its first artist, by
-	// their IDs: 0 安静, 1 复古纸感, 2 几何科技, 3 流行高能. A song's own
-	// comes first.
-	SceneSong   map[int64]int `json:"sceneSong,omitempty"`
-	SceneArtist map[int64]int `json:"sceneArtist,omitempty"`
+	// as the listener chose it for the song or for its first artist (by the
+	// song's source and the artist's ID): 0 安静, 1 复古纸感, 2 几何科技,
+	// 3 流行高能. A song's own comes first.
+	SceneSong   savedMap[int] `json:"sceneSong,omitempty"`
+	SceneArtist savedMap[int] `json:"sceneArtist,omitempty"`
 	// DeskLyrics shows the lyrics in a window of their own, over the others,
 	// at DeskX and DeskY, or at the foot of the screen, DeskScale of their
 	// size as designed. DeskLock lets the pointer through them.
@@ -213,6 +247,17 @@ type settings struct {
 	DeskScale  float64 `json:"deskScale,omitempty"`
 	DeskX      int     `json:"deskX,omitempty"`
 	DeskY      int     `json:"deskY,omitempty"`
+	// TaskbarLyrics shows the line sung in the Windows taskbar's free room
+	// (#377), on TaskbarLyricsSide: "" where there is most room (left of a
+	// centered taskbar's Start button), "left", "right" (by the tray), or
+	// "custom", at TaskbarLyricsSpot, where they were dragged.
+	TaskbarLyrics     bool   `json:"taskbarLyrics,omitempty"`
+	TaskbarLyricsSide string `json:"taskbarLyricsSide,omitempty"`
+	TaskbarLyricsSpot tbSpot `json:"taskbarLyricsSpot,omitzero"`
+	// TaskbarLyricsInk is their color, "light" or "dark", else as the
+	// taskbar's theme has it: one made see-through shows the wallpaper,
+	// which may be as dark, or as light, as the theme's words (#872).
+	TaskbarLyricsInk string `json:"taskbarLyricsInk,omitempty"`
 	// DeskWords lights the line sung word by word, as it is sung; off, the
 	// whole line is lit at once.
 	DeskWords bool `json:"deskWords"`
@@ -273,6 +318,12 @@ type settings struct {
 	// MediaCover is how large a cover the system's media controls get:
 	// 0 or 600 standard, 1080, or -1 the cover as NetEase keeps it.
 	MediaCover int `json:"mediaCover,omitempty"`
+	// CompatDisplay has the windows present the older way from the next
+	// start on, for the PCs whose drivers or overlays garble the picture
+	// (Windows, #306).
+	CompatDisplay bool `json:"compatDisplay,omitempty"`
+	// PerfPane shows 性能面板 in the title bar.
+	PerfPane bool `json:"perfPane,omitempty"`
 	// MiniX and MiniY are where the mini window was left.
 	MiniX int `json:"miniX,omitempty"`
 	MiniY int `json:"miniY,omitempty"`
@@ -341,6 +392,9 @@ type settings struct {
 	// FogStyle is the scene of that backdrop (backdropScenes): the fog
 	// itself when empty, "bokeh", "aurora" or "stars".
 	FogStyle string `json:"fogStyle,omitempty"`
+	// CoverBack is how the backdrop is painted without Fog: in the cover's main
+	// color when empty, coverMelt or coverFlow.
+	CoverBack string `json:"coverBack,omitempty"`
 	// SceneCover are the scenes of the backdrop, by id, that paint in the
 	// cover's color in place of their own (sceneTints): a pool's
 	// blue-green, an aurora's green. Each is set by itself.
@@ -362,7 +416,7 @@ type settings struct {
 	// once the listener has downloaded the model.
 	Captions bool `json:"captions"`
 	// CacheMB is how many megabytes the songs kept on disk may take; 0
-	// keeps none.
+	// keeps none, and cacheUnlimited keeps any amount.
 	CacheMB int `json:"cacheMB"`
 	// DownloadFolder is where the songs they download are kept; empty for
 	// the Cloudy Downloads folder among their music.
@@ -371,7 +425,8 @@ type settings struct {
 	// their own; empty for the app's cache directory.
 	CacheFolder string `json:"cacheFolder,omitempty"`
 	// OtherCacheMB is how many megabytes the pictures kept on disk may
-	// take, the covers and avatars (art_disk.go), apart from the songs'.
+	// take, the covers and avatars (art_disk.go), apart from the songs'; 0
+	// keeps none, and cacheUnlimited keeps any amount.
 	OtherCacheMB int `json:"otherCacheMB"`
 	// SideOrder is the order of the sidebar's entries and groups, by
 	// sideItem id; SideHidden those it does not show, and SideFolded the
@@ -413,6 +468,9 @@ type settings struct {
 	// StartHidden opens the app to the tray, its window hidden, when it
 	// starts as the listener logs in.
 	StartHidden bool `json:"startHidden,omitempty"`
+	// PlayOnStart plays the queue of last time on from where it was left as
+	// Cloudy starts, rather than leave it paused.
+	PlayOnStart bool `json:"playOnStart,omitempty"`
 	// CloseQuits quits the app as its window is closed, rather than hiding
 	// it to the tray with the music playing on.
 	CloseQuits bool `json:"closeQuits,omitempty"`
@@ -433,6 +491,8 @@ type settings struct {
 	SidebarAll bool `json:"sidebarAll,omitempty"`
 	// SidebarPlaylistOrder keeps the order of created playlists by account.
 	SidebarPlaylistOrder map[int64][]int64 `json:"sidebarPlaylistOrder,omitempty"`
+	// Keep orders belonging to other sources when editing this account.
+	otherOrders map[music.Ref][]music.Ref
 	// SidebarRecent lists the listener's own playlists in the sidebar by
 	// when they were last played on this computer, the latest first, 我喜欢的
 	// 音乐 still at the top, rather than in SidebarPlaylistOrder (#195).
@@ -444,10 +504,20 @@ type settings struct {
 	// listener's listening: off unless they turn it on, as NetEase does not
 	// document it.
 	Scrobble bool `json:"scrobble,omitempty"`
+	// ScrobbleTo is the same for each other source, by its ID.
+	ScrobbleTo map[string]bool `json:"scrobbleTo,omitempty"`
 	// Effects shape the sound, from the preset EffectsPreset names, or
 	// "custom" once a band moved.
 	Effects       player.Effects `json:"effects"`
 	EffectsPreset string         `json:"effectsPreset,omitempty"`
+	// NetEaseSeen is that the official NetEase plugin has been installed, by
+	// Cloudy, which carries it, or by the listener: missing since, they
+	// removed it, and it stays away until they install it again.
+	NetEaseSeen bool `json:"netEaseSeen,omitempty"`
+	// NetEaseOffered is that the listener of 1.x was offered the official
+	// NetEase plugin, once, as it could not be installed for them; the home
+	// page offers it after.
+	NetEaseOffered bool `json:"netEaseOffered,omitempty"`
 	// PowerSaver has the effects that cost power turned off, SaverBefore
 	// keeping how they were, to put back as it is turned off again.
 	PowerSaver  bool          `json:"powerSaver,omitempty"`
@@ -457,6 +527,9 @@ type settings struct {
 	pathErr error  // startup could not locate the profile, unlike deliberately unsaved defaults
 	// loaded is whether they came from a file: the app ran here before.
 	loaded bool
+	// unread is that the file is there and could not be read: these are not
+	// all of the listener's, and are not saved.
+	unread bool
 	// opaque is the desktop asking for opaque surfaces (Windows's
 	// transparency effects off): the glass the app draws itself, the player
 	// bar's, the panes' and the lenses', is solid then. It is not saved:
@@ -465,7 +538,7 @@ type settings struct {
 }
 
 func defaultSettings() settings {
-	return settings{UpdateChecks: true, BarSpin: true, GlobalKeys: true, NotchActivity: true, Quality: "exhigh", Appearance: "system", LiquidGlass: true, SidebarGlass: true, MainGlass: true, NpLight: true, GlowLevel: 0.5, GlassClear: 0.6, GlassBend: 0.3, GlassPanels: true, Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, OtherCacheMB: 200, Captions: true, LyricTrans: true, LyricBlur: true, NpCalm: true, LyricBlurLevel: 0.5, MoreWords: true, LyricTilt: 0.5, LyricBounce: 0.5, DeskWords: true, DeskTrans: true, DeskNext: true}
+	return settings{UpdateChecks: true, BarSpin: true, GlobalKeys: true, NotchActivity: true, Quality: "exhigh", Appearance: "system", LiquidGlass: true, SidebarGlass: true, MainGlass: true, NpLight: true, GlowLevel: 0.5, GlassLook: "clear", GlassClear: 0.6, GlassBend: 0.3, GlassPanels: true, Volume: 0.8, Normalize: true, AppIcon: "dock-and-menubar", CacheMB: 2048, OtherCacheMB: 200, Captions: true, LyricTrans: true, LyricBlur: true, LyricStagger: true, LyricHeld: true, NpCalm: true, LyricBlurLevel: 0.5, MoreWords: true, LyricTilt: 0.5, LyricBounce: 0.5, DeskWords: true, DeskTrans: true, DeskNext: true}
 }
 
 func (s settings) playerGlass() bool {
@@ -520,6 +593,30 @@ func (s *settings) tidyPanes() {
 }
 func (s settings) sidebarGlass() bool { return !s.PowerSaver && (s.GlobalGlass || s.SidebarGlass) }
 func (s settings) mainGlass() bool    { return !s.PowerSaver && (s.GlobalGlass || s.MainGlass) }
+
+const (
+	topVeilOff = iota
+	topVeilTint
+	topVeilBlur
+)
+
+// topVeilMode returns the listener's choice for the top scrim:
+// off (0), background-colored veil (1), or progressive blur (2).
+func (s *settings) topVeilMode() int {
+	if !s.TopVeil {
+		return topVeilOff
+	}
+	if s.TopVeilBlur {
+		return topVeilBlur
+	}
+	return topVeilTint
+}
+
+// topVeilBlurs reports whether the top strip renders a progressive backdrop
+// blur: requested by the listener and allowed by power saver and transparency.
+func (s settings) topVeilBlurs() bool {
+	return s.TopVeil && s.TopVeilBlur && !s.PowerSaver && !s.opaque
+}
 
 // glassScene is a place glazed one way or the other: liquid or frosted.
 type glassScene uint8
@@ -669,22 +766,62 @@ func loadSettings() settings {
 	return s
 }
 
-// loadSettingsFrom reads the settings at path, or returns the defaults. A
-// file that does not parse is moved aside to settings.json.bad first, so
-// the next save, of the defaults, does not lose what it held for good.
+// loadSettingsFrom reads the settings at path, or returns the defaults. Of a
+// file that does not parse, a copy goes to settings.json.bad before the next
+// save, and where it is only one setting that is not what it should be, the
+// others are kept. One that cannot be read is left as it is: that run's
+// settings are not saved (store.Keep).
 func loadSettingsFrom(path string) settings {
-	s := defaultSettings()
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, &s); err != nil {
-			log.Println("settings:", err)
-			os.Rename(path, path+".bad")
-			s = defaultSettings()
-		} else {
-			s.loaded = true
+	s, err := readSettings(path, store.Path(path))
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return s
+	}
+	if store.Path(path) != path {
+		// The copy for an older Cloudy lacks only what it has no words for.
+		if old, oldErr := readSettings(path, path); oldErr == nil {
+			s = old
 		}
 	}
-	s.path = path
+	s.unread = !errors.Is(err, store.ErrCorrupt)
 	return s
+}
+
+// readSettings reads the settings of path from file: path itself, or its
+// file of now.
+func readSettings(path, file string) (settings, error) {
+	s := defaultSettings()
+	var err error
+	if file == path {
+		err = store.ReadJSON(file, &s)
+	} else {
+		v := settingsRecord{settings: &s}
+		err = store.ReadJSON(file, &v)
+		s.LyricShift, s.SceneSong, s.SceneArtist = v.LyricShift, v.SceneSong, v.SceneArtist
+		s.SidebarPlaylistOrder = make(map[int64][]int64)
+		s.otherOrders = v.SidebarPlaylistOrder
+		for user, lists := range v.SidebarPlaylistOrder {
+			if user.Source == music.NetEase {
+				uid := neteaseNum(user.ID)
+				s.SidebarPlaylistOrder[uid] = nil
+				for _, list := range lists {
+					if list.Source == music.NetEase {
+						s.SidebarPlaylistOrder[uid] = append(s.SidebarPlaylistOrder[uid], neteaseNum(list.ID))
+					}
+				}
+			}
+		}
+	}
+	// JSON is checked whole before any of it is read: an error of another
+	// kind is of one value, and the rest was read.
+	var syntax *json.SyntaxError
+	if errors.Is(err, store.ErrCorrupt) && !errors.As(err, &syntax) {
+		err = nil
+	}
+	if err != nil {
+		s = defaultSettings()
+	}
+	s.path, s.loaded = path, err == nil
+	return s, err
 }
 
 // save keeps the settings where they were loaded from; defaults that were
@@ -694,11 +831,35 @@ func (s settings) save() error {
 	if path == "" {
 		return s.pathErr
 	}
+	if store.Path(path) != path {
+		orders := make(map[music.Ref][]music.Ref)
+		for user, lists := range s.otherOrders {
+			if user.Source != music.NetEase {
+				orders[user] = lists
+			}
+		}
+		for uid, lists := range s.SidebarPlaylistOrder {
+			user := neteaseRef(uid)
+			for _, id := range lists {
+				orders[user] = append(orders[user], neteaseRef(id))
+			}
+			for _, list := range s.otherOrders[user] {
+				if list.Source != music.NetEase {
+					orders[user] = append(orders[user], list)
+				}
+			}
+		}
+		return store.Save(path, settingsRecord{&s, s.LyricShift, s.SceneSong, s.SceneArtist, orders}, s)
+	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(path, b, 0o600); err != nil {
+	err = store.Keep(path)
+	if err == nil {
+		err = writeFileAtomic(path, b, 0o600)
+	}
+	if err != nil {
 		log.Println("settings:", err)
 		return err
 	}
@@ -727,6 +888,16 @@ var qualityLevels = []struct{ level, label string }{
 	{"jymaster", "超清母带"},
 }
 
+// cacheUnlimited is the limit, in megabytes, of a cache that has none.
+const cacheUnlimited = -1
+
+// cacheMost and otherCacheMost are the largest limits there are to choose, in
+// megabytes, short of none.
+const (
+	cacheMost      = 51200
+	otherCacheMost = 5120
+)
+
 // cacheLimits are the sizes the song cache may take, in megabytes.
 var cacheLimits = []struct {
 	mb    int
@@ -737,4 +908,56 @@ var cacheLimits = []struct {
 	{2048, "2 GB"},
 	{5120, "5 GB"},
 	{10240, "10 GB"},
+	{20480, "20 GB"},
+	{cacheMost, "50 GB"},
+	{cacheUnlimited, "无限"},
+}
+
+// savedMap is what the app keeps of songs or artists in its files. The
+// files keep it by NetEase's number, or a file's negative one, as 1.5 did,
+// so they keep only those of NetEase and of files.
+type savedMap[V any] map[music.Ref]V
+
+// keepsSetting reports whether ref is one the files can keep.
+func keepsSetting(ref music.Ref) bool {
+	return (ref.Source == music.NetEase || ref.Source == music.Local) && ref.ID != ""
+}
+
+func (m savedMap[V]) MarshalJSON() ([]byte, error) {
+	out := make(map[string]V, len(m))
+	for ref, v := range m {
+		if keepsSetting(ref) {
+			out[ref.ID] = v
+		}
+	}
+	return json.Marshal(out)
+}
+
+func (m *savedMap[V]) UnmarshalJSON(b []byte) error {
+	var in map[int64]V
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*m = make(savedMap[V], len(in))
+	for id, v := range in {
+		ref := music.Ref{Source: music.NetEase, ID: strconv.FormatInt(id, 10)}
+		if id < 0 {
+			ref.Source = music.Local
+		}
+		(*m)[ref] = v
+	}
+	return nil
+}
+
+// The four reference fields shadow their numeric counterparts in settings.
+type settingsRecord struct {
+	*settings
+	LyricShift           map[music.Ref]int         `json:"lyricShift,omitempty"`
+	SceneSong            map[music.Ref]int         `json:"sceneSong,omitempty"`
+	SceneArtist          map[music.Ref]int         `json:"sceneArtist,omitempty"`
+	SidebarPlaylistOrder map[music.Ref][]music.Ref `json:"sidebarPlaylistOrder,omitempty"`
+}
+
+func (s *settings) keeps(ref music.Ref) bool {
+	return keepsSetting(ref) || !ref.IsZero() && store.Path(s.path) != s.path
 }

@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 const motionFrame = 16 * time.Millisecond
@@ -22,7 +24,7 @@ func markArt(a *app, url string, px int) {
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 255, 0, 255, 255
 	}
-	a.art.add(netease.Sized(url, px), &artwork{bmp: ui.NewBitmap(img), tint: ui.RGB(120, 60, 120), used: time.Now(), size: 1})
+	a.art.add(picture.Sized(url, px), &artwork{bmp: ui.NewBitmap(img), tint: style.RGB(120, 60, 120), used: time.Now(), size: 1})
 }
 
 // A mark is where that color shows in a frame, in DIPs, and how much of it.
@@ -93,7 +95,6 @@ func watchCover(t *testing.T, a *app, tt *ui.Tester, frames int, at func(i int))
 			f = "F"
 		}
 		t.Logf("%3d ms %s  x %7.1f  y %7.1f  area %6d", i*16, f, m.x, m.y, m.area)
-		tt.Advance(motionFrame)
 	}
 	return marks
 }
@@ -116,9 +117,10 @@ func TestCoverFlightFrames(t *testing.T) {
 		t.Skip("set NM_MOTION to log the frames")
 	}
 	a, tt, url := flightApp()
-	a.playlists[7] = &netease.Playlist{ID: 7, Name: "钢琴曲", CoverURL: url}
-	a.flight = coverFlight{url: url, from: ui.Rect{X: 300, Y: 420, W: 180, H: 180}, asked: tt.Now()}
-	a.open(route{page: pagePlaylist, id: 7})
+	a.playlists[neteaseRef(7)] = new(fixtureList(music.Playlist{ID: "7", Name: "钢琴曲", ImageURL: url}))
+	testFlight(a, url, ui.Rect{X: 300, Y: 420, W: 180, H: 180})
+	a.open(route{page: pagePlaylist, ref: neteaseRef(7)})
+	a.redraw()
 	watchCover(t, a, tt, 40, nil)
 }
 
@@ -131,17 +133,17 @@ func TestCoverFlightLoadingFrames(t *testing.T) {
 	for _, loadsAt := range []int{10, 34} {
 		t.Logf("loads at frame %d", loadsAt)
 		a, tt, url := flightApp()
-		a.loadingPl[7] = true
-		a.flight = coverFlight{url: url, from: ui.Rect{X: 300, Y: 420, W: 180, H: 180}, asked: tt.Now()}
-		a.open(route{page: pagePlaylist, id: 7})
+		a.loadingPl[neteaseRef(7)] = true
+		testFlight(a, url, ui.Rect{X: 300, Y: 420, W: 180, H: 180})
+		a.open(route{page: pagePlaylist, ref: neteaseRef(7)})
 		long := ""
 		for range 12 {
 			long += "一个很长很长的歌单名字"
 		}
 		watchCover(t, a, tt, 42, func(i int) {
 			if i == loadsAt {
-				a.playlists[7] = &netease.Playlist{ID: 7, Name: long, CoverURL: url, Description: long + long + long}
-				a.loadingPl[7] = false
+				a.playlists[neteaseRef(7)] = new(fixtureList(music.Playlist{ID: "7", Name: long, Description: long + long + long, ImageURL: url}))
+				a.loadingPl[neteaseRef(7)] = false
 			}
 		})
 	}
@@ -153,14 +155,14 @@ func TestOtherMotionFrames(t *testing.T) {
 	if os.Getenv("NM_MOTION") == "" {
 		t.Skip("set NM_MOTION to log the frames")
 	}
-	lists := []netease.Playlist{{ID: 1, Name: "一"}, {ID: 2, Name: "二"}, {ID: 3, Name: "三"}, {ID: 4, Name: "四"}}
+	lists := []music.Playlist{fixtureList(music.Playlist{ID: "1", Name: "一"}), fixtureList(music.Playlist{ID: "2", Name: "二"}), fixtureList(music.Playlist{ID: "3", Name: "三"}), fixtureList(music.Playlist{ID: "4", Name: "四"})}
 	menu := [][]menuAction{{{label: "下一首播放", icon: iconPlay, do: func() {}}, {label: "收藏", icon: iconPlus, do: func() {}}}}
 	for _, s := range []struct {
 		name string
 		do   func(a *app)
 	}{
 		{"page across", func(a *app) { a.open(route{page: pageCharts}) }},
-		{"page deeper", func(a *app) { a.open(route{page: pagePlaylist, id: 9}) }},
+		{"page deeper", func(a *app) { a.open(route{page: pagePlaylist, ref: neteaseRef(9)}) }},
 		{"menu open", func(a *app) { a.openMenu(300, 200, 200, false, menu, nil) }},
 		{"menu close", func(a *app) { a.menu.open = false }},
 		{"settings open", func(a *app) { a.openSettings() }},
@@ -175,7 +177,7 @@ func TestOtherMotionFrames(t *testing.T) {
 		a.settings = defaultSettings()
 		a.settings.Smoke = false
 		a.mine, a.saved = lists, lists
-		a.pl.Cue([]netease.Track{{ID: 1, Name: "第一首歌", Duration: 180000}, {ID: 2, Name: "第二首歌", Duration: 180000}})
+		a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "第一首歌", Duration: 180000}), fixtureTrack(2, music.Track{Name: "第二首歌", Duration: 180000})})
 		tt := ui.NewTester(a.view, 1100, 760)
 		tt.Frame()
 		tt.Advance(time.Second)
@@ -199,7 +201,6 @@ func TestOtherMotionFrames(t *testing.T) {
 		s.do(a)
 		line := ""
 		for i := 0; i < 36; i++ {
-			tt.Advance(motionFrame)
 			tt.Frame()
 			now := grab(tt)
 			line += " " + itoa(frameDiff(now, last))
@@ -224,9 +225,10 @@ func itoa(n int) string {
 // the page's larger cover hasn't loaded, and never jumps.
 func TestCoverShowsAllTheWay(t *testing.T) {
 	a, tt, url := flightApp()
-	a.playlists[7] = &netease.Playlist{ID: 7, Name: "钢琴曲", CoverURL: url}
-	a.flight = coverFlight{url: url, from: ui.Rect{X: 300, Y: 420, W: 180, H: 180}, asked: tt.Now()}
-	a.open(route{page: pagePlaylist, id: 7})
+	a.playlists[neteaseRef(7)] = new(fixtureList(music.Playlist{ID: "7", Name: "钢琴曲", ImageURL: url}))
+	testFlight(a, url, ui.Rect{X: 300, Y: 420, W: 180, H: 180})
+	a.open(route{page: pagePlaylist, ref: neteaseRef(7)})
+	a.redraw()
 	marks := watchCover(t, a, tt, 44, nil)
 	for i, m := range marks {
 		if m.area < 30000 {
@@ -246,17 +248,17 @@ func TestCoverShowsAllTheWay(t *testing.T) {
 func TestCoverStaysAsPageLoads(t *testing.T) {
 	for _, loadsAt := range []int{10, 36} {
 		a, tt, url := flightApp()
-		a.loadingPl[7] = true
-		a.flight = coverFlight{url: url, from: ui.Rect{X: 300, Y: 420, W: 180, H: 180}, asked: tt.Now()}
-		a.open(route{page: pagePlaylist, id: 7})
+		a.loadingPl[neteaseRef(7)] = true
+		testFlight(a, url, ui.Rect{X: 300, Y: 420, W: 180, H: 180})
+		a.open(route{page: pagePlaylist, ref: neteaseRef(7)})
 		long := ""
 		for range 40 {
 			long += "一个很长的歌单名字"
 		}
 		marks := watchCover(t, a, tt, 44, func(i int) {
 			if i == loadsAt {
-				a.playlists[7] = &netease.Playlist{ID: 7, Name: long, CoverURL: url, Description: long}
-				a.loadingPl[7] = false
+				a.playlists[neteaseRef(7)] = new(fixtureList(music.Playlist{ID: "7", Name: long, Description: long, ImageURL: url}))
+				a.loadingPl[neteaseRef(7)] = false
 			}
 		})
 		for i := 32; i < len(marks); i++ {
@@ -275,10 +277,10 @@ func TestNowPlayingCoverGoesAndComesBack(t *testing.T) {
 	a.settings.Smoke = false
 	url := "https://example.com/album.jpg"
 	markArt(a, url, 120)
-	a.art.add(netease.Sized(url, 600)+"#backdrop", a.art.peek(netease.Sized(url, 120)))
-	tr := netease.Track{ID: 1, Name: "被神明写的歌", Duration: 180000}
-	tr.Album.PicURL = url
-	a.pl.Cue([]netease.Track{tr})
+	a.art.add(picture.Sized(url, 600)+"#backdrop", a.art.peek(picture.Sized(url, 120)))
+	tr := fixtureTrack(1, music.Track{Name: "被神明写的歌", Duration: 180000})
+	tr.Album.ImageURL = url
+	a.pl.Cue([]music.Track{tr})
 	tt := ui.NewTester(a.view, 1100, 760)
 	settle := func() {
 		for range 3 {
@@ -303,14 +305,13 @@ func TestNowPlayingCoverGoesAndComesBack(t *testing.T) {
 		if i == 45 {
 			a.nowPlaying = false
 		}
-		tt.Advance(motionFrame)
 		tt.Frame()
 		m := findMark(tt.Image(), s)
 		if m.area < rest.area*8/10 {
 			t.Fatalf("frame %d shows %d of the cover, at rest %d", i, m.area, rest.area)
 		}
 		// Two covers apart would pull the middle of it off the way it goes.
-		if a.npK > 0.02 && a.npK < 0.98 && m.area > 2*rest.area && m.y > 690 {
+		if a.npK.Get() > 0.02 && a.npK.Get() < 0.98 && m.area > 2*rest.area && m.y > 690 {
 			t.Errorf("frame %d, %v of the way, still shows the bar's cover: %v", i, a.npK, m)
 		}
 	}
@@ -333,7 +334,6 @@ func TestDialogComesAndGoes(t *testing.T) {
 	moves := func() int {
 		n, last := 0, grab(tt)
 		for range 30 {
-			tt.Advance(motionFrame)
 			tt.Frame()
 			now := grab(tt)
 			if frameDiff(now, last) > 30 {
@@ -344,10 +344,12 @@ func TestDialogComesAndGoes(t *testing.T) {
 		return n
 	}
 	a.settingsView.open = true
+	a.redraw()
 	if n := moves(); n < 6 {
 		t.Errorf("it came in over %d frames", n)
 	}
 	a.settingsView.open = false
+	a.redraw()
 	if n := moves(); n < 6 {
 		t.Errorf("it went over %d frames", n)
 	}
@@ -383,13 +385,13 @@ func TestColorsFollowTheCoverPlaying(t *testing.T) {
 	one, two := "https://example.com/one.jpg", "https://example.com/two.jpg"
 	for _, url := range []string{one, two} {
 		markArt(a, url, 120)
-		a.art.add(netease.Sized(url, 600)+"#backdrop", &artwork{bmp: a.art.peek(netease.Sized(url, 120)).bmp, used: time.Now(), size: 1})
+		a.art.add(picture.Sized(url, 600)+"#backdrop", &artwork{bmp: a.art.peek(picture.Sized(url, 120)).bmp, used: time.Now(), size: 1})
 	}
-	first := netease.Track{ID: 1, Name: "一"}
-	first.Album.PicURL = one
-	second := netease.Track{ID: 2, Name: "二"}
-	second.Album.PicURL = two
-	a.pl.Cue([]netease.Track{first, second})
+	first := namedSong(1, "一")
+	first.Album.ImageURL = one
+	second := namedSong(2, "二")
+	second.Album.ImageURL = two
+	a.pl.Cue([]music.Track{first, second})
 	tt := ui.NewTester(a.view, 1100, 760)
 	tt.Frame()
 	if a.npArt == nil {
@@ -397,6 +399,7 @@ func TestColorsFollowTheCoverPlaying(t *testing.T) {
 	}
 	was := a.npArt
 	a.pl.Next()
+	a.redraw()
 	tt.Frame()
 	if a.npArt == was {
 		t.Error("the colors stayed the last song's")

@@ -1,11 +1,12 @@
 package player
 
 import (
+	"errors"
 	"testing"
 	"time"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // lyricsFixture is a player of a song whose posts the test runs, its lyrics
@@ -15,11 +16,11 @@ func lyricsFixture(t *testing.T) (*Player, func()) {
 	own, more, of := OwnLyrics, MoreWords, lyricsOf
 	t.Cleanup(func() { OwnLyrics, MoreWords, lyricsOf = own, more, of })
 	OwnLyrics, MoreWords = nil, nil
-	lyricsOf = func(int64) (netease.LyricTexts, error) {
-		return netease.LyricTexts{LRC: "[00:01]line one\n[00:05]line two"}, nil
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		return music.Lyrics{LRC: "[00:01]line one\n[00:05]line two"}, nil
 	}
 	posts := make(chan func(), 8)
-	p := &Player{track: &netease.Track{ID: 7}, post: func(f func()) { posts <- f }}
+	p := &Player{Media: testMedia{}, track: &music.Track{Source: "netease", ID: "7"}, post: func(f func()) { posts <- f }}
 	return p, func() {
 		t.Helper()
 		select {
@@ -31,7 +32,7 @@ func lyricsFixture(t *testing.T) (*Player, func()) {
 	}
 }
 
-func every(netease.Track) bool { return true }
+func every(music.Track) bool { return true }
 
 // later holds back what fetch gives until the returned function is called:
 // lyrics that are there as they are asked for show at once, with no post.
@@ -48,9 +49,9 @@ func words(text string) []lyrics.Line { return []lyrics.Line{{Text: text}} }
 // Going back to a song's own lyrics looks for words elsewhere again (#139).
 func TestReloadedLyricsLookForWords(t *testing.T) {
 	p, run := lyricsFixture(t)
-	MoreWords = func(netease.Track) []lyrics.Line { return words("word by word") }
+	MoreWords = func(music.Track) []lyrics.Line { return words("word by word") }
 	var let func()
-	OwnLyrics, let = later(func(netease.Track) []lyrics.Line { return nil })
+	OwnLyrics, let = later(func(music.Track) []lyrics.Line { return nil })
 	p.ReloadLyrics(every)
 	let()
 	run()
@@ -86,18 +87,18 @@ func TestLateLyricsKeepNewer(t *testing.T) {
 func TestLateWordsKeepOwnLyrics(t *testing.T) {
 	p, run := lyricsFixture(t)
 	asked, found := make(chan struct{}), make(chan struct{})
-	MoreWords = func(netease.Track) []lyrics.Line {
+	MoreWords = func(music.Track) []lyrics.Line {
 		close(asked)
 		<-found
 		return words("found late")
 	}
 	var let func()
-	OwnLyrics, let = later(func(netease.Track) []lyrics.Line { return nil })
-	p.showLyrics(*p.track, startLyrics(*p.track))
+	OwnLyrics, let = later(func(music.Track) []lyrics.Line { return nil })
+	p.showLyrics(*p.track, p.startLyrics(*p.track))
 	let()
 	run()
 	<-asked
-	OwnLyrics, let = later(func(netease.Track) []lyrics.Line { return words("own") })
+	OwnLyrics, let = later(func(music.Track) []lyrics.Line { return words("own") })
 	p.ReloadLyrics(every)
 	let()
 	run()
@@ -112,16 +113,16 @@ func TestLateWordsKeepOwnLyrics(t *testing.T) {
 // (#141).
 func TestPreloadTakesOwnLyrics(t *testing.T) {
 	p, _ := lyricsFixture(t)
-	next := netease.Track{ID: 8}
-	p.pre = &preload{id: 8, track: next, words: startLyrics(next)}
+	next := music.Track{Source: "netease", ID: "8"}
+	p.pre = &preload{ref: next.Ref(), track: next, words: p.startLyrics(next)}
 	<-p.pre.words.done
-	OwnLyrics = func(t netease.Track) []lyrics.Line {
-		if t.ID == 8 {
+	OwnLyrics = func(t music.Track) []lyrics.Line {
+		if t.ID == "8" {
 			return words("own")
 		}
 		return nil
 	}
-	p.ReloadLyrics(func(t netease.Track) bool { return t.ID == 8 })
+	p.ReloadLyrics(func(t music.Track) bool { return t.ID == "8" })
 	<-p.pre.words.done
 	if lines := p.pre.words.lines; len(lines) != 1 || lines[0].Text != "own" {
 		t.Fatalf("next plays with %+v", lines)
@@ -134,8 +135,8 @@ func TestPreloadTakesOwnLyrics(t *testing.T) {
 // A song that comes in preloaded looks for words elsewhere as any other.
 func TestPreloadedLyricsLookForWords(t *testing.T) {
 	p, run := lyricsFixture(t)
-	MoreWords = func(netease.Track) []lyrics.Line { return words("word by word") }
-	load := startLyrics(*p.track)
+	MoreWords = func(music.Track) []lyrics.Line { return words("word by word") }
+	load := p.startLyrics(*p.track)
 	<-load.done
 	p.showLyrics(*p.track, load)
 	if !p.lyricsLoaded || len(p.lyrics) != 2 {
@@ -144,5 +145,73 @@ func TestPreloadedLyricsLookForWords(t *testing.T) {
 	run()
 	if p.lyrics[0].Text != "word by word" {
 		t.Fatalf("lines %+v", p.lyrics)
+	}
+}
+
+// A lyrics fetch that fails is tried again, and lyrics that come on a later
+// try show; one that keeps failing says so, not that the song has none
+// (#545).
+func TestFailedLyricsRetryThenSayFailed(t *testing.T) {
+	p, _ := lyricsFixture(t)
+	old := lyricsRetry
+	t.Cleanup(func() { lyricsRetry = old })
+	lyricsRetry = []time.Duration{time.Millisecond, time.Millisecond}
+	tries := 0
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		tries++
+		if tries < 3 {
+			return music.Lyrics{}, errors.New("connection reset")
+		}
+		return music.Lyrics{LRC: "[00:01]back"}, nil
+	}
+	load := p.startLyrics(*p.track)
+	<-load.done
+	if load.failed || len(load.lines) != 1 || tries != 3 {
+		t.Fatalf("after %d tries: failed %v, lines %+v", tries, load.failed, load.lines)
+	}
+	tries = -10
+	load = p.startLyrics(*p.track)
+	<-load.done
+	if !load.failed || len(load.lines) != 0 || tries != -7 {
+		t.Fatalf("after %d tries: failed %v, lines %+v", tries+10, load.failed, load.lines)
+	}
+	p.showLyrics(*p.track, load)
+	if !p.LyricsFailed() {
+		t.Fatal("lyrics that could not be fetched show as none")
+	}
+}
+
+// Lyrics a source has none to give of are not asked again, and show as
+// none, not as failed; ones no one waits for stop being asked (review).
+func TestLyricsRetryOnlyWhatMayCome(t *testing.T) {
+	p, _ := lyricsFixture(t)
+	old := lyricsRetry
+	t.Cleanup(func() { lyricsRetry = old })
+	lyricsRetry = []time.Duration{time.Millisecond, time.Millisecond}
+	tries := 0
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		tries++
+		return music.Lyrics{}, music.ErrUnsupported
+	}
+	load := p.startLyrics(*p.track)
+	<-load.done
+	if load.failed || tries != 1 {
+		t.Fatalf("unsupported: %d tries, failed %v", tries, load.failed)
+	}
+	lyricsRetry = []time.Duration{time.Hour}
+	tries = 0
+	lyricsOf = func(int64) (music.Lyrics, error) {
+		tries++
+		return music.Lyrics{}, errors.New("connection reset")
+	}
+	load = p.startLyrics(*p.track)
+	load.abandon()
+	select {
+	case <-load.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("an abandoned load waits out its retry")
+	}
+	if tries != 1 {
+		t.Fatalf("%d tries", tries)
 	}
 }

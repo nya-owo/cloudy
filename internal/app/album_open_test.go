@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Sorted by album and shown as a grid, an album opens as a page of its
@@ -16,14 +16,13 @@ import (
 func TestAlbumOpensAndComesBack(t *testing.T) {
 	a := editTestApp()
 	a.settings.AlbumGrid = true
-	var tracks []netease.Track
+	var tracks []music.Track
 	for i := range 60 {
 		for k := range 2 {
-			tracks = append(tracks, netease.Track{ID: int64(1000 + 2*i + k), Name: fmt.Sprintf("歌%d-%d", i, k),
-				Album: netease.Album{Name: fmt.Sprintf("专辑%02d", i)}, Artists: []netease.Artist{{Name: "歌手"}}, Duration: 180000})
+			tracks = append(tracks, fixtureTrack(int64(1000+2*i+k), music.Track{Name: fmt.Sprintf("歌%d-%d", i, k), Album: music.Album{Name: fmt.Sprintf("专辑%02d", i)}, Artists: []music.Artist{{Name: "歌手"}}, Duration: 180000}))
 		}
 	}
-	a.playlists[10].Tracks = tracks
+	a.playlists[neteaseRef(10)].Tracks = tracks
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		for range 6 {
@@ -33,11 +32,12 @@ func TestAlbumOpensAndComesBack(t *testing.T) {
 	}
 	settle()
 	a.plView.sort = sortAlbum
+	a.redraw()
 	settle()
 	if !a.albumGridShown() {
 		t.Fatal("the albums do not show as a grid")
 	}
-	tt.Wheel(700, 400, 0, 1600)
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 1600)
 	settle()
 	before, _ := a.trackList.Visible()
 	if before < 2 {
@@ -54,7 +54,7 @@ func TestAlbumOpensAndComesBack(t *testing.T) {
 	if name == "" {
 		t.Fatal("no album card in view")
 	}
-	tt.ClickAt(card.X+card.W/2, card.Y+card.W/3)
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.W/3})
 	settle()
 	if _, ok := tt.Find("返回全部专辑"); !ok {
 		t.Fatal("the album opened without its head")
@@ -66,6 +66,7 @@ func TestAlbumOpensAndComesBack(t *testing.T) {
 		t.Fatalf("the album opened at row %d, not its top", first)
 	}
 	a.back()
+	a.redraw()
 	settle()
 	if _, open := a.albumOpen(); open {
 		t.Fatal("back left the album open")
@@ -86,10 +87,10 @@ var timeZero time.Time
 func TestAlbumSortAgain(t *testing.T) {
 	a := newTestApp()
 	a.route = route{page: pageDownloads}
-	song := func(name, album string) netease.Track {
-		return netease.Track{Name: name, Album: netease.Album{Name: album}, Artists: []netease.Artist{{Name: "r"}}}
+	song := func(name, album string) music.Track {
+		return fixtureTrack(0, music.Track{Name: name, Album: music.Album{Name: album}, Artists: []music.Artist{{Name: "r"}}})
 	}
-	tracks := []netease.Track{song("1", "X"), song("2", "Y"), song("3", "X")}
+	tracks := []music.Track{song("1", "X"), song("2", "Y"), song("3", "X")}
 	a.listShown(tracks)
 	v := &a.plView
 	for _, sort := range []int{sortAlbum, 0, sortAlbum} {

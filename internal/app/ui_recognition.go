@@ -8,10 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/recognition"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/recognition"
 )
 
 var iconRecognition = strokeIcon(`<path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/>`)
@@ -33,21 +34,28 @@ type recognitionView struct {
 }
 
 // recognizeSong listens and asks what plays; tests replace it.
-var recognizeSong = recognition.Recognize
+var recognizeSong = func(ctx context.Context, source recognition.Source, report func(recognition.Progress)) ([]recognition.Result, error) {
+	matcher := accountExtensions().Recognize
+	if matcher == nil {
+		return nil, music.ErrUnsupported
+	}
+	return recognition.Recognize(ctx, source, matcher.Match, report)
+}
 
 // recognitionLimit bounds a recognition: 15 seconds heard, the silence
 // before them and the asks.
 const recognitionLimit = 45 * time.Second
 
-func (a *app) songRecognitionButton(c *ui.Context, field ui.Element) {
-	if recognition.Available {
+func (a *app) songRecognitionButton(field ui.Element) {
+	// Signed out too, as in 1.x.
+	when(func() bool { return recognition.Available && accountExtensions().Recognize != nil }, func() {
 		// Its tip goes after the field, whose popup opens below it.
-		iconButton(c.Key("song-recognition"), iconRecognition, 15, a.pal.muted, "听歌识曲").Size(24, 28).
-			TooltipAt("听歌识曲", field, ui.AnchorEnd, ui.AnchorStart).OnClick(func() {
+		iconButton(iconRecognition, 15, pal.muted, "听歌识曲").Style(s.Width(24), s.Height(28)).
+			Tooltip("听歌识曲").TooltipPlacement(ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 8}).OnClick(func() {
 			a.openSongRecognition()
 			a.startSongRecognition()
 		})
-	}
+	})
 }
 
 // openSongRecognition opens the dialog to listen, whatever it last showed:
@@ -146,7 +154,7 @@ func (a *app) songRecognized(source recognition.Source, results []recognition.Re
 	t := a.pl.Current()
 	if source == recognition.System && t != nil && a.pl.Playing() {
 		for _, r := range results {
-			if r.Track.ID == t.ID {
+			if r.Track.Ref() == t.Ref() {
 				s.note = "这就是 Cloudy 正在播放的歌。"
 			}
 		}
@@ -187,109 +195,116 @@ const recognitionDetailWait = 4 * time.Second
 // recognizedTracks is the songs of results as the listener has them, with
 // their privileges, or as the match gave them where NetEase does not answer
 // in time.
-func recognizedTracks(ctx context.Context, results []recognition.Result) []netease.Track {
-	tracks := make([]netease.Track, len(results))
-	ids := make([]int64, len(results))
+func recognizedTracks(ctx context.Context, results []recognition.Result) []music.Track {
+	tracks := make([]music.Track, len(results))
+	var ids []string
 	for i, r := range results {
-		tracks[i], ids[i] = r.Track, r.Track.ID
+		tracks[i] = r.Track
+		if r.Track.Source == music.NetEase {
+			ids = append(ids, r.Track.ID)
+		}
 	}
-	if len(ids) == 0 {
+	lib := accountExtensions().Library
+	if len(ids) == 0 || lib == nil {
 		return tracks
 	}
-	got := make(chan []netease.Track, 1)
+	ctx, cancel := context.WithTimeout(ctx, recognitionDetailWait)
+	defer cancel()
+	got := make(chan []music.Track, 1)
 	go func() {
-		songs, _ := privilegeDetails(ids) // as many as came
+		songs, _ := lib.Details(ctx, ids)
 		got <- songs
 	}()
-	var songs []netease.Track
 	select {
-	case songs = <-got:
-	case <-ctx.Done():
-	case <-time.After(recognitionDetailWait):
-	}
-	for _, song := range songs {
-		for i := range tracks {
-			if tracks[i].ID == song.ID {
-				tracks[i] = song
+	case songs := <-got:
+		music.FromSource(music.NetEase, songs)
+		for _, song := range songs {
+			for i := range tracks {
+				if tracks[i].Ref() == song.Ref() {
+					tracks[i] = song
+				}
 			}
 		}
+	case <-ctx.Done():
 	}
 	return tracks
 }
 
 // recognizedRow is a song found: its cover and name go to its album, its
 // artists to theirs. when is when it was, for a record.
-func (a *app) recognizedRow(c *ui.Context, order int, result recognition.Result, when string, ink paneInk) {
+func (a *app) recognizedRow(order int, result recognition.Result, when string, ink paneInk) {
 	track := result.Track
-	playable := track.Playable()
-	row := ui.Row(c.Key(track.ID)).AlignItems(ui.Center).Gap(10)
+	playable := !track.Unavailable
+	row := ui.Row().Style(s.Align(s.Center), s.Gap(10))
 	anim := motionLand
 	anim.Delay = time.Duration(min(order, 6)) * 40 * time.Millisecond
-	a.enterAfterPaint(row, ui.Pose{Fade: 1, Y: 4}, anim)
+	a.enters(row, came{y: 4, fade: true}, anim)
 	row.Children(func() {
-		album := track.Album.ID != 0
-		cover := ui.ButtonBase(c.Key("album-cover")).Size(40, 40).Radius(8).FocusRing(false).Label("查看专辑 " + track.Album.Name).Disabled(!album)
-		cover.Children(func() { a.coverBox(c, "cover", track.Album.PicURL, 96, 40, 8) })
+		albumAt := albumRef(&track)
+		album := !albumAt.IsZero()
+		openAlbum := func() { a.openPage(route{page: pageAlbum, ref: albumAt}) }
+		cover := ui.ButtonBase().Label("查看专辑 "+track.Album.Name).Disabled(!album).FocusRing(false).Style(square(40), s.Radius(8), s.Shrink(0))
+		cover.Children(func() { a.coverBox(coverOf{url: just(track.Album.ImageURL), px: just(96)}, 40, 8) })
 		if album {
-			cover.Tooltip("查看专辑：" + track.Album.Name)
-			a.pressPose(cover, 0.97)
-			cover.OnClick(func() { a.openPage(route{page: pageAlbum, id: track.Album.ID}) })
+			cover.Tooltip("查看专辑：" + track.Album.Name).Style(a.pressTo(0.97)).OnClick(openAlbum)
 		}
-		words := ui.Column(c).Grow(1).MinWidth(0).Gap(2)
+		words := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2))
 		if !playable {
-			cover.Opacity(0.42)
-			words.Opacity(0.42)
+			cover.Style(s.Opacity(0.42))
+			words.Style(s.Opacity(0.42))
 		}
 		words.Children(func() {
 			// In a row, the link is as wide as its words.
-			ui.Row(c.Key("title")).MinWidth(0).Children(func() {
-				ui.RichText(c).SingleLine().FontSize(14).FontWeight(600).Shrink(1).MinWidth(0).Children(func() {
+			ui.Row().Style(s.MinWidth(0)).Children(func() {
+				ui.RichText(func() {
 					if album {
-						a.link(c.Key("name"), track.Name, ink.text, a.pal.accent, route{page: pageAlbum, id: track.Album.ID})
+						a.link(track.Name, ink.text, pal.accent, route{page: pageAlbum, ref: albumAt})
 					} else {
-						ui.Text(c, track.Name)
+						ui.Text(track.Name)
 					}
-				})
+				}).Style(s.SingleLine(true), s.FontSize(14), s.FontWeight(600), s.Shrink(1), s.MinWidth(0))
 			})
-			ui.Row(c.Key("by")).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				if track.Explicit() {
-					explicitBadge(c, ink.muted, a.pal.bg, 13)
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+				if track.Explicit {
+					explicitBadge(ink.muted, pal.bg, 13)
 				}
 				if !playable {
-					ui.Text(c, "VIP").FontSize(9).FontWeight(800).TextColor(a.pal.accent).Padding(0, 4).Radius(3).Border(1, a.pal.accent.Alpha(0.6))
+					ui.Text("VIP").Style(s.FontSize(9), s.FontWeight(800), s.TextColor(pal.accent), s.Padding(0, 4), s.Radius(3), s.BorderWidth(1), s.BorderColor(pal.accent.Alpha(0.6)))
 				}
-				a.artistLinks(c, &track, ink.muted, ink.text).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
+				a.artistLinks(func() *music.Track { return &track }, ink.muted, ink.text).Style(s.FontSize(12), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			})
 		})
-		label := "播放 " + track.Name
 		if when != "" {
-			ui.Text(c.Key("when"), when).FontSize(12).FontFeatures("tnum").TextColor(ink.muted)
+			ui.Text(when).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(ink.muted))
 		}
-		if pos, ok := result.Position(time.Now()); ok {
+		label := just("播放 " + track.Name)
+		if _, ok := result.Position(time.Now()); ok {
 			// Where the song has got to since it was heard, counting on.
-			at := clock(pos)
-			ui.Text(c.Key("match-time"), at).FontSize(12).FontFeatures("tnum").TextColor(ink.muted)
-			label = "从 " + at + " 播放 " + track.Name
-			if !result.HeardAt.IsZero() {
-				c.After(time.Second)
-			}
+			tick := ticking(func() time.Duration { return time.Second }, func() bool { return !result.HeardAt.IsZero() })
+			at := now(func() string {
+				tick()
+				pos, _ := result.Position(time.Now())
+				return clock(pos)
+			})
+			ui.Text(at).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(ink.muted))
+			label = func() string { return "从 " + at() + " 播放 " + track.Name }
 		}
 		color := ink.text
 		if !playable {
 			color = ink.muted
 		}
-		iconButton(c.Key("play"), iconPlay, 16, color, label).Tooltip(label).OnClick(func() { a.playRecognized(result) })
-		more := iconButton(c.Key("more"), iconMore, 16, ink.muted, "更多操作 "+track.Name).Tooltip("更多")
-		if more.Clicked() {
-			a.menuBelow(more, false, a.songActions(&track, 0), a.songHead(&track))
-		}
+		iconButton(iconPlay, 16, color, label).Tooltip(label).OnClick(func() { a.playRecognized(result) })
+		more := iconButton(iconMore, 16, ink.muted, "更多操作 "+track.Name).Tooltip("更多")
+		more.OnClick(func() {
+			a.menuBelow(more, false, a.songActions(&track, music.Ref{}), a.songHead(&track))
+		})
 	})
 }
 
 // playRecognized plays a song found, from where it was heard: one that looks
 // unplayable is asked about again first, as a greyed song of a list is.
 func (a *app) playRecognized(result recognition.Result) {
-	play := func(t netease.Track) {
+	play := func(t music.Track) {
 		a.closeSongRecognition()
 		if at, ok := result.Position(time.Now()); ok {
 			a.pl.PlayNowAt(t, at)
@@ -297,26 +312,40 @@ func (a *app) playRecognized(result recognition.Result) {
 			a.pl.PlayNow(t)
 		}
 	}
-	tracks := []netease.Track{result.Track}
-	if tracks[0].Playable() {
-		play(tracks[0])
+	if !result.Track.Unavailable {
+		play(result.Track)
 		return
 	}
-	a.playGrey(tracks, 0, func() { play(tracks[0]) })
+	a.playGrey([]music.Track{result.Track}, 0, play)
 }
 
 // easedHeight builds a part of a dialog that grows and shrinks to what build
 // puts in it, rather than jumping.
-func (a *app) easedHeight(c *ui.Context, key string, build func()) {
-	box := ui.Column(c.Key(key)).Shrink(0).Clip()
-	var inner ui.Element
+func (a *app) easedHeight(build func()) {
+	box := ui.Column().Style(s.Shrink(0), s.Overflow(s.Clip))
 	box.Children(func() {
-		inner = ui.Column(c.Key("inner")).Shrink(0)
-		inner.Children(build)
+		inner := ui.Column().Style(s.Shrink(0)).Children(build)
+		if a.motion <= motionOff {
+			return
+		}
+		height, had := ui.NewAnimated(0, motionPane), false
+		ui.Watch(func() float32 { return inner.Size().Get().Height }, func(h, _ float32) {
+			switch {
+			case h <= 0:
+			case !had:
+				height.Jump(h)
+				had = true
+			default:
+				height.Set(h)
+			}
+		})
+		box.Style(s.Height(func() s.Length {
+			if h := height.Get(); h > 0 {
+				return s.Px(h)
+			}
+			return s.Auto
+		}))
 	})
-	if h := inner.LayoutBounds().H; h > 0 && a.motion > motionOff {
-		box.Height(box.AnimateTo("height", h, motionPane))
-	}
 }
 
 // recognitionWords is the line under the meter, or over what was found.
@@ -369,22 +398,22 @@ func (m *levelMeter) step(now time.Time, level float32) {
 
 // recognitionMeter shows what is being heard moving past, for the listener
 // to see that something is. With motion off the words alone say it.
-func (a *app) recognitionMeter(c *ui.Context) {
+func (a *app) recognitionMeter() {
 	if a.motion == motionOff {
 		return
 	}
-	s := &a.songRecognition
-	color := a.pal.accent
-	ui.Box(c.Key("meter")).Height(36).Draw(func(p *ui.Painter, r ui.Rect) {
-		if s.level == nil {
+	st := &a.songRecognition
+	ui.Box().Style(s.Height(36)).Draw(func(p *ui.Painter, r ui.Rect) {
+		if st.level == nil {
 			return
 		}
-		s.meter.step(p.Now(), math.Float32frombits(s.level.Load()))
+		color := a.pal.accent
+		st.meter.step(p.Now(), math.Float32frombits(st.level.Load()))
 		w := r.W / float32(meterBars*2-3)
 		// On its way to the next level, for the bars to move rather than
 		// step: the oldest fades out on the left, the newest grows.
-		on := clamp01(float32(p.Now().Sub(s.meter.at)) / float32(meterStep))
-		for i, v := range s.meter.levels {
+		on := clamp01(float32(p.Now().Sub(st.meter.at)) / float32(meterStep))
+		for i, v := range st.meter.levels {
 			h := max(w, r.H*v)
 			if i == meterBars-1 {
 				h *= on
@@ -399,62 +428,90 @@ func (a *app) recognitionMeter(c *ui.Context) {
 	})
 }
 
-func (a *app) songRecognitionDialog(c *ui.Context) {
+func (a *app) songRecognitionDialog() {
 	if !recognition.Available {
 		return
 	}
-	s := &a.songRecognition
-	a.dialog(c, "recognition", 0.25, &s.open, func(panel ui.Element) {
+	st := &a.songRecognition
+	follow(func() bool { return st.open }, func(open, _ bool) {
+		if !open && st.cancel != nil {
+			a.cancelSongRecognition()
+		}
+	})
+	win := ui.Current().Size()
+	a.dialog("recognition", 0.25, &st.open, func(panel ui.Element) {
 		ink := a.inkOn(false)
-		width, _ := c.Size()
-		a.dialogPane(panel.Width(min(460, width-32)).Clip().TextColor(ink.text).Label("听歌识曲"), 26, false)
+		panel.Label("听歌识曲").Style(s.Width(func() float32 { return min(460, win.Get().Width-32) }), s.Overflow(s.Clip), s.TextColor(ink.text))
+		a.dialogPane(panel, 26, false)
+		records := func() bool { return a.recognized.open }
 		panel.Children(func() {
-			if a.recognized.open {
-				dialogHeader(c, ink, "识曲记录", "只保存在这台电脑上，最多 50 首。", a.closeSongRecognition)
-				a.easedHeight(c, "recognition-body", func() { a.recognizedList(c, ink) })
-				dialogFooter(c, func() { a.recognizedFooter(c, ink) })
-				return
-			}
-			dialogHeader(c, ink, "听歌识曲", "边听边认，最多 15 秒。只发送音频指纹给网易云。", a.closeSongRecognition)
-			a.easedHeight(c, "recognition-body", func() {
-				ui.Row(c.Key("source")).Padding(0, 28, 12, 28).Children(func() {
-					at := 0
-					if a.settings.RecognizeMic {
-						at = 1
+			by(records, func(records bool) {
+				if records {
+					dialogHeader(ink, "识曲记录", "只保存在这台电脑上，最多 50 首。", a.closeSongRecognition)
+					return
+				}
+				dialogHeader(ink, "听歌识曲", "边听边认，最多 15 秒。只发送音频指纹给"+accountSourceName()+"。", a.closeSongRecognition)
+			})
+			// One height for both, easing from the one to the other.
+			a.easedHeight(func() {
+				by(records, func(records bool) {
+					if records {
+						a.recognizedList(ink)
+						return
 					}
-					a.segmentedControl(c.Key("recognition-source"), &at, []string{"系统声音", "麦克风"}, true, func(i int) { a.setRecognitionSource(i == 1) })
-				})
-				ui.Column(c.Key("results")).Padding(4, 28, 4, 28).Gap(8).MinHeight(72).Justify(ui.Center).Children(func() {
-					if s.cancel != nil {
-						a.recognitionMeter(c)
-					}
-					if status := a.recognitionWords(); status != "" {
-						ui.Text(c.Key("status"), status).FontSize(13).TextColor(ink.muted).LineHeight(1.5)
-					}
-					for i, result := range s.results {
-						a.recognizedRow(c, i, result, "", ink)
-					}
+					a.recognitionBody(ink)
 				})
 			})
-			dialogFooter(c, func() {
-				a.footText(c.Key("records"), "识曲记录", ink.muted, ink).OnClick(func() {
-					a.cancelSongRecognition()
-					a.recognized.open = true
-				})
-				ui.Spacer(c)
-				if s.cancel != nil {
-					fillButton(c.Key("cancel"), "取消识别", nil, ink.hover, ink.text, !s.open).OnClick(a.cancelSongRecognition)
-				} else {
-					label := "开始识曲"
-					if s.status != "" || len(s.results) != 0 {
-						label = "再识别一次"
-					}
-					primaryButton(c.Key("start"), label, iconRecognition, a.pal, !s.open).OnClick(a.startSongRecognition)
+			by(records, func(records bool) {
+				if records {
+					dialogFooter(func() { a.recognizedFooter(ink) })
+					return
 				}
+				dialogFooter(func() {
+					a.footText(just("识曲记录"), just(ink.muted), ink).OnClick(func() {
+						a.cancelSongRecognition()
+						a.recognized.open = true
+					})
+					ui.Spacer()
+					shut := now(func() bool { return !st.open })
+					type at struct{ listening, again bool }
+					by(func() at { return at{st.cancel != nil, st.status != "" || len(st.results) != 0} }, func(is at) {
+						if is.listening {
+							fillButton("取消识别", nil, ink.hover, ink.text).Disabled(shut).OnClick(a.cancelSongRecognition)
+							return
+						}
+						label := "开始识曲"
+						if is.again {
+							label = "再识别一次"
+						}
+						primaryButton(label, iconRecognition).Disabled(shut).OnClick(a.startSongRecognition)
+					})
+				})
 			})
 		})
 	})
-	if !s.open && s.cancel != nil {
-		a.cancelSongRecognition()
-	}
+}
+
+// recognitionBody is the dialog as it listens: where from, what it hears
+// and what it found.
+func (a *app) recognitionBody(ink paneInk) {
+	st := &a.songRecognition
+	ui.Row().Style(s.Padding(0, 28, 12, 28)).Children(func() {
+		a.segmented(func() int {
+			if a.settings.RecognizeMic {
+				return 1
+			}
+			return 0
+		}, func(i int) { a.setRecognitionSource(i == 1) }, "系统声音", "麦克风")
+	})
+	ui.Column().Style(s.Padding(4, 28, 4, 28), s.Gap(8), s.MinHeight(72), s.Justify(s.Center)).Children(func() {
+		when(func() bool { return st.cancel != nil }, a.recognitionMeter)
+		words := now(a.recognitionWords)
+		ui.Show(func() bool { return words() != "" }, func() {
+			ui.Text(words).Style(s.FontSize(13), s.TextColor(ink.muted), s.LineHeight(1.5))
+		})
+		each(func() []recognition.Result { return st.results }, func(i int, result *recognition.Result) {
+			a.recognizedRow(i, *result, "", ink)
+		})
+	})
 }

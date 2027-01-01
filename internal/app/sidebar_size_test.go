@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Dragging the sidebar's edge widens it, as far as leaves the page its
@@ -24,12 +24,12 @@ func TestSidebarDrags(t *testing.T) {
 		t.Fatal("no edge to drag")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 10; i++ {
-		tt.Move(x+float32(i*10), y)
+		tt.MoveTo(ui.Point{X: x + float32(i*10), Y: y})
 		tt.Frame()
 	}
-	tt.Release(x+100, y)
+	tt.Release(ui.Point{X: x + 100, Y: y})
 	tt.Frame()
 	if w := a.sideWidth(1180); w < sidebarWidth+90 || w > sidebarWidth+110 {
 		t.Errorf("dragged 100 DIPs, the sidebar is %v wide", w)
@@ -56,9 +56,9 @@ func TestSidebarSizeFrames(t *testing.T) {
 		a := newTestApp()
 		a.settings = defaultSettings()
 		a.settings.SidebarSize, a.settings.SidebarWidth = c.size, c.width
-		a.profile = &netease.Profile{UserID: 1, Nickname: "nya_owo"}
-		a.mine = []netease.Playlist{{ID: 1, Name: "nya_owo喜欢的音乐", SpecialType: 5}, {ID: 2, Name: "此生无悔入MC（建造专用BGM合集）"}}
-		a.saved = []netease.Playlist{{ID: 3, Name: "大叔追云彩视频BGM收藏"}, {ID: 4, Name: "网易云欧美热歌榜"}}
+		a.profile = &music.Account{ID: "1", Name: "nya_owo"}
+		a.mine = []music.Playlist{fixtureList(music.Playlist{ID: "1", Name: "nya_owo喜欢的音乐", Fixed: true}), fixtureList(music.Playlist{ID: "2", Name: "此生无悔入MC（建造专用BGM合集）"})}
+		a.saved = []music.Playlist{fixtureList(music.Playlist{ID: "3", Name: "大叔追云彩视频BGM收藏"}), fixtureList(music.Playlist{ID: "4", Name: "网易云欧美热歌榜"})}
 		tt := ui.NewTester(a.view, 1180, 780)
 		tt.SetDark(true)
 		tt.Frame()

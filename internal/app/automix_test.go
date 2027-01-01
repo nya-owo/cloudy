@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 type fakeFinder struct{ closed bool }
@@ -111,6 +111,7 @@ func TestAutomixRowDownloads(t *testing.T) {
 	a, _ := automixTestApp(t, false)
 	a.settings.setTransition(transitionSmart)
 	a.openSettingsAt(settingsPlayback)
+	a.settingsView.sound = soundTransition
 	tt := ui.NewTester(a.view, 1200, 900)
 	settle(tt)
 	if _, ok := tt.Find("完全体模型"); !ok {
@@ -120,6 +121,7 @@ func TestAutomixRowDownloads(t *testing.T) {
 
 	// Not 智能: no row.
 	a.settings.setTransition(transitionFade)
+	a.redraw()
 	settle(tt)
 	if _, ok := tt.Find("完全体模型"); ok {
 		t.Error("the models' row without smart transitions")
@@ -174,6 +176,7 @@ func TestAutomixRowsFollowUse(t *testing.T) {
 		a.settings.setTransition(transitionSmart)
 		a.settings.AutomixUse = c.use
 		a.openSettingsAt(settingsPlayback)
+		a.settingsView.sound = soundTransition
 		tt := ui.NewTester(a.view, 1200, 900)
 		settle(tt)
 		_, useRow := tt.Find("使用完全体")
@@ -199,6 +202,7 @@ func TestAutomixDownloadAsksFirst(t *testing.T) {
 	}
 	a.settings.setTransition(transitionSmart)
 	a.openSettingsAt(settingsPlayback)
+	a.settingsView.sound = soundTransition
 	tt := ui.NewTester(a.view, 1200, 900)
 	settle(tt)
 	if err := tt.Click("下载"); err != nil {
@@ -221,6 +225,7 @@ func TestAutomixDownloadAsksFirst(t *testing.T) {
 	// The settings away, the only 下载 is the dialog's.
 	a.settingsView.open = false
 	a.automix.asking = true
+	a.redraw()
 	settle(tt)
 	if err := tt.Click("下载"); err != nil {
 		t.Fatal(err)

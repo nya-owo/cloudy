@@ -2,20 +2,21 @@ package app
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
-// localIndex is what the player looks a NetEase song up in, to play it from
-// a file the listener has rather than from the network (#84): the local
-// music folders' files that say which NetEase song they are, by its ID, and
-// with PreferLocal, every file of theirs that does not, by its title and
-// first artist. The downloads' own are a.dl.files.
+// localIndex is what the player looks a song up in, to play it from a file
+// the listener has rather than from the network (#84): the local music
+// folders' files that say which song of a source they are, by it, and with
+// PreferLocal, every file of theirs that does not, by its title and first
+// artist. The downloads' own are a.dl.files.
 type localIndex struct {
-	ids    map[int64]string
+	ids    map[music.Ref][]string
 	byName map[string][]localCandidate
 }
 
@@ -34,17 +35,12 @@ const localMatchSlack = 2000
 // or the setting changed. On the main thread; the player reads it on its
 // own.
 func (a *app) noteLocalFiles() {
-	idx := &localIndex{ids: map[int64]string{}}
-	for _, it := range a.lib.items {
-		if id := it.Track.ID; id > 0 && idx.ids[id] == "" {
-			idx.ids[id] = it.Path
-		}
-	}
+	idx := &localIndex{ids: downloadFiles(a.lib.items)}
 	if a.settings.PreferLocal {
 		idx.byName = map[string][]localCandidate{}
-		add := func(tr netease.Track, path string) {
-			if tr.ID > 0 || path == "" {
-				return // a NetEase song's file is found by its ID
+		add := func(tr music.Track, path string) {
+			if tr.Source != music.Local || path == "" {
+				return // a source's song's file is found by the song
 			}
 			if key := localMatchKey(tr); key != "" {
 				idx.byName[key] = append(idx.byName[key], localCandidate{path, tr.Duration})
@@ -63,25 +59,27 @@ func (a *app) noteLocalFiles() {
 // localFileFor is the file the song t plays from, or "" for the network: a
 // download of it, a file of the local music folders that says it is the
 // song, or, with PreferLocal, one by its title and first artist and as
-// long. It is safe on any goroutine.
-func (a *app) localFileFor(t netease.Track) string {
-	if path := a.downloadedFile(t.ID); path != "" {
-		return path
-	}
-	idx, _ := a.localFiles.Load().(*localIndex)
-	if idx == nil {
-		return ""
-	}
-	if path := idx.ids[t.ID]; path != "" {
-		return path
-	}
-	if idx.byName == nil || t.Duration <= 0 {
-		return ""
-	}
-	for _, c := range idx.byName[localMatchKey(t)] {
-		if c.duration > 0 && max(c.duration-t.Duration, t.Duration-c.duration) <= localMatchSlack {
-			return c.path
+// long. One moved or deleted since is passed over for the next. It is safe on
+// any goroutine.
+func (a *app) localFileFor(t music.Track) string {
+	paths := slices.Clone(a.downloadedFiles(t.Ref()))
+	if idx, _ := a.localFiles.Load().(*localIndex); idx != nil {
+		paths = append(paths, idx.ids[t.Ref()]...)
+		if idx.byName != nil && t.Duration > 0 {
+			for _, c := range idx.byName[localMatchKey(t)] {
+				if c.duration > 0 && max(c.duration-t.Duration, t.Duration-c.duration) <= localMatchSlack {
+					paths = append(paths, c.path)
+				}
+			}
 		}
+	}
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	if len(paths) > 0 {
+		return paths[0]
 	}
 	return ""
 }
@@ -89,7 +87,7 @@ func (a *app) localFileFor(t netease.Track) string {
 // localMatchKey is a song's title and first artist, as a file's tags and
 // NetEase may each write them: in any case, full-width or not, spaced
 // anyhow. "" without either.
-func localMatchKey(t netease.Track) string {
+func localMatchKey(t music.Track) string {
 	artist := ""
 	if len(t.Artists) > 0 {
 		artist = t.Artists[0].Name
@@ -125,8 +123,8 @@ func localFold(s string) string {
 func (a *app) scanDownloadsSoon() {
 	time.AfterFunc(6*time.Second, func() {
 		a.post(func() {
-			if a.dl.loaded {
-				return
+			if a.dl.scanGen > 0 {
+				return // read since
 			}
 			if info, err := os.Stat(a.downloadFolder()); err == nil && info.IsDir() {
 				a.loadDownloads(true)

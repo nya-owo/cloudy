@@ -2,21 +2,32 @@ package app
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 // Expanding lyric export options must stop requesting frames once the dialog has settled.
 func TestLyricDownloadStopsAnimating(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.openLyricDownload(netease.Track{Name: "song"})
-	tt := ui.NewTester(func(c *ui.Context) { a.pal = paletteFor(c.Theme()); a.motion = motionFull; a.lyricDownloadDialog(c) }, 600, 620)
+	a.openLyricDownload(namedSong(0, "song"))
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
+		a.pal = paletteFor(c.Theme())
+		a.motion = motionFull
+		a.lyricDownloadDialog()
+	}, 600, 620)
 	tt.SetScale(0.3)
 	for _, control := range []string{"切换歌词时间戳", "切换歌词翻译", "切换歌词翻译", "切换分离翻译", "切换歌词时间戳", "切换分离翻译"} {
 		if err := tt.Click(control); err != nil {
@@ -24,7 +35,7 @@ func TestLyricDownloadStopsAnimating(t *testing.T) {
 		}
 		tt.Advance(time.Second)
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("dialog kept requesting frames after %s settled", control)
 		}
 	}
@@ -36,12 +47,12 @@ func transitionPlaylist() *app {
 	a.settings = defaultSettings()
 	a.settings.GlobalGlass = true
 	a.settings.BarSpin = false
-	tracks := make([]netease.Track, 200)
+	tracks := make([]music.Track, 200)
 	for i := range tracks {
-		tracks[i] = netease.Track{ID: int64(i + 1), Name: fmt.Sprintf("Track %03d", i+1), Duration: 200000}
+		tracks[i] = fixtureTrack(int64(i+1), music.Track{Name: fmt.Sprintf("Track %03d", i+1), Duration: 200000})
 	}
-	a.route = route{page: pagePlaylist, id: 7}
-	a.playlists[7] = &netease.Playlist{ID: 7, Name: "Playlist", Tracks: tracks, TrackCount: len(tracks)}
+	a.route = route{page: pagePlaylist, ref: neteaseRef(7)}
+	a.playlists[neteaseRef(7)] = new(fixtureList(music.Playlist{ID: "7", Name: "Playlist", Tracks: tracks, TrackCount: len(tracks)}))
 	a.pl.Cue(tracks[:2])
 	a.pl.SetLyrics(nil)
 	return a
@@ -55,10 +66,11 @@ func BenchmarkNowPlayingTransition(b *testing.B) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	a.nowPlaying = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if a.npK < npTextStart || a.npK >= 1 {
+	if a.npK.Get() < npTextStart || a.npK.Get() >= 1 {
 		b.Fatalf("expected a transition with invisible page text, got %v", a.npK)
 	}
 	b.ReportAllocs()
@@ -75,7 +87,7 @@ func TestNowPlayingRestoresHiddenPlaylist(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
-	a.trackList.ScrollTo(25, ui.Start)
+	a.trackList.ScrollTo(25, style.Start)
 	tt.Frame()
 	first, _ := a.trackList.Visible()
 	if first <= 0 {
@@ -83,10 +95,12 @@ func TestNowPlayingRestoresHiddenPlaylist(t *testing.T) {
 	}
 	for _, wait := range []time.Duration{120 * time.Millisecond, time.Second} {
 		a.nowPlaying = true
+		a.redraw()
 		tt.Frame()
 		tt.Advance(wait)
 		tt.Frame()
 		a.nowPlaying = false
+		a.redraw()
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -96,16 +110,20 @@ func TestNowPlayingRestoresHiddenPlaylist(t *testing.T) {
 	}
 	// Reverse a closing animation while the playlist is still invisible.
 	a.nowPlaying = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	a.nowPlaying = false
+	a.redraw()
 	tt.Frame()
 	tt.Advance(80 * time.Millisecond)
 	a.nowPlaying = true
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	// A different track and zoom rebuild the playback layout while covered.
 	a.pl.Next()
+	a.redraw()
 	tt.SetZoom(1.1)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
@@ -139,8 +157,8 @@ func TestNowPlayingRestoresHiddenPlaylist(t *testing.T) {
 func playingApp() (*app, *ui.Tester, *int) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	tr := netease.Track{ID: 7, Name: "宝船", Artists: []netease.Artist{{Name: "DOUDOU"}}, Duration: 200000}
-	a.pl.Cue([]netease.Track{tr})
+	tr := fixtureTrack(7, music.Track{Name: "宝船", Artists: []music.Artist{{Name: "DOUDOU"}}, Duration: 200000})
+	a.pl.Cue([]music.Track{tr})
 	// A line every 10 seconds, sung over the first 5 of them.
 	var lrc string
 	for i := range 12 {
@@ -155,7 +173,7 @@ func playingApp() (*app, *ui.Tester, *int) {
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -163,13 +181,14 @@ func playingApp() (*app, *ui.Tester, *int) {
 // second, with playback held at pos.
 func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	a.pl.Seek(pos)
+	a.redraw()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -177,24 +196,22 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	return asked
 }
 
-// The bar's cover turning asks for a few frames a second, which only paint it:
-// the view isn't built for it, as a pose at the display's rate would have the
-// window painted, for what doesn't change.
+// The bar's cover turns smoothly, in 60 frames a second: in 15 it was seen to
+// go by steps.
 func TestBarDiscFrames(t *testing.T) {
-	a, tt, builds := playingApp()
+	a, tt, _ := playingApp()
 	a.pl.TogglePlay()
+	a.redraw()
 	tt.Frame()
 	if !a.pl.Playing() {
 		t.Skip("the fixture doesn't play")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	was := *builds
-	if n := framesAt(a, tt, 12*time.Second); n > 16 {
+	before := tt.Stats().Frames
+	tt.Advance(time.Second)
+	if n := tt.Stats().Frames - before; n < 55 || n > 75 {
 		t.Errorf("it asks for %d frames a second", n)
-	}
-	if n := *builds - was; n > 4 {
-		t.Errorf("it built the view %d times", n)
 	}
 }
 
@@ -237,12 +254,14 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.art.art[netease.Sized("a", 600)+"#backdrop"] = &artwork{tint: ui.RGB(200, 40, 40)}
-	a.art.art[netease.Sized("b", 600)+"#backdrop"] = &artwork{tint: ui.RGB(40, 40, 200)}
+	a.art.art[picture.Sized("a", 600)+"#backdrop"] = &artwork{tint: style.RGB(200, 40, 40)}
+	a.art.art[picture.Sized("b", 600)+"#backdrop"] = &artwork{tint: style.RGB(40, 40, 200)}
 	q := a.pl.Queue()
-	q[1].Album.PicURL, q[2].Album.PicURL = "a", "b"
+	q[1].Album.ImageURL, q[2].Album.ImageURL = "a", "b"
+	a.redraw()
 	tt.Frame()
 	a.pl.Next()
+	a.redraw()
 	tt.Frame()
 	if a.backdropCache.before == nil {
 		t.Fatal("the backdrop changed songs without fading")
@@ -257,17 +276,21 @@ func TestBackdropFadeEnds(t *testing.T) {
 // The FM stack stops requesting frames after its covers have changed places.
 func TestFMCoverRestFrames(t *testing.T) {
 	a := newTestApp()
-	a.pl.Cue([]netease.Track{{ID: 1}, {ID: 2}, {ID: 3}})
-	a.pl.AttachRadio(fmRadio(netease.FMDefault), func(func([]netease.Track)) {})
-	tt := ui.NewTester(func(c *ui.Context) { a.fmCovers(c, a.pl.Current()) }, 360, 300)
+	a.pl.Cue([]music.Track{fixtureSong(1), fixtureSong(2), fixtureSong(3)})
+	a.pl.AttachRadio(fmRadio(music.FMDefault), func(func([]music.Track)) {})
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.fmCovers(a.pl.Current)
+	}, 360, 300)
 	tt.Frame()
 	a.pl.Next()
+	a.redraw()
 	tt.Frame()
 	tt.Advance(3 * time.Second)
 	tt.Frame()
 	for range 10 {
 		tt.Advance(100 * time.Millisecond)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("the resting FM stack still asks for frames")
 		}
 	}
@@ -278,10 +301,12 @@ func TestPlaylistFilterRestFrames(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
 	a.motion = motionFull
-	a.featured = []netease.Playlist{{ID: 1}}
-	tt := ui.NewTester(func(c *ui.Context) {
+	a.featured = []music.Playlist{{ID: "1"}}
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		c := ui.Current()
 		a.pal = paletteFor(c.Theme())
-		a.recommendedPlaylists(c)
+		a.recommendedPlaylists()
 	}, 1180, 700)
 	tt.Frame()
 	tt.Frame()
@@ -289,8 +314,45 @@ func TestPlaylistFilterRestFrames(t *testing.T) {
 	tt.Frame()
 	for range 10 {
 		tt.Advance(100 * time.Millisecond)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatal("the settled category capsule still asks for frames")
 		}
 	}
 }
+
+// Behind glass the backdrop lets some of the page through, as much of it
+// while one song's fades into the next's as before and after.
+func TestBackdropFadeKeepsItsStrength(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.Fog = false
+	cover := func() *artwork {
+		img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+		draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{40, 90, 160, 255}), image.Point{}, draw.Src)
+		return &artwork{backdrop: ui.NewBitmap(img), tint: style.RGB(40, 90, 160)}
+	}
+	art := cover()
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		a.pal = paletteFor(ui.Current().Theme())
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(255, 255, 255))).Children(func() {
+			a.backdrop(now(func() *artwork { return art }), now(func() style.Color { return art.tint }), func() float32 { return 0.53 })
+		})
+	}, 220, 160)
+	look := func() color.RGBA {
+		tt.Frame()
+		return tt.Image().RGBAAt(110, 80)
+	}
+	was := look()
+	art = cover()
+	a.redraw()
+	for i := range 8 {
+		is := look()
+		if d := max(diff8(is.R, was.R), diff8(is.G, was.G), diff8(is.B, was.B)); d > 3 {
+			t.Errorf("%d ms into the fade the page is %v, before it %v", i*100, is, was)
+		}
+		tt.Advance(100 * time.Millisecond)
+	}
+}
+
+func diff8(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }

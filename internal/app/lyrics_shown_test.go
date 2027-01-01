@@ -3,7 +3,7 @@ package app
 import (
 	"testing"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // A piece NetEase gives only 纯音乐，请欣赏 for, with who made it or not, has

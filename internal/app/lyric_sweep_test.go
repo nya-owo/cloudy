@@ -4,9 +4,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 func sweepWords(texts ...string) []lyrics.Word {
@@ -21,7 +23,7 @@ func sweepWords(texts ...string) []lyrics.Word {
 // row by row, never back, over a line wrapped to two rows.
 func TestSweepMovesOn(t *testing.T) {
 	words := sweepWords("Why ", "do ", "the ", "stars ", "shine ", "so ", "bright ", "tonight")
-	l := layoutSweep(words, ui.Font{Size: 40, Weight: 800, LineHeight: 1.25}, 260, npLyricSpacing, false)
+	l := layoutSweep(words, lineFont{size: 40, weight: 800, lineHeight: 1.25}, 260, npLyricSpacing, false)
 	if len(l.rows) < 2 {
 		t.Fatalf("want the line wrapped, got %d rows", len(l.rows))
 	}
@@ -44,10 +46,10 @@ func TestSweepMovesOn(t *testing.T) {
 // ends, not a space's width before.
 func TestSweepLeavesSpaces(t *testing.T) {
 	words := sweepWords("hello ", "world")
-	l := layoutSweep(words, ui.Font{Size: 40, Weight: 800, LineHeight: 1.25}, 0, npLyricSpacing, false)
+	l := layoutSweep(words, lineFont{size: 40, weight: 800, lineHeight: 1.25}, 0, npLyricSpacing, false)
 	_, end := l.sweepTo(0, 1)
 	_, start := l.sweepTo(1, 0)
-	alone := layoutSweep(sweepWords("hello"), ui.Font{Size: 40, Weight: 800, LineHeight: 1.25}, 0, npLyricSpacing, false)
+	alone := layoutSweep(sweepWords("hello"), lineFont{size: 40, weight: 800, lineHeight: 1.25}, 0, npLyricSpacing, false)
 	if abs32(end-alone.w) > 1 {
 		t.Errorf("hello sung through at x %.1f, its letters end at %.1f", end, alone.w)
 	}
@@ -83,12 +85,12 @@ func TestLyricClock(t *testing.T) {
 	t0 := time.Unix(1000, 0)
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 	// The player's position moves 10 ms at a time; frames come every 7 ms.
-	shown := k.read(t0, ms(5000), 1, true, 1)
+	shown := k.read(t0, ms(5000), clockKey(1), true, 1)
 	last := shown
 	for n := 1; n <= 300; n++ {
 		now := t0.Add(ms(7 * n))
 		pos := ms(5000 + (7*n)/10*10)
-		shown = k.read(now, pos, 1, true, 1)
+		shown = k.read(now, pos, clockKey(1), true, 1)
 		if shown < last {
 			t.Fatalf("frame %d: went back from %v to %v", n, last, shown)
 		}
@@ -102,15 +104,15 @@ func TestLyricClock(t *testing.T) {
 	}
 	// A seek: at once.
 	now := t0.Add(ms(7 * 301))
-	if got := k.read(now, ms(60000), 1, true, 1); got != ms(60000) {
+	if got := k.read(now, ms(60000), clockKey(1), true, 1); got != ms(60000) {
 		t.Errorf("after a seek: %v", got)
 	}
 	// Paused: the player's position, as it is.
-	if got := k.read(now.Add(ms(7)), ms(60010), 1, false, 1); got != ms(60010) {
+	if got := k.read(now.Add(ms(7)), ms(60010), clockKey(1), false, 1); got != ms(60010) {
 		t.Errorf("paused: %v", got)
 	}
 	// Another song: its position.
-	if got := k.read(now.Add(ms(14)), ms(20), 2, true, 1); got != ms(20) {
+	if got := k.read(now.Add(ms(14)), ms(20), clockKey(2), true, 1); got != ms(20) {
 		t.Errorf("another song: %v", got)
 	}
 }
@@ -123,12 +125,14 @@ func TestPaintLineSung(t *testing.T) {
 		line := lyrics.Line{Text: "WWWWWWWW", Timed: true, Words: []lyrics.Word{{Text: "WWWWWWWW", Start: 0, End: 2 * time.Second}}}
 		a := &app{sweepPosFixed: time.Second}
 		st := linesStyle{size: 40, weight: 800, lineHeight: 1.25}
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.RGB(0, 0, 0))
-			ui.Box(c).Absolute().Left(20).Top(20).Draw(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+			a.liveHere()
+			c := ui.Current()
+			c.Root().Style(s.Background(s.RGB(0, 0, 0)))
+			ui.Box().Style(s.Position(s.Absolute), s.Left(20), s.Top(20), s.Width(600), s.Height(80)).Draw(func(p *ui.Painter, r ui.Rect) {
 				lay := a.sweepFor(line.Words, a.sweepFont(st), 0, npLyricSpacing, false)
-				a.paintLineSung(p, ui.Rect{X: r.X, Y: r.Y, W: lay.w, H: lay.h}, line, st)
-			}).Width(600).Height(80)
+				a.paintLineSung(p, ui.Rect{X: r.X, Y: r.Y, W: lay.w, H: lay.h}, line, 0, st)
+			})
 		}, 640, 120)
 		img := tt.Image()
 		lay := a.sweepLaid[0]
@@ -174,3 +178,6 @@ func TestSweepRate(t *testing.T) {
 		t.Errorf("comments kept beside the queue: %v a second, want %v", got, sweepFPS)
 	}
 }
+
+// clockKey is NetEase's song id as the lyric clock knows it.
+func clockKey(id int64) music.TrackKey { return music.TrackKey{Ref: neteaseRef(id)} }

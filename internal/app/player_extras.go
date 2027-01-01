@@ -3,9 +3,10 @@ package app
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // toggleLyricTrans shows or hides the translations of lyrics, and says
@@ -49,20 +50,19 @@ func (a *app) setLyricUnder(i int) {
 
 // addToPlaylistMenu opens, above the player bar's button b, the playlists
 // the song tr can be added to; signed out, it asks the listener to sign in.
-func (a *app) addToPlaylistMenu(b ui.Element, tr *netease.Track) {
+func (a *app) addToPlaylistMenu(b ui.Element, tr *music.Track) {
 	if a.profile == nil {
 		a.toast = "登录后才能添加到歌单"
 		a.openLogin()
 		a.redraw()
 		return
 	}
-	song := *tr
-	acts := a.playlistActions(&song, 0)
+	acts := a.playlistActions(tr, music.Ref{})
 	if len(acts) == 0 || len(acts[0].sub) == 0 {
 		return
 	}
 	// The submenu's groups, as a menu of their own: new, then the lists.
-	a.menuBelow(b, false, acts[0].sub, a.songHead(&song))
+	a.menuBelow(b, false, acts[0].sub, a.songHead(tr))
 }
 
 // podcastSpeeds are the speeds episodes play at, their pitch kept.
@@ -89,21 +89,19 @@ func (a *app) setPodcastSpeed(v float64) {
 
 // speedButton is an episode's speed in Now Playing: a click goes to the
 // next of podcastSpeeds, after the last back to the first.
-func (a *app) speedButton(c *ui.Context) {
-	cur := a.settings.PodcastSpeed
-	if cur <= 0 {
-		cur = 1
+func (a *app) speedButton() {
+	speed := func() float64 {
+		if v := a.settings.PodcastSpeed; v > 0 {
+			return v
+		}
+		return 1
 	}
-	b := ui.ButtonBase(c.Key("np-speed")).Height(18).PaddingX(7).Radius(999).AlignItems(ui.Center).FocusRing(false).Label("播放速度")
-	bg := white.Alpha(0.12)
-	if b.Hovered() {
-		bg = white.Alpha(0.2)
-	}
-	b.Background(bg).Children(func() {
-		ui.Text(c, speedLabel(cur)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(white.Alpha(0.85))
-	})
-	if b.Clicked() {
-		next := podcastSpeeds[0]
+	ui.ButtonBase().Label("播放速度").FocusRing(false).Style(s.Height(18), s.PaddingX(7), s.Radius(999), s.Align(s.Center),
+		s.Background(white.Alpha(0.12)), s.Hover(s.Background(white.Alpha(0.2)))).Children(func() {
+		ui.Text(now(func() string { return speedLabel(speed()) })).
+			Style(s.FontSize(10.5), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(white.Alpha(0.85)))
+	}).OnClick(func() {
+		cur, next := speed(), podcastSpeeds[0]
 		for i, v := range podcastSpeeds {
 			if v == cur && i+1 < len(podcastSpeeds) {
 				next = podcastSpeeds[i+1]
@@ -111,23 +109,29 @@ func (a *app) speedButton(c *ui.Context) {
 		}
 		a.setPodcastSpeed(next)
 		a.say("speed", "播放速度 "+speedLabel(next))
-	}
+	})
 }
 
 // podcastSpeedRow chooses the speed of episodes in the settings.
-func (a *app) podcastSpeedRow(c *ui.Context, row func(string, string, func())) {
+func (a *app) podcastSpeedRow(row func(string, string, func())) {
 	row("播客播放速度", "加快或放慢节目，声音的音调保持不变；也可以在播放页点速度切换", func() {
-		labels := make([]string, len(podcastSpeeds))
-		chosen := speedLabel(a.settings.PodcastSpeed)
-		for i, v := range podcastSpeeds {
-			labels[i] = speedLabel(v)
-		}
-		if a.valueSelect(c.Key("podcast-speed"), "播客播放速度", &chosen, labels) {
-			for _, v := range podcastSpeeds {
-				if speedLabel(v) == chosen {
-					a.setPodcastSpeed(v)
+		a.valueSelect(choice{
+			label: "播客播放速度",
+			at:    func() string { return speedLabel(a.settings.PodcastSpeed) },
+			options: func() []string {
+				labels := make([]string, len(podcastSpeeds))
+				for i, v := range podcastSpeeds {
+					labels[i] = speedLabel(v)
 				}
-			}
-		}
+				return labels
+			},
+			pick: func(chosen string) {
+				for _, v := range podcastSpeeds {
+					if speedLabel(v) == chosen {
+						a.setPodcastSpeed(v)
+					}
+				}
+			},
+		})
 	})
 }

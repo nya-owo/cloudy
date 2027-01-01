@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"netease-music-mygo/internal/lyrics"
+	"github.com/nya-owo/cloudy/internal/lyrics"
 )
 
 // A Role is how a section is set: quiet, middling or loud.

@@ -15,12 +15,22 @@ func TestLinuxNowPlayingCaptionControls(t *testing.T) {
 	for _, inset := range []float32{132, 52, 0} {
 		bar := ui.TitleBar{Height: buttonsHeight, Right: inset}
 		tt.SetTitleBar(bar)
-		tt.Move(400, 160)
+		tt.MoveTo(ui.Point{X: 400, Y: 160})
+		a.redraw()
 		settle(tt)
 
 		closeButton, closeOK := tt.Find("关闭")
 		full, fullOK := tt.Find("全屏 (F11)")
-		gear, gearOK := tt.Find("设置")
+		// The gear after it: the main window under Now Playing has its own.
+		var gear ui.Rect
+		gearOK, after := false, false
+		for _, n := range tt.AccessAll() {
+			after = after || n.Name == "全屏 (F11)"
+			if after && n.Name == "设置" {
+				gear, gearOK = n.Bounds, true
+				break
+			}
+		}
 		if !closeOK || !fullOK || !gearOK {
 			t.Fatalf("title controls missing with right inset %.0f", inset)
 		}

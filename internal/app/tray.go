@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"log"
 	"runtime"
+	"slices"
 
 	"github.com/egoist/mygo"
 )
@@ -48,7 +49,7 @@ func (a *app) syncDock() {
 func (a *app) applyTray() {
 	switch show := showsTray(a.settings); {
 	case show && a.tray == nil:
-		icon, template := trayIcon(a.thumbDark)
+		icon, template := a.iconChoice().trayIcon(trayIconSize())
 		menu := a.trayMenu()
 		if runtime.GOOS == "windows" {
 			menu = nil // Right click belongs to the independent native-UI flyout.
@@ -92,7 +93,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		}
 	}
 	name := mygo.App.Name()
-	return mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{Label: "打开" + name, Click: run(a.showMain)},
 		mygo.Separator(),
 		{Label: "播放/暂停", Click: run(func() { a.pl.TogglePlay() })},
@@ -108,5 +109,10 @@ func (a *app) trayMenu() *mygo.Menu {
 		{Label: "检查更新…", Click: run(front(a.checkForUpdates))},
 		mygo.Separator(),
 		{Label: "退出" + name, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	})
+	}
+	if tbSupported {
+		// After 桌面歌词 开/关.
+		items = slices.Insert(items, 8, &mygo.MenuItem{Label: "任务栏歌词 开/关", Click: run(a.toggleTaskbarLyrics)})
+	}
+	return mygo.NewMenu(items)
 }

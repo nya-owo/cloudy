@@ -2,14 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
-	"netease-music-mygo/internal/speech"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/speech"
 )
 
 const sec = time.Second
@@ -86,7 +87,7 @@ func captionsTestApp(t *testing.T, installed bool) *app {
 	modelInstalled = func(string) bool { return installed }
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.pl.Cue([]netease.Track{{ID: 7, Name: "510 泰国侨批沉浮录", ProgramID: 42, Duration: 600000, Description: "下南洋"}})
+	a.pl.Cue([]music.Track{fixtureTrack(7, music.Track{Name: "510 泰国侨批沉浮录", Duration: 600000, Description: "下南洋", EpisodeID: "42"})})
 	a.nowPlaying = true
 	return a
 }
@@ -138,7 +139,7 @@ func TestCaptionClickSeeks(t *testing.T) {
 		{Start: 12 * sec, End: 16 * sec, Text: "有些话题是绕不开的。"},
 		{Start: 17 * sec, End: 20 * sec, Text: "比如说，我的婚姻结束了。"},
 	}
-	a.captions.program = 42
+	a.captions.program = neteaseRef(42)
 	a.captions.tr = &transcript{Model: speech.ModelName, Segments: segs, Spans: []span{{0, 20 * sec}}}
 	a.captions.lines = speech.Lines(segs)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -168,11 +169,12 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 		state captionState
 	}{
 		{"after a song", captionState{}},
-		{"after another episode", captionState{program: 41, tr: &transcript{Spans: []span{{0, 600 * sec}}}, lines: speech.Lines([]speech.Segment{{Start: 0, End: sec, Text: "上一期"}})}},
-		{"loaded, the audio not yet", captionState{program: 42, tr: &transcript{Model: speech.ModelName}}},
+		{"after another episode", captionState{program: neteaseRef(41), tr: &transcript{Spans: []span{{0, 600 * sec}}}, lines: speech.Lines([]speech.Segment{{Start: 0, End: sec, Text: "上一期"}})}},
+		{"loaded, the audio not yet", captionState{program: neteaseRef(42), tr: &transcript{Model: speech.ModelName}}},
 	} {
 		a.captions = c.state
 		a.captions.model = modelState{checked: true, installed: true}
+		a.redraw()
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText("正在识别…") || tt.HasText("上一期") || tt.HasText("这期节目没有识别到语音") || tt.HasText("字幕生成失败") {
@@ -180,7 +182,8 @@ func TestCaptionsOnTheirWay(t *testing.T) {
 		}
 	}
 	// Written down whole, with nothing said, there is no speech.
-	a.captions = captionState{program: 42, tr: &transcript{Spans: []span{{0, 600 * sec}}}, model: modelState{checked: true, installed: true}}
+	a.captions = captionState{program: neteaseRef(42), tr: &transcript{Spans: []span{{0, 600 * sec}}}, model: modelState{checked: true, installed: true}}
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText("这期节目没有识别到语音") {
 		t.Errorf("written down whole: %q", tt.Texts())
@@ -209,5 +212,68 @@ func TestCaptionModelLetGoWhenNothingAsks(t *testing.T) {
 	a.stopCaptions()
 	if cs.idle != nil {
 		t.Fatal("the model's timer kept after it was stopped")
+	}
+}
+
+// A transcription that breaks off goes on in a while, from where it was; one
+// that keeps failing at one place is given up, until the captions are turned
+// off and on or another episode plays.
+func TestCaptionsGoOnAfterAFailure(t *testing.T) {
+	a := captionsTestApp(t, true)
+	cs := &a.captions
+	a.syncCaptions()
+	cs.tr = &transcript{Model: speech.ModelName}
+	broken := errors.New("connection reset")
+	fail := func(from, heard time.Duration) {
+		w := &captionWork{program: cs.program, from: from, at: from, load: a.pl.Loads(), cancel: func() {}}
+		cs.work, cs.again = w, nil // the wait over
+		if heard > from {
+			a.captionHeard(w, heard)
+		}
+		a.captionDone(w, broken, false)
+	}
+	fail(0, 40*sec)
+	fail(40*sec, 0)
+	if cs.again == nil || cs.failed == cs.program {
+		t.Fatalf("not going on after %d failures", cs.fails)
+	}
+	fail(40*sec, 90*sec) // some more written down: counted anew
+	fail(90*sec, 0)
+	if cs.again == nil || cs.failed == cs.program {
+		t.Fatal("given up while it still gets on")
+	}
+	fail(90*sec, 0)
+	if cs.again != nil || cs.failed != cs.program {
+		t.Fatal("not given up")
+	}
+	a.syncCaptions()
+	if cs.failed != cs.program {
+		t.Fatal("it starts again by itself, given up")
+	}
+	// The player loads the episode again, as after its connection broke: what
+	// failed was the download before.
+	old := &captionWork{program: cs.program, load: a.pl.Loads(), cancel: func() {}}
+	again := *a.pl.Current()
+	a.pl.Clear()
+	a.pl.Cue([]music.Track{again})
+	a.syncCaptions()
+	if !cs.failed.IsZero() || cs.fails != 0 {
+		t.Fatal("the episode loaded again, it would not start")
+	}
+	a.captionDone(old, broken, false)
+	if cs.fails != 0 {
+		t.Fatal("a failure of the download before counts for this one")
+	}
+	fail(90*sec, 0)
+	a.settings.Captions = false
+	a.syncCaptions()
+	if !cs.failed.IsZero() || cs.fails != 0 {
+		t.Fatal("turned off and on, it would not start")
+	}
+	fail(90*sec, 0)
+	a.pl.Cue([]music.Track{fixtureTrack(8, music.Track{Name: "511", Duration: 600000, EpisodeID: "43"})})
+	a.syncCaptions()
+	if cs.again != nil || cs.fails != 0 {
+		t.Fatal("the last episode's failure counts for this one")
 	}
 }

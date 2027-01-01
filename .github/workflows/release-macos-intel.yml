@@ -24,6 +24,8 @@ jobs:
   build:
     name: macOS (Intel runner)
     runs-on: macos-15-intel
+    # Holds the signing key, and waits for the owner to approve the run.
+    environment: release
     timeout-minutes: 30
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
@@ -42,8 +44,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Use the icon on Apple's grid
+        # The plain .icns is made from resources/icon.png where Xcode 26 is
+        # not there to compile icon/AppIcon.icon; Windows' is larger (#636).
+        run: if [ -f resources/icon-mac.png ]; then cp resources/icon-mac.png resources/icon.png; fi
       - name: Build macOS apps and signed updates
         env:
+          # Keeps what cloudy-dev drives the windows of the new engine through;
+          # the inspector itself stays off in production.
+          MYGO_INSPECTOR: "1"
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform "darwin/arm64,darwin/amd64"
       - name: Wait for release and upload macOS assets
@@ -85,7 +94,7 @@ jobs:
             "$pkgs/Cloudy-${version}-amd64-macos.dmg" \
             "$out/darwin-amd64/${slug}-${version}-darwin-amd64.tar.gz"
           # The deltas the manifests list; none without an earlier version.
-          for delta in "$out"/darwin-*/"${slug}-${version}"-*-from-*.delta; do
+          for delta in "$out"/darwin-*/"${slug}"-*-to-"${version}"-*.delta; do
             test ! -e "$delta" || gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$delta"
           done
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \

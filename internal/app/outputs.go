@@ -7,10 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/audio"
-	"github.com/egoist/mygo/ui"
-
-	"netease-music-mygo/internal/player"
+	"github.com/nya-owo/cloudy/internal/audio"
+	"github.com/nya-owo/cloudy/internal/player"
 )
 
 // outputList is the system's audio outputs as last listed, for the
@@ -136,7 +134,7 @@ func sharedReason(err error) string {
 
 // outputRow lets the listener choose the output music plays through, where
 // the system lists them.
-func (a *app) outputRow(c *ui.Context, row func(string, string, func())) {
+func (a *app) outputRow(row func(string, string, func())) {
 	outs := a.outputs()
 	if len(outs) == 0 {
 		return
@@ -160,7 +158,7 @@ func (a *app) outputRow(c *ui.Context, row func(string, string, func())) {
 		desc = "所选设备现在不可用，暂时从系统默认设备播放"
 	}
 	row("输出设备", desc, func() {
-		if a.valueSelect(c.Key("output-device"), "输出设备", &chosen, labels) {
+		a.valueSelect(choice{label: "输出设备", at: just(chosen), options: func() []string { return labels }, pick: func(chosen string) {
 			a.settings.OutputDevice = ""
 			for i, o := range outs {
 				if labels[i+1] == chosen {
@@ -169,6 +167,6 @@ func (a *app) outputRow(c *ui.Context, row func(string, string, func())) {
 			}
 			a.applyOutput()
 			a.changed()
-		}
+		}})
 	})
 }

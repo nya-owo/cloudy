@@ -13,7 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/music"
 )
 
 // Expanding the sidebar keeps the page in place and the left button still opens the full page.
@@ -45,8 +45,39 @@ func TestSidebarPlaylistExpand(t *testing.T) {
 	if err := tt.Click("查看全部 12 个"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageUser, id: 1}) || !a.mineView.open[mineMade] {
+	if a.route != (route{page: pageUser, ref: neteaseRef(1)}) || !a.mineView.open[mineMade] {
 		t.Fatalf("left button opened %+v, want the complete playlist page", a.route)
+	}
+}
+
+// A playlist glides from the release even when the last move was a row away.
+func TestSidebarPlaylistLastStep(t *testing.T) {
+	a := mineApp(t, 8)
+	a.motion = motionFull
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	tt := ui.NewTester(a.view, 1200, 1200)
+	settle(tt)
+	const label = "拖动排序 歌单 3"
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatal("missing grip")
+	}
+	step := a.sideStep()
+	p := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(p, 0)
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 1.2*step})
+	tt.Frame()
+	tt.Release(ui.Point{X: p.X, Y: p.Y + 1.65*step})
+	start, _ := tt.Find(label)
+	tt.Advance(64 * time.Millisecond)
+	tt.Frame()
+	mid, _ := tt.Find(label)
+	settle(tt)
+	end, _ := tt.Find(label)
+	// Release itself advances the tester. The grip must already be past the
+	// last move, between the release and the destination, and keep going.
+	if start.Y < r.Y+1.65*step-1 || abs32(end.Y-r.Y-2*step) > 1 || mid.Y <= start.Y || mid.Y >= end.Y {
+		t.Fatalf("step %v: grip moved from %v to %v, %v, then %v", step, r.Y, start.Y, mid.Y, end.Y)
 	}
 }
 
@@ -66,10 +97,10 @@ func TestSidebarPlaylistDragKeepsOrder(t *testing.T) {
 	}
 	before := a.route
 	x, startY, endY := from.X+from.W/2, from.Y+from.H/2, liked.Y+liked.H/2
-	tt.Press(x, startY)
-	tt.Move(x, endY)
+	tt.Press(ui.Point{X: x, Y: startY}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: endY})
 	tt.Frame()
-	tt.Release(x, endY)
+	tt.Release(ui.Point{X: x, Y: endY})
 	tt.Frame()
 	want := []int64{100, 109, 101, 102, 103, 104, 105, 106, 107, 108, 110, 111}
 	if got := playlistIDs(a.orderedMine(a.mine)); !slices.Equal(got, want) || a.route != before {
@@ -86,12 +117,45 @@ func TestSidebarPlaylistDragKeepsOrder(t *testing.T) {
 	if err := json.Unmarshal(b, &reloaded); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reloaded.SidebarPlaylistOrder[a.profile.UserID], want) {
+	if !slices.Equal(reloaded.SidebarPlaylistOrder[a.uid()], want) {
 		t.Fatal("the new order was not saved for this account")
 	}
-	a.profile = &netease.Profile{UserID: 2}
+	a.profile = &music.Account{ID: "2"}
 	if !slices.Equal(playlistIDs(a.orderedMine(a.mine)), playlistIDs(a.mine)) {
 		t.Fatal("another account inherited the playlist order")
+	}
+}
+
+// The account signed in to after the window was built can drag its playlists,
+// and those the closed list leaves out keep their order.
+func TestSidebarPlaylistDragAfterSignIn(t *testing.T) {
+	a := mineApp(t, 12)
+	a.motion = motionOff
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.settings.SidebarPlaylistOrder = map[int64][]int64{1: {100, 111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101}}
+	tt := ui.NewTester(a.view, 1200, 1200)
+	tt.Frame()
+	lists := a.mine
+	a.signedIn(a.profile)
+	a.redraw()
+	tt.Frame()
+	a.mine = lists // as they come
+	a.redraw()
+	settle(tt)
+	from, found := tt.Find("拖动排序 歌单 10") // 109, the third of them
+	liked, pinned := tt.Find("我喜欢的音乐")
+	if !found || !pinned {
+		t.Fatalf("grip %v, liked songs %v", found, pinned)
+	}
+	x, startY, endY := from.X+from.W/2, from.Y+from.H/2, liked.Y+liked.H/2
+	tt.Press(ui.Point{X: x, Y: startY}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: endY})
+	tt.Frame()
+	tt.Release(ui.Point{X: x, Y: endY})
+	tt.Frame()
+	want := []int64{100, 109, 111, 110, 108, 107, 106, 105, 104, 103, 102, 101}
+	if got := playlistIDs(a.orderedMine(a.mine)); !slices.Equal(got, want) {
+		t.Fatalf("drag left order %v, not %v", got, want)
 	}
 }
 
@@ -101,18 +165,16 @@ func TestSidebarPlaylistDragScrolls(t *testing.T) {
 	a.settings.SidebarAll = true
 	a.motion = motionOff
 	var viewport ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.view(c)
-		viewport = a.navScroll.Bounds(c)
-	}, 1100, 760)
+	tt := ui.NewTester(a.view, 1100, 760)
 	tt.Frame()
+	viewport = a.mineSidebar.view.Bounds()
 	handle, ok := tt.Find("拖动排序 歌单 2")
 	if !ok || handle.Y+handle.H > viewport.Y+viewport.H {
 		t.Fatalf("first movable playlist is outside %v: %v", viewport, handle)
 	}
 	x, start, edge := handle.X+handle.W/2, handle.Y+handle.H/2, viewport.Y+viewport.H-5
-	tt.Press(x, start)
-	tt.Move(x, edge)
+	tt.Press(ui.Point{X: x, Y: start}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: edge})
 	tt.Frame()
 	for range 100 {
 		tt.Advance(16 * time.Millisecond)
@@ -121,10 +183,10 @@ func TestSidebarPlaylistDragScrolls(t *testing.T) {
 			break
 		}
 	}
-	tt.Release(x, edge)
+	tt.Release(ui.Point{X: x, Y: edge})
 	tt.Frame()
 	if got := playlistIDs(a.orderedMine(a.mine)); got[0] != 100 || got[len(got)-1] != 101 {
-		t.Fatalf("drag did not reach the end of the list, order %v, scroll %v", got, a.navScroll.Y)
+		t.Fatalf("drag did not reach the end of the list, order %v, scroll %v", got, a.navScroll.Y())
 	}
 }
 
@@ -181,8 +243,8 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := editTestApp()
-			a.playlists[tc.playlist] = &netease.Playlist{ID: tc.playlist, Name: tc.row}
-			a.pl.Cue(a.playlists[10].Tracks)
+			a.playlists[neteaseRef(tc.playlist)] = new(fixtureList(music.Playlist{ID: fixtureID(tc.playlist), Name: tc.row}))
+			a.pl.Cue(a.playlists[neteaseRef(10)].Tracks)
 			before := a.route
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
@@ -202,19 +264,19 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 			}
 
 			tt.Key(0, ui.KeyEnter)
-			tt.Frame()
+			settle(tt) // the rows grow back before they take clicks
 			if err := tt.Click(tc.row); err != nil {
 				t.Fatalf("the restored playlist cannot be opened: %v", err)
 			}
 			tt.Frame()
-			if a.route != (route{page: pagePlaylist, id: tc.playlist}) {
+			if a.route != (route{page: pagePlaylist, ref: neteaseRef(tc.playlist)}) {
 				t.Errorf("opened %+v, want playlist %d", a.route, tc.playlist)
 			}
 		})
 	}
 }
 
-// The plus still opens the naming dialog with both sections collapsed, without expanding either one.
+// The plus still asks for a name with both sections collapsed, without expanding either one.
 func TestNewPlaylistInCollapsedSidebar(t *testing.T) {
 	a := editTestApp()
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -232,8 +294,8 @@ func TestNewPlaylistInCollapsedSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.naming.open {
-		t.Error("the plus did not open the naming dialog")
+	if _, ok := tt.Find("歌单名称"); !a.naming.inSide || !ok {
+		t.Error("the plus did not ask for a name in the sidebar")
 	}
 	if !a.mineCollapsed || !a.savedCollapsed {
 		t.Error("the plus also toggled a playlist section")
@@ -249,8 +311,8 @@ func TestSidebarPlaylistsByRecentPlay(t *testing.T) {
 	a.settings.SidebarRecent = true
 	a.settings.SidebarPlaylistOrder = map[int64][]int64{1: {105, 104, 103, 102, 101}}
 	now := time.Now().Unix()
-	a.resume = resumeState{loaded: true, from: 103, spots: map[int64]listSpot{
-		102: {When: now - 60}, 104: {When: now - 3600}, 103: {When: now - 7200},
+	a.resume = resumeState{loaded: true, from: neteaseRef(103), spots: map[music.Ref]listSpot{
+		neteaseRef(102): {When: now - 60}, neteaseRef(104): {When: now - 3600}, neteaseRef(103): {When: now - 7200},
 	}}
 	want := []int64{100, 103, 102, 104, 101, 105}
 	if got := playlistIDs(a.orderedMine(a.mine)); !slices.Equal(got, want) {
@@ -298,14 +360,14 @@ func TestSidebarPlaylistDragFrames(t *testing.T) {
 	}
 	x, y := from.X+from.W/2, from.Y+from.H/2
 	step := a.side().row + sidePlaylistGap
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 6; i++ {
-		tt.Move(x, y+float32(i)*step/2)
+		tt.MoveTo(ui.Point{X: x, Y: y + float32(i)*step/2})
 		tt.Advance(40 * time.Millisecond)
 		tt.Frame()
 		save()
 	}
-	tt.Release(x, y+3*step)
+	tt.Release(ui.Point{X: x, Y: y + 3*step})
 	for range 6 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()

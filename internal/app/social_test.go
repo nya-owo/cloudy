@@ -3,30 +3,36 @@ package app
 import (
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"netease-music-mygo/internal/netease"
+	"github.com/nya-owo/cloudy/internal/download"
+	"github.com/nya-owo/cloudy/internal/music"
+	"github.com/nya-owo/cloudy/internal/picture"
 )
 
 // socialAlbum shows the page of an album many saved, in a window w wide.
 func socialAlbum(w int) (*app, *ui.Tester) {
 	a := newTestApp()
 	a.settings = defaultSettings()
-	a.profile = &netease.Profile{UserID: 1}
-	al := &netease.AlbumProfile{Album: netease.Album{ID: 7, Name: "朔望凝待之庭 Where Roads Are Pledged to Cross"}, PublishTime: 1773100800000,
-		Artists: []netease.Artist{{ID: 1, Name: "HOYO-MiX"}}, Description: "第二张挪德卡莱篇OST正式上线，专辑分为三张分碟，共收录73首原声音乐。"}
+	a.profile = &music.Account{ID: "1"}
+	al := new(fixtureAlbum(music.Album{ID: "7", Name: "朔望凝待之庭 Where Roads Are Pledged to Cross", Thread: "R_AL_3_" + "7", Artists: []music.Artist{{ID: "1", Name: "HOYO-MiX"}}, Description: "第二张挪德卡莱篇OST正式上线，专辑分为三张分碟，共收录73首原声音乐。", ReleasedAt: 1773100800000}))
 	for i := range 20 {
-		al.Songs = append(al.Songs, netease.Track{ID: int64(100 + i), Name: fmt.Sprintf("泊船入梦 %d", i+1), Artists: al.Artists, Duration: 120000})
+		al.Tracks = append(al.Tracks, fixtureTrack(int64(100+i), music.Track{Name: fmt.Sprintf("泊船入梦 %d", i+1), Artists: al.Artists, Duration: 120000}))
 	}
-	a.albums[7] = &albumData{album: al, counts: netease.Counts{Saved: 15381, Comments: 292, Shares: 413}}
-	a.route = route{page: pageAlbum, id: 7}
-	tt := ui.NewTester(a.view, w, 800)
+	a.albums[neteaseRef(7)] = &albumData{album: fixtureAlbumPage(*al), counts: music.Counts{Saved: 15381, Comments: 292, Shares: 413}}
+	a.route = route{page: pageAlbum, ref: neteaseRef(7)}
+	tt := ui.NewTester(a.view, float32(w), 800)
 	tt.Frame()
 	return a, tt
 }
@@ -35,11 +41,11 @@ func socialAlbum(w int) (*app, *ui.Tester) {
 // 收起评论 puts them away, and another page does not show them.
 func TestAlbumComments(t *testing.T) {
 	asked := make(chan string, 4)
-	threadComments = func(thread string, offset, limit int) (*netease.Comments, error) {
+	threadComments = func(_, thread string, offset, limit int) (*music.CommentPage, error) {
 		asked <- thread
-		return &netease.Comments{}, nil
+		return &music.CommentPage{}, nil
 	}
-	defer func() { threadComments = netease.ThreadComments }()
+	defer func() { threadComments = realThreadComments }()
 	a, tt := socialAlbum(1500)
 	if err := tt.Click("评论"); err != nil {
 		t.Fatal(err)
@@ -50,7 +56,7 @@ func TestAlbumComments(t *testing.T) {
 	settle(tt)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if !a.pageCommentsOut() || a.more.social.k < 0.99 {
+	if !a.pageCommentsOut() || a.more.social.k.Get() < 0.99 {
 		t.Fatalf("out %v, %v of the way", a.pageCommentsOut(), a.more.social.k)
 	}
 	if err := tt.Click("收起评论"); err != nil {
@@ -76,25 +82,26 @@ func TestAlbumComments(t *testing.T) {
 func TestAlbumCommentsApartFromTheSong(t *testing.T) {
 	type call struct {
 		thread string
-		id     int64
+		id     string
 	}
 	likes, deletes := make(chan call, 2), make(chan call, 2)
-	likeComment = func(thread string, id int64, like bool) error { likes <- call{thread, id}; return nil }
-	deleteComment = func(thread string, id int64) error { deletes <- call{thread, id}; return nil }
-	defer func() { likeComment, deleteComment = netease.LikeComment, netease.DeleteComment }()
+	likeComment = func(_, thread, id string, like bool) error { likes <- call{thread, id}; return nil }
+	deleteComment = func(_, thread, id string) error { deletes <- call{thread, id}; return nil }
+	defer func() { likeComment, deleteComment = realLikeComment, realDeleteComment }()
 	a, tt := socialAlbum(1500)
-	own, other := netease.Comment{ID: 9, Content: "我的"}, netease.Comment{ID: 8, Content: "神专"}
-	own.User.ID, other.User.ID = 1, 2
-	a.comments = commentState{track: 5, thread: "R_SO_4_5", loaded: true, total: 1, latest: []netease.Comment{{ID: 9}}}
-	a.more.social = pageSocial{out: true, at: a.route, gen: a.accountGen,
-		cs: commentState{thread: "R_AL_3_7", loaded: true, total: 292, latest: []netease.Comment{own, other}}}
+	own, other := music.Comment{ID: "9", Text: "我的"}, music.Comment{ID: "8", Text: "神专"}
+	own.AuthorID, other.AuthorID = "1", "2"
+	a.comments = commentState{track: neteaseKey(5), thread: "R_SO_4_5", loaded: true, total: 1, latest: []music.Comment{{ID: "9"}}}
+	a.more.social.out, a.more.social.at, a.more.social.gen = true, a.route, a.accountGen
+	a.more.social.cs = commentState{source: music.NetEase, thread: "R_AL_3_7", loaded: true, total: 292, latest: []music.Comment{own, other}}
+	a.redraw()
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if err := tt.Click("赞"); err != nil {
 		t.Fatal(err)
 	}
-	if got := wait(t, likes, "the like"); got != (call{"R_AL_3_7", 9}) {
+	if got := wait(t, likes, "the like"); got != (call{"R_AL_3_7", "9"}) {
 		t.Errorf("liked %+v", got)
 	}
 	tt.Frame()
@@ -105,7 +112,7 @@ func TestAlbumCommentsApartFromTheSong(t *testing.T) {
 	if err := tt.Click("确认删除评论"); err != nil {
 		t.Fatal(err)
 	}
-	if got := wait(t, deletes, "the delete"); got != (call{"R_AL_3_7", 9}) {
+	if got := wait(t, deletes, "the delete"); got != (call{"R_AL_3_7", "9"}) {
 		t.Errorf("deleted %+v", got)
 	}
 	if n := a.pageCommentCount(292); n != 291 {
@@ -120,22 +127,22 @@ func TestAlbumCommentsApartFromTheSong(t *testing.T) {
 // asked for before that do not undo it.
 func TestAlbumSavedCounted(t *testing.T) {
 	a, _ := socialAlbum(1200)
-	d := a.albums[7]
+	d := a.albums[neteaseRef(7)]
 	rev := d.countsRev
-	a.setAlbumSaved(*d.album, true)
+	a.setAlbumSaved(d.album.Album, true)
 	if d.counts.Saved != 15382 {
 		t.Errorf("saved by %d", d.counts.Saved)
 	}
-	d.countsCame(netease.Counts{Saved: 15381}, rev, nil)
+	d.countsCame(music.Counts{Saved: 15381}, rev, nil)
 	if d.counts.Saved != 15382 {
 		t.Error("numbers from before the save took its place")
 	}
-	a.setAlbumSaved(*d.album, false)
-	a.setAlbumSaved(*d.album, false)
+	a.setAlbumSaved(d.album.Album, false)
+	a.setAlbumSaved(d.album.Album, false)
 	if d.counts.Saved != 15381 {
 		t.Errorf("unsaved: saved by %d", d.counts.Saved)
 	}
-	d.countsCame(netease.Counts{}, d.countsRev, errors.New("offline"))
+	d.countsCame(music.Counts{}, d.countsRev, errors.New("offline"))
 	if d.counts.Comments != 292 {
 		t.Error("a failure lost the numbers")
 	}
@@ -145,16 +152,16 @@ func TestAlbumSavedCounted(t *testing.T) {
 // NetEase refuses.
 func TestPlaylistSavedCounted(t *testing.T) {
 	a := editTestApp()
-	pl := &netease.Playlist{ID: 30, SubscribedCount: 41010}
-	a.playlists[30] = pl
-	at := a.setSaved(*pl, true, 0)
-	if pl.SubscribedCount != 41011 {
-		t.Errorf("saved by %d", pl.SubscribedCount)
+	pl := new(fixtureList(music.Playlist{ID: "30", SavedCount: 41010}))
+	a.playlists[neteaseRef(30)] = pl
+	at := a.setSaved(neteaseRef(30), *pl, true, 0)
+	if pl.SavedCount != 41011 {
+		t.Errorf("saved by %d", pl.SavedCount)
 	}
-	a.setSaved(*pl, false, max(at, 0))
-	a.setSaved(*pl, false, 0)
-	if pl.SubscribedCount != 41010 {
-		t.Errorf("undone: saved by %d", pl.SubscribedCount)
+	a.setSaved(neteaseRef(30), *pl, false, max(at, 0))
+	a.setSaved(neteaseRef(30), *pl, false, 0)
+	if pl.SavedCount != 41010 {
+		t.Errorf("undone: saved by %d", pl.SavedCount)
 	}
 }
 
@@ -173,8 +180,9 @@ func TestSharePage(t *testing.T) {
 		t.Errorf("copied %q", copied)
 	}
 	a := editTestApp()
-	a.playlists[10].Creator.UserID, a.playlists[10].Privacy = a.profile.UserID, privatePlaylist
+	a.playlists[neteaseRef(10)].OwnerID, a.playlists[neteaseRef(10)].Private = a.myID(), true
 	tt = ui.NewTester(a.view, 1200, 800)
+	a.redraw()
 	tt.Frame()
 	if _, ok := tt.Find("分享"); ok {
 		t.Error("a private playlist offers its link")
@@ -210,6 +218,40 @@ func TestPageEndsBeforeTheDrawer(t *testing.T) {
 	}
 }
 
+// The cover's colors behind the top of a page go on behind the drawer of
+// comments: they ended where the page makes room for it, and the plain page
+// showed around the drawer (#736).
+func TestPageAuraGoesBehindTheDrawer(t *testing.T) {
+	a, _ := socialAlbum(1707)
+	a.motion = motionOff
+	a.settings.GlobalGlass, a.settings.MainGlass, a.settings.SidebarGlass = false, false, false // 纯色
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{30, 60, 220, 255}), image.Point{}, draw.Src)
+	url := "https://example.invalid/aura.jpg"
+	bmp := ui.NewBitmap(img)
+	a.art.add(picture.Sized(url, 600)+"#backdrop", &artwork{bmp: bmp, backdrop: bmp, tint: s.RGB(30, 60, 220), used: time.Now(), size: 1})
+	a.albums[neteaseRef(7)].album.Album.ImageURL = url
+	a.more.social = pageSocial{at: a.route, gen: a.accountGen, cs: commentState{thread: "R_AL_3_7", loaded: true}}
+	tt := ui.NewTester(a.view, 1707, 800)
+	look := func(out bool) color.RGBA {
+		a.more.social.out = out
+		a.redraw()
+		tt.Frame()
+		tt.Advance(2 * time.Second)
+		tt.Frame()
+		// Between the drawer and the window's edge.
+		m := tt.Image()
+		return m.RGBAAt(m.Bounds().Dx()*1699/1707, m.Bounds().Dy()*150/800)
+	}
+	in, out := look(false), look(true)
+	if in.B < in.R+40 {
+		t.Fatalf("no cover's color at the page's edge: %v", in)
+	}
+	if out != in {
+		t.Errorf("beside the drawer the page is %v, without the drawer %v", out, in)
+	}
+}
+
 // With NM_FRAMES set, saves the pages with their numbers, the comments in
 // and out, in both appearances and at four widths, for looking at them.
 func TestSocialFrames(t *testing.T) {
@@ -220,8 +262,8 @@ func TestSocialFrames(t *testing.T) {
 	comments := func(thread string) commentState {
 		cs := commentState{thread: thread, loaded: true, total: 292}
 		for i, text := range []string{"disc1\n1~7 皮拉米达城\n8 皮拉米达码头\n9~10 魔女的花园", "挪二专真的杀疯了，延续一专北欧风格的同时做出了探索", "最喜欢主题曲和柔月下的暗鸦了", "神专"} {
-			cm := netease.Comment{ID: int64(i + 1), Content: text, Time: 1773800000000, LikedCount: 449 - 100*i}
-			cm.User.Nickname, cm.IPLocation.Location = "听众", "北京"
+			cm := music.Comment{ID: strconv.FormatInt(int64(i+1), 10), Text: text, Time: 1773800000000, Likes: 449 - 100*i}
+			cm.Author, cm.Location = "听众", "北京"
 			if i < 2 {
 				cs.hot = append(cs.hot, cm)
 			} else {
@@ -237,22 +279,22 @@ func TestSocialFrames(t *testing.T) {
 					a, _ := socialAlbum(w)
 					thread := "R_AL_3_7"
 					if page != "album" {
-						pl := &netease.Playlist{ID: 30, Name: "原神bgm精选，学习工作用（至冬已更新）", Description: "所有专辑从头到尾听过一遍后，个人最喜欢的曲子们",
-							PlayCount: 1694961, SubscribedCount: 41010, CommentCount: 262, ShareCount: 402, Tracks: a.albums[7].album.Songs}
-						pl.Creator.UserID, pl.Creator.Nickname = 2, "Ritabita"
+						pl := new(fixtureList(music.Playlist{ID: "30", Name: "原神bgm精选，学习工作用（至冬已更新）", Description: "所有专辑从头到尾听过一遍后，个人最喜欢的曲子们", PlayCount: 1694961, Tracks: a.albums[neteaseRef(7)].album.Tracks, SavedCount: 41010, Comments: 262, Shares: 402}))
+						pl.OwnerID, pl.Owner = "2", "Ritabita"
 						if page == "liked" {
-							pl.Creator.UserID, pl.SpecialType, pl.SubscribedCount, pl.ShareCount, pl.Description = 1, 5, 1, 0, ""
+							pl.OwnerID, pl.Fixed, pl.SavedCount, pl.Shares, pl.Description = "1", true, 1, 0, ""
 						} else {
-							pl.Subscribed = true
+							pl.Saved = true
 						}
 						for i := range pl.Tracks {
-							pl.Tracks[i].Album.PicURL = fmt.Sprint("cover", i)
+							pl.Tracks[i].Album.ImageURL = fmt.Sprint("cover", i)
 						}
-						a.playlists[30] = pl
-						a.route, thread = route{page: pagePlaylist, id: 30}, "A_PL_0_30"
+						a.playlists[neteaseRef(30)] = pl
+						a.route, thread = route{page: pagePlaylist, ref: neteaseRef(30)}, "A_PL_0_30"
 					}
+					a.redraw()
 					a.more.social = pageSocial{out: out, at: a.route, gen: a.accountGen, cs: comments(thread)}
-					tt := ui.NewTester(a.view, w, 800)
+					tt := ui.NewTester(a.view, float32(w), 800)
 					tt.SetDark(dark)
 					tt.Frame()
 					tt.Advance(2 * time.Second)
@@ -276,9 +318,10 @@ func TestSocialFrames(t *testing.T) {
 func TestShareIsAnIcon(t *testing.T) {
 	a := newTestApp()
 	n := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			a.sharePill(c, "歌单", "喜欢的音乐", "https://music.163.com/playlist?id=1", n, headFit{pad: 18, gap: 10})
+	tt := ui.NewTester(func() {
+		a.liveHere()
+		ui.Row().Style(s.Padding(0, 0, 0, 20)).Children(func() {
+			a.sharePill("歌单", func() (string, string) { return "喜欢的音乐", "https://music.163.com/playlist?id=1" }, func() int { return n }, headFitting{just(float32(18)), just(float32(10))})
 		})
 	}, 600, 200)
 	tt.Frame()
@@ -290,8 +333,30 @@ func TestShareIsAnIcon(t *testing.T) {
 		t.Errorf("the share button is %v (found %v), want 36 × 36", r, ok)
 	}
 	n = 1200
+	a.redraw()
 	tt.Frame()
 	if !tt.HasText(count(1200)) {
 		t.Errorf("shared 1200 times, it shows %q", tt.Texts())
+	}
+}
+
+// The button of an album says how much of it is downloaded.
+func TestAlbumDownloadState(t *testing.T) {
+	a := queueDownloadApp(t)
+	songs := []music.Track{qsong(1, "a"), qsong(2, "b"), {Source: "netease", ID: "3", Name: "c", Unavailable: true}}
+	for i, want := range []int{albumNotDownloaded, albumNotDownloaded, albumDownloaded} {
+		if got := a.albumDownloadState(songs); got != want {
+			t.Errorf("%d songs downloaded: state %d, want %d", i, got, want)
+		}
+		if i < 2 {
+			a.dl.items = append(a.dl.items, download.Item{Track: songs[i], Path: "x.mp3"})
+			a.noteDownloads()
+		}
+	}
+	a.dl.items = a.dl.items[:1]
+	a.noteDownloads()
+	a.startDownload(songs[1])
+	if got := a.albumDownloadState(songs); got != albumDownloading {
+		t.Errorf("the last one in the queue: state %d", got)
 	}
 }

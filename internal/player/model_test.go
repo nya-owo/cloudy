@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"netease-music-mygo/internal/automix"
+	"github.com/nya-owo/cloudy/internal/automix"
 )
 
 // modelGrid is a grid as the model hears it: a beat every period seconds
