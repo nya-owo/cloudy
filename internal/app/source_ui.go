@@ -1,8 +1,6 @@
 package app
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	"github.com/nya-owo/cloudy/internal/music"
 )
 
@@ -100,11 +98,11 @@ func (a *app) missingSource(action string) string {
 }
 
 func (a *app) addSourceButton() {
-	label := "添加音源"
+	label, icon := "添加音源", iconPlus
 	if !a.showsPlugins() {
-		label = "去首页重试"
+		label, icon = "去首页重试", iconReload
 	}
-	ui.Button(label).OnClick(func() {
+	settingButton(a.inkOn(false), label, icon, false, false).OnClick(func() {
 		a.npComments, a.more.social.out = false, false
 		a.open(route{page: pageHome})
 	})

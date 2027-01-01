@@ -250,6 +250,10 @@ type settings struct {
 	TaskbarLyrics     bool   `json:"taskbarLyrics,omitempty"`
 	TaskbarLyricsSide string `json:"taskbarLyricsSide,omitempty"`
 	TaskbarLyricsSpot tbSpot `json:"taskbarLyricsSpot,omitzero"`
+	// TaskbarLyricsInk is their color, "light" or "dark", else as the
+	// taskbar's theme has it: one made see-through shows the wallpaper,
+	// which may be as dark, or as light, as the theme's words (#872).
+	TaskbarLyricsInk string `json:"taskbarLyricsInk,omitempty"`
 	// DeskWords lights the line sung word by word, as it is sung; off, the
 	// whole line is lit at once.
 	DeskWords bool `json:"deskWords"`

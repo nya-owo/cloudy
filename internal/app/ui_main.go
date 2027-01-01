@@ -170,6 +170,10 @@ func (a *app) view() {
 	})
 	a.dialogs()
 	a.menuOverlay()
+	c.SetAppMenus(a.textMenu)
+	c.OnKeyFirst(func(k ui.KeyEvent) bool {
+		return a.menu.open && textMenuKey(k, a.menu.text, a.menu.first, a.shutMenu)
+	})
 	a.paneToasts()
 	c.OnHandled(func() {
 		a.live.changed()
@@ -209,6 +213,7 @@ func (a *app) dialogs() {
 	a.togetherDialog()
 	a.downloadQueueDialog()
 	a.uploadQueueDialog()
+	a.askDialog()
 }
 
 // settle does what the app left to do outside its views, once the window
@@ -488,6 +493,8 @@ func (a *app) escape() func() {
 		return func() { a.setNpFull(false) }
 	case a.nowPlaying:
 		return func() { a.nowPlaying = false }
+	case a.naming.inSide:
+		return a.leaveNaming
 	case a.batch.order && !a.songDrag.moving():
 		return a.cancelBatch
 	case a.pageCommentsOut() && !a.batch.on:
@@ -948,7 +955,7 @@ func (a *app) centered(err func() string, retry func()) {
 		markView(96, pal.muted.Alpha(.5))
 		ui.Text(now(err)).Style(s.TextColor(pal.muted), s.FontSize(13))
 		if retry != nil {
-			ui.Button("重试").OnClick(retry)
+			a.retryButton("重试", retry)
 		}
 	})
 }

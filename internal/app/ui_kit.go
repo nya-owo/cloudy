@@ -643,7 +643,7 @@ func (a *app) pageFoot(pg func() *paged, next func()) {
 			}
 		}
 		ui.Text(now(says)).Style(s.FontSize(12.5), s.TextColor(pal.muted))
-		when(func() bool { p := pg(); return !p.loading && p.err != "" }, func() { ui.Button("重试").OnClick(next) })
+		when(func() bool { p := pg(); return !p.loading && p.err != "" }, func() { a.retryButton("重试", next) })
 	})
 	near := foot.InView(ui.InViewOptions{Margin: s.Pad(c.Size().Peek().Height)})
 	ui.Watch(now(func() bool { p := pg(); return near.Get() && p.more && !p.loading && p.err == "" }), func(ask, _ bool) {

@@ -103,6 +103,31 @@ func TestDragSongInPlaylist(t *testing.T) {
 	}
 }
 
+// The song dragged, which has the focus, once kept its old place: its number
+// was wrong, and a click on it played the song that had come there (#962).
+func TestDraggedSongPlaysFromItsNewPlace(t *testing.T) {
+	a, _, answers := orderTestApp(t)
+	answers <- nil
+	tt := ui.NewTester(a.view, 1200, 900)
+	settle(tt)
+	dragSong(t, tt, "歌曲 1", "歌曲 3")
+	if got := listed(a); !slices.Equal(got, []int64{2, 3, 1, 4, 5}) {
+		t.Fatalf("listed %v", got)
+	}
+	time.Sleep(60 * time.Millisecond) // past the press that dragged it, which plays nothing
+	f, ok := tt.Find("歌曲 1")
+	if !ok {
+		t.Fatal("no row of the song dragged")
+	}
+	p := ui.Point{X: f.X + 4, Y: f.Y + f.H/2}
+	tt.Press(p, 0)
+	tt.Release(p)
+	tt.Frame()
+	if cur := a.pl.Current(); cur == nil || cur.Name != "歌曲 1" {
+		t.Errorf("a click on 歌曲 1 plays %v", cur)
+	}
+}
+
 // Of songs chosen, dragging one moves them all, in their order.
 func TestDragChosenSongs(t *testing.T) {
 	a, calls, answers := orderTestApp(t)

@@ -144,6 +144,7 @@ func (a *app) signedIn(prof *music.Account) {
 		mainAccountID.Store(nil)
 	}
 	a.togetherSignedIn(prof)
+	a.naming.shut()
 	a.mineSidebar = mineSidebar{view: a.mineSidebar.view} // built once, with the window
 	a.loadMemberships(prof)
 	// Playback picks up where it was left, once the session that lets
@@ -469,7 +470,10 @@ func (a *app) cookieLogin(panel ui.Element) {
 	panel.Style(s.Align(s.Stretch))
 	ui.Text("Cookie 登录").Style(s.FontSize(20), s.FontWeight(700), s.TextAlign(s.Center))
 	ui.Text("在浏览器登录 music.163.com，从开发者工具复制 Cookie 里的 MUSIC_U，粘贴到下面").Style(s.FontSize(12.5), s.TextColor(p.muted), s.LineHeight(1.45), s.TextAlign(s.Center), s.Margin(0, 0, 12, 0))
-	ui.TextInput(a.typed(func() *string { return &l.cookieText })).Password(true).Placeholder("MUSIC_U=… 或整段 Cookie").OnSubmit(a.importCookie).Key("cookie").Label("Cookie").Style(s.FontSize(13)).AutoFocus().Disabled(now(func() bool { return l.cookieBusy }))
+	fieldPill(a.inkOn(false)).Style(s.Shrink(0)).Children(func() {
+		ui.TextInputBase(a.typed(func() *string { return &l.cookieText })).Password(true).Placeholder("MUSIC_U=… 或整段 Cookie").OnSubmit(a.importCookie).
+			Key("cookie").Label("Cookie").Style(s.Grow(1), s.MinWidth(0), s.FontSize(14)).AutoFocus().Disabled(now(func() bool { return l.cookieBusy }))
+	})
 	when(func() bool { return l.cookieErr != "" }, func() {
 		ui.Text(now(func() string { return l.cookieErr })).Style(s.FontSize(12), s.TextColor(dangerColor), s.LineHeight(1.4), s.Margin(4, 0, 0, 0))
 	})
@@ -688,6 +692,7 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 	}
 	when(func() bool { return len(items()) > 0 }, func() {
 		p := pal
+		overPlus := just(false)
 		ui.Row().Key(title).Style(s.Align(s.Center), s.Margin(18, 0, 6, 0)).Children(func() {
 			b := ui.ButtonBase().Key("toggle").Style(s.Grow(1), s.Height(28), s.Padding(0, 10), s.Gap(6), s.Radius(8), s.Align(s.Center), s.Justify(s.Start)).Role(ui.RoleDisclosure).Label(title)
 			b.OnClick(func() {
@@ -701,9 +706,14 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 				ui.Icon(iconDown).Style(square(12), s.TextColor(p.faint), ui.LivePose(ui.AnimatedPose{Rotate: turn}))
 			})
 			if mine {
-				iconButton(iconPlus, 13, p.faint, "新建歌单").Key("new").Style(square(26), s.Radius(8)).OnClick(func() { a.newPlaylist(nil) })
+				plus := iconButton(iconPlus, 13, p.faint, "新建歌单").Key("new").Style(square(26), s.Radius(8)).KeepFocus().OnClick(a.newPlaylistInSide)
+				overPlus = hovering(plus).Peek
 			}
 		})
+		if mine {
+			// Folded away, the list stays so: the row stands in for it.
+			a.newPlaylistRow(func() bool { return *collapsed }, overPlus)
+		}
 		when(func() bool { return !*collapsed }, func() {
 			rows := ui.Column().Key(title + "-rows").Style(s.Gap(sidePlaylistGap))
 			if a.motion > motionOff {
@@ -714,13 +724,27 @@ func (a *app) myPlaylists(title string, lists []music.Playlist, mine bool, colla
 				side  sideDims
 				shown int
 			}
+			var held state
+			whole := func() state {
+				// A row whose name is being written stays as the lists come:
+				// they show once it is done.
+				if d := &a.naming; !mine || !d.inSide || d.rename.IsZero() {
+					held = state{sliceID(items()), a.side(), a.sideShown(len(items()))}
+				}
+				return held
+			}
 			rows.Children(func() {
-				by(func() state { return state{sliceID(items()), a.side(), a.sideShown(len(items()))} }, func(st state) {
+				if mine {
+					// The row that asks for a new one's name is under the liked
+					// songs, where it will be, and not of what is made anew as
+					// the lists come: it would lose the caret.
+					by(whole, func(state) { a.mineFixedRows(items()) })
+					a.newPlaylistRow(func() bool { return !*collapsed }, overPlus)
+					by(whole, func(state) { a.minePlaylistRows(rows, items()) })
+					return
+				}
+				by(whole, func(st state) {
 					lists := items()
-					if mine {
-						a.minePlaylistRows(rows, lists)
-						return
-					}
 					a.playlistRows(lists[:st.shown], false)
 					if st.shown < len(lists) {
 						a.sideMore(len(lists), mineSaved)
@@ -775,7 +799,7 @@ func (a *app) playlistButton(pl *music.Playlist, mine, sortable bool) ui.Element
 	})
 	switch {
 	case mine && !pl.Fixed:
-		a.contextMenu(b, false, func() [][]menuAction { return a.playlistMenu(pl) }, a.playlistDetailsHead(ref, pl))
+		a.contextMenu(b, false, func() [][]menuAction { return a.playlistMenu(pl, true) }, a.playlistDetailsHead(ref, pl))
 	case !mine:
 		a.contextMenu(b, false, func() [][]menuAction {
 			return [][]menuAction{{{label: "取消收藏", icon: iconX, do: func() { a.toggleSaved(ref, *pl) }}, a.shareAction(pl)}}

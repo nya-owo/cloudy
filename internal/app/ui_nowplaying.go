@@ -1097,7 +1097,7 @@ func (a *app) lyricStyle(pane ui.Rect, h float32, tall bool) linesStyle {
 		// Tall, the flat lyrics have the width of the view under the cover:
 		// set from the left, they left its right half empty. The perspective
 		// ones keep to their arc, which turns about their left ends.
-		center: tall && !set.LyricPerspective, foot: h * 0.5, right: 8}
+		center: tall && !set.LyricPerspective, foot: h * 0.5, right: barLane}
 	if set.LyricPerspective {
 		st.tilt = 2 * clamp01(float32(set.LyricTilt))
 		if a.motion != motionOff {
@@ -1648,7 +1648,8 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 				return ""
 			}, func(under string) {
 				if under != "" {
-					ui.Text(under).Style(s.FontSize(17), s.FontWeight(600), s.TextColor(white.Alpha(0.7)), s.TextAlign(aligned))
+					// As large beside its line at any 歌词字号 (#881).
+					ui.Text(under).Style(s.FontSize(now(func() float32 { return npUnderSize * a.lyricScale() })), s.FontWeight(600), s.TextColor(white.Alpha(0.7)), s.TextAlign(aligned))
 				}
 			})
 		})
@@ -1656,6 +1657,9 @@ func (a *app) timedLine(i int, l lyrics.Line, next time.Duration, at func() sung
 	})
 	return line
 }
+
+// npUnderSize is the size of a line's translation, at a 歌词字号 of 100%.
+const npUnderSize = 17
 
 // npLineFade is how a line's ink comes in as it is sung, and goes after.
 var npLineFade = ui.Animation{Duration: 380 * time.Millisecond, NonMotion: true}
@@ -1858,6 +1862,7 @@ func (a *app) queuePane() {
 	a.queueRows(queueLook{
 		text: white, head: white.Alpha(0.5), artist: white.Alpha(0.55), time: white.Alpha(0.4),
 		on: white.Alpha(0.12), hover: white.Alpha(0.08), pill: white.Alpha(0.1), dark: a.nowPlaying,
+		bar: func(list ui.Element) { barBeside(list, barLane) },
 	}, 58, 42)
 }
 

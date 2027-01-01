@@ -142,6 +142,7 @@ type app struct {
 	accountShut    time.Time   // when a press outside put the account menu away
 	dm             privateMessagesState
 	naming         nameDialog         // the name of a playlist asked for
+	nameInput      ui.Element         // the field of the sidebar it is written in
 	deleting       deleteDialog       // whether to delete a playlist, asked
 	signingOut     bool               // whether to sign out, asked
 	signOutBusy    bool               // the source is signing out
@@ -291,6 +292,7 @@ type app struct {
 	npScrub          scrubState
 	glowColor        s.Color       // the color of Now Playing's glow, from the cover's
 	menu             paneMenu      // the menu open, if one is (ui_pane.go)
+	asking           asking        // what a job asks before it goes on (ask.go)
 	menuPressed      bool          // a right click has its menu already
 	barBox           ui.Element    // the player bar, which Now Playing grows from
 	barSpot, npSpot  flightSpot    // what stays as it grows, in the bar and in the view
@@ -338,7 +340,6 @@ type app struct {
 	heldRoute        route              // the page opened from a card
 	heldURL          string             // and the cover the card gave it
 	backdropCache    backdropCache      // the backdrop of Now Playing, as last painted
-	smokedAt         time.Time          // the progress bar's smoke was last painted
 	pageGlass        pageGlass          // the cover the cover backgrounds show, as it changes
 	windowMaterial   mygo.Vibrancy
 	compatDisplay    bool         // settings.CompatDisplay, as this run started with it

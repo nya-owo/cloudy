@@ -101,6 +101,14 @@ func (a *app) setTaskbarSide(side string) {
 	a.changed()
 }
 
+// setTaskbarInk has the lyrics in ink, "light", "dark" or, for "", the
+// taskbar's own.
+func (a *app) setTaskbarInk(ink string) {
+	a.settings.TaskbarLyricsInk = ink
+	a.tb.live.changed()
+	a.changed()
+}
+
 // tbDragged follows the pointer on the cover or the words: a press that moves
 // takes the lyrics along the taskbar.
 func (a *app) tbDragged(e ui.PointerEvent, view tbDragView) {
@@ -405,10 +413,17 @@ func tbSung(sh tbShown, pos time.Duration) float32 {
 	return 0
 }
 
-// tbInk is the color of the taskbar lyrics' words: the taskbar's own, light
-// on a dark taskbar.
+// tbInk is the color of the taskbar lyrics' words and buttons: the one chosen,
+// or else the taskbar's own, light on a dark taskbar.
 func (a *app) tbInk() s.Color {
-	if a.thumbDark {
+	light := a.thumbDark
+	switch a.settings.TaskbarLyricsInk {
+	case "light":
+		light = true
+	case "dark":
+		light = false
+	}
+	if light {
 		return white
 	}
 	return s.RGB(0, 0, 0)

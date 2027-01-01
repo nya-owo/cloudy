@@ -385,8 +385,29 @@ func TestPlaylistEditFrames(t *testing.T) {
 		a.newPlaylist(nil)
 		a.redraw()
 		save("create" + suffix)
+		a.newPlaylistOf(a.playlists[neteaseRef(10)].Tracks)
+		a.naming.name, a.naming.failed = "周末", "周末"
+		a.redraw()
+		save("create-songs" + suffix)
 		a.naming.open = false
-		a.startRename(a.editable(neteaseRef(11)))
+		for _, size := range []string{"", "large", "huge"} {
+			a.settings.SidebarSize = size
+			a.newPlaylistInSide()
+			a.redraw()
+			save("side" + size + suffix)
+			a.naming.name, a.naming.busy = "适合深夜一个人开车听的歌单", true
+			a.redraw()
+			save("side-busy" + size + suffix)
+			a.naming.busy, a.naming.failed = false, a.naming.name
+			a.redraw()
+			save("side-err" + size + suffix)
+			a.startRename(a.editable(neteaseRef(11)), true)
+			a.redraw()
+			save("side-rename" + size + suffix)
+			a.naming.shut()
+		}
+		a.settings.SidebarSize = ""
+		a.startRename(a.editable(neteaseRef(11)), false)
 		a.redraw()
 		save("rename" + suffix)
 		a.naming.open = false
