@@ -112,6 +112,7 @@ type runtimeResponse struct {
 	State    json.RawMessage `json:"state"`
 	UI       json.RawMessage `json:"ui"`
 	PNG      []byte          `json:"png"`
+	Cover    []byte          `json:"cover"`
 }
 
 // sessionInput is app_session's.

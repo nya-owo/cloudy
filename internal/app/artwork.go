@@ -24,6 +24,7 @@ import (
 // derives from it: its color, and a blurred copy to fill a backdrop.
 type artwork struct {
 	bmp      *ui.Bitmap
+	data     []byte // encoded image bytes (the thumbnail for a local cover), reused by automation's get_cover
 	sticker  *stickerAnimation
 	backdrop *ui.Bitmap
 	tint     style.Color // the cover's most vivid color
@@ -274,7 +275,7 @@ func artOf(b []byte, url string, backdrop, sticker, animate bool) (*artwork, err
 	if err != nil {
 		return nil, err
 	}
-	a := &artwork{bmp: bmp, tint: dominantColor(img), size: len(b)}
+	a := &artwork{bmp: bmp, data: b, tint: dominantColor(img), size: len(b)}
 	if backdrop {
 		blurred := blurImage(img)
 		a.backdrop = ui.NewBitmap(blurred)

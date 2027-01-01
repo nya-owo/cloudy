@@ -190,6 +190,11 @@ func (a *app) acceptAutomation(ln net.Listener) {
 // serveAutomation answers the requests read from in, a line each.
 func (a *app) serveAutomation(in io.Reader, out io.Writer) {
 	serveAutomationLines(in, out, func(req automationRequest) (automationResponse, error) {
+		// Reading an artwork from the cache (or waiting for its download) is read-only and must not hold up
+		// playback state and commands on other connections.
+		if req.Action == "get_cover" {
+			return a.automate(req)
+		}
 		a.automation.busy.Lock()
 		defer a.automation.busy.Unlock()
 		return a.automate(req)

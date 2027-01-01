@@ -147,6 +147,8 @@ type automationResponse struct {
 	State    *automationState `json:"state,omitempty"`
 	UI       *drive.Result    `json:"ui,omitempty"`
 	PNG      []byte           `json:"png,omitempty"`
+	// Cover is the small image returned by get_cover; JSON carries its bytes as base64.
+	Cover []byte `json:"cover,omitempty"`
 }
 
 // automationApp tells the MCP server which Cloudy it reached.
@@ -311,6 +313,7 @@ func (a *app) automate(req automationRequest) (resp automationResponse, err erro
 	// thread, and are carried out on it below.
 	var f automationFetched
 	var catalog automationApp
+	var coverAddress string
 	switch req.Action {
 	case "hello":
 		catalog.Actions, catalog.Pages, catalog.Sources = automationCatalog()
@@ -318,6 +321,14 @@ func (a *app) automate(req automationRequest) (resp automationResponse, err erro
 		if f, err = a.automationFetch(req); err != nil {
 			return resp, err
 		}
+	case "get_cover":
+		if coverAddress, err = a.automationCoverAddress(req); err != nil {
+			return resp, err
+		}
+	}
+	if req.Action == "get_cover" {
+		resp.Cover, err = a.automationCover(coverAddress)
+		return resp, err
 	}
 	var capture, uiWin *mygo.Window
 	err = errors.New("Cloudy event loop has stopped")

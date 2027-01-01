@@ -24,7 +24,7 @@ func TestAutomationActionsListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Carried out by the socket itself, after fetching off the main thread.
-	handled := []string{"play_files", "search", "play_song", "play_playlist"}
+	handled := []string{"play_files", "search", "play_song", "play_playlist", "get_cover"}
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
 		if !ok || fn.Name.Name != "automationAction" {

@@ -30,6 +30,13 @@ func addRuntimeTools(server *mcp.Server, r *liveRuntime) {
 			case "", "hello", "state", "shutdown", "quit", "ui", "capture":
 				return nil, nil, errors.New("use a documented app_action")
 			}
+			if in.Action == "get_cover" {
+				reply, err := r.invoke(ctx, runtimeRequest{appAction: in})
+				if err != nil {
+					return nil, nil, err
+				}
+				return nil, map[string]any{"bytes": len(reply.Cover), "cover": reply.Cover}, nil
+			}
 			return runtimeState(ctx, r, runtimeRequest{appAction: in})
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "ui_inspect", Description: "Read Cloudy's live accessibility controls and their DIPs, IDs and supported actions. The index and parent refer to the full unfiltered tree. Page through results with next_offset."},

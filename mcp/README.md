@@ -32,6 +32,8 @@ Cloudy 和 MCP 服务器之间使用自动化协议 5。每条连接的首包是
 
 实体引用 `{source,id}` 由两个字符串组成，直接写在请求里。例如，若 `demo` 支持搜索和播放，可先发 `{"action":"search","source":"demo","query":"海阔天空"}`，再将 `search_results` 中选中项的两个字段原样传回，如 `{"action":"play_song","source":"demo","id":"0007:曲"}`。数字类型的 `id` 会被拒绝。播放后轮询 `app_state` 查看 `ready` 和 `playback_error`。
 
+`get_cover` 读取当前曲目或播放队列中某首歌的封面：传 `source`、`id`（播客单集再传 `args.episode_id`）和可选的 `args.size`（64、96、128、192 或 256，默认 96）。Cloudy 从自己的封面缓存取图，未命中时才下载，回复的 `cover` 字段是图片字节的 base64。它不会改变播放状态。
+
 ## 喜欢和播放模式
 
 `app_state` 返回当前曲目的 `can_like`（能否操作）、`liked`（是否喜欢）和播放器的 `play_mode`。以下请求都发给 `app_action`，窗口最小化或隐藏到托盘时也能用。

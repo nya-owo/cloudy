@@ -43,6 +43,7 @@ var automationActions = []automationActionInfo{
 	{Name: "play_files", About: "Play local audio files (paths, absolute): makes sound, and on the user's Cloudy replaces its queue"},
 	{Name: "play_queue_item", About: "Play the queue entry at index (of app_state.queue): makes sound"},
 	{Name: "search", About: "Search the songs of source by query (with optional args.limit, 1-30) and return matches, with their source and string id, in app_state.search_results without changing the UI"},
+	{Name: "get_cover", About: "Read the cover of the current track or a queue entry as image bytes in the response's base64 cover field. Pass source and id copied from app_state.track or app_state.queue, with args.episode_id for an episode; optional args.size is 64, 96, 128, 192 or 256 pixels (default 96). It uses Cloudy's artwork cache and downloads the picture only when needed."},
 	{Name: "play_song", About: "Play a song by source and id (a string, as app_state and search_results give it): makes sound and, on the user's Cloudy, counts in their listening history"},
 	{Name: "play_playlist", About: "Play a playlist of source by id, or by a query naming exactly one of the user's own or saved playlists there, with optional args.shuffle: makes sound, and on the user's Cloudy replaces its queue and counts in their listening history. A query naming none or several plays nothing and fails with ambiguous_playlist: and the playlists to pass back by id"},
 	{Name: "pause", About: "Pause"},
