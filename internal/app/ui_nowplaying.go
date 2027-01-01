@@ -1356,11 +1356,6 @@ func (a *app) timedLines(t timedLines) ui.Element {
 	c, stopWheel := ui.Current(), func() {}
 	scroll.OnScroll(func(ui.ScrollEvent) bool {
 		stopWheel()
-		if t.calm == nil || npCalmFade(ui.Untrack(t.calm)) < 1 {
-			// Enable bars before the scroll container handles the wheel so the
-			// native scroll-bar flash still appears for wheel scrolling.
-			scroll.Scrollbars(true)
-		}
 		wheeled.Set(true)
 		stopWheel = c.After(1100*time.Millisecond, func() { wheeled.Set(false) })
 		return false
