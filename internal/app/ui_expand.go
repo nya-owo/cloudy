@@ -673,8 +673,7 @@ func (a *app) drawDisc(p painter, r ui.Rect, pic *ui.Bitmap, in float32) {
 		p.Transform(ui.Rotation(d.at(now)).Around(r.X+r.W/2, r.Y+r.H/2), func() { drawPic(p, pic, r, in) })
 	})
 	if d.on || now.Sub(d.since) < time.Duration(4*discCoast*float64(time.Second)) {
-		// Not AnimationFrameRate, whose timer has the whole view read again
-		// in each frame: nothing else is to be painted for it.
+		// Painted again alone: nothing else is to be painted for it.
 		p.After(discFrame)
 	}
 }
