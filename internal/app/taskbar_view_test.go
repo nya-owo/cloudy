@@ -85,6 +85,47 @@ func TestTaskbarLyricsNothingPlays(t *testing.T) {
 	}
 }
 
+// Repeated cover clicks minimize and restore Cloudy, but switching away first
+// makes the next click bring the main window forward again.
+func TestTaskbarLyricsCoverToggle(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	open, minimize, foreground := tbOpen, tbMinimize, tbForeground
+	t.Cleanup(func() { tbOpen, tbMinimize, tbForeground = open, minimize, foreground })
+	active := false
+	opened, minimized := 0, 0
+	tbForeground = func(*app) bool { return active }
+	tbOpen = func(*app) {
+		active = true
+		opened++
+	}
+	tbMinimize = func(*app) {
+		active = false
+		minimized++
+	}
+	tt := ui.NewTester(a.tbView, tbMaxW, 48)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	cover, ok := tt.AccessByRole(ui.RoleButton, "打开 Cloudy")
+	if !ok {
+		t.Fatal("no cover")
+	}
+	click := func(wantOpen, wantMinimized int) {
+		t.Helper()
+		tt.ClickAt(cover.Bounds.Center())
+		a.tb.live.changed()
+		tt.Frame()
+		if opened != wantOpen || minimized != wantMinimized {
+			t.Fatalf("opened %d, minimized %d, want %d and %d", opened, minimized, wantOpen, wantMinimized)
+		}
+	}
+	click(1, 0)
+	click(1, 1)
+	click(2, 1)
+	active = false // another app came forward before the next redraw
+	click(3, 1)
+}
+
 // Dragged by the cover, the taskbar lyrics stay where they are let go, and the
 // drag clicks nothing; a press that hardly moves opens Cloudy as before.
 func TestTaskbarLyricsDrag(t *testing.T) {

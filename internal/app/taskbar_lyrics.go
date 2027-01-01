@@ -16,7 +16,8 @@ import (
 // translation, or over the line that follows, by the song's cover, in the
 // taskbar's free room (taskbar_host_windows.go puts the window there). Over
 // the pointer, the song's buttons come in over the words; a click on the
-// cover opens the app, a right click its menu, the wheel sets the volume.
+// cover brings the app forward or minimizes it, a right click opens its
+// menu, and the wheel sets the volume.
 // Held and dragged, by the cover or the words, they go along the taskbar to
 // any of its gaps, and stay there.
 
@@ -518,8 +519,19 @@ func (a *app) tbView() {
 			ContextMenu(noMenu).OnMenuPress(func(ui.Point) { tbRightClick(a) }).
 			OnHover(func(in bool) { over.Set(in) }).
 			Children(func() {
-				ui.ButtonBase().Label("打开 Cloudy").OnPointer(drag).OnClick(func() {
-					if !t.drag.dropped() {
+				ui.ButtonBase().Label(from(l, func() string {
+					if tbForeground(a) {
+						return "最小化 Cloudy"
+					}
+					return "打开 Cloudy"
+				})).OnPointer(drag).OnClick(func() {
+					if t.drag.dropped() || automationQuiet() {
+						return
+					}
+					// Check again on click: another window may have taken focus.
+					if tbForeground(a) {
+						tbMinimize(a)
+					} else {
 						tbOpen(a)
 					}
 				}).FocusRing(false).
@@ -729,6 +741,14 @@ func (a *app) tbWidth() float32 {
 	}
 	return min(max(tbPad*2+tbCover+tbGap+words+2, tbMinW), tbMaxW)
 }
+
+// The taskbar flyout doesn't take focus. A visible window behind another
+// app should come forward, just like a hidden or minimized one.
+var tbForeground = func(a *app) bool {
+	return a.win != nil && a.win.IsFocused() && a.win.IsVisible() && !a.win.IsMinimized()
+}
+
+var tbMinimize = func(a *app) { a.win.Minimize() }
 
 // What a right click on them does, and a click on the cover; tests watch them.
 var tbRightClick, tbOpen func(*app)
