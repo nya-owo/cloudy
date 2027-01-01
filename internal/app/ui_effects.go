@@ -26,6 +26,7 @@ type effectsView struct {
 	open    bool
 	dirty   bool
 	held    bool // a slider is being dragged
+	wheeled bool // the wheel moved a band and has yet to rest
 	compare bool // the effects are off while 按住听原声 is held
 }
 
@@ -71,9 +72,10 @@ func (a *app) effectsChanged() {
 	a.effects.dirty = true
 }
 
-// effectsSettle hears and keeps what changed, once nothing is held.
+// effectsSettle hears and keeps what changed, once nothing is held and the
+// wheel rests.
 func (a *app) effectsSettle() {
-	if !a.effects.dirty || a.effects.held {
+	if !a.effects.dirty || a.effects.held || a.effects.wheeled {
 		return
 	}
 	a.effects.dirty = false
@@ -144,7 +146,7 @@ func (a *app) presetDesc() string {
 		}
 		return "读取歌曲的情绪标签和歌词，按情绪调音"
 	}
-	return "拖动曲线上的点调整，双击归零"
+	return "拖动曲线上的点调整，滚轮微调，双击归零"
 }
 
 // effectsFollowAuto shows, while the effects choose themselves, what they
@@ -178,13 +180,24 @@ func (a *app) effectsDialog() {
 			a.effectsCompare(false)
 		}
 	})
-	follow(func() bool { return v.dirty && !v.held }, func(due, _ bool) {
+	follow(func() bool { return v.dirty && !v.held && !v.wheeled }, func(due, _ bool) {
 		if due {
 			a.effectsSettle()
 			// So that the next change is seen as one.
 			a.redraw()
 		}
 	})
+	// The wheel's notches are heard and kept together, as a drag is: each by
+	// itself would decode what plays again.
+	c, stop := ui.Current(), func() {}
+	wheeled := func() {
+		stop()
+		v.wheeled = true
+		stop = c.After(bandWheelRest, func() {
+			v.wheeled = false
+			a.redraw()
+		})
+	}
 	a.dialog("effects", 0.35, &v.open, func(panel ui.Element) {
 		panel.Style(style.Width(func() float32 { return min(760, win.Get().Width-80) }),
 			style.MaxHeight(func() float32 { return win.Get().Height - 56 }), style.TextColor(ink.text))
@@ -201,7 +214,7 @@ func (a *app) effectsDialog() {
 					ui.Box().Style(style.Width(1), style.Shrink(0), style.Background(ink.line), style.Margin(0, 24, 0, 22))
 					ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 						a.effectsNow(ink)
-						a.equalizer(ink)
+						a.equalizer(ink, wheeled)
 						a.effectsFine(ink)
 						ui.Box().Style(style.Height(1), style.Background(ink.line), style.Margin(16, 0, 10, 0))
 						a.effectsSpace(ink)
@@ -326,10 +339,18 @@ const eqHeight = 128
 // knobEQ is the size of a band's point on the curve.
 const knobEQ = 10
 
+// bandStep is the least a band moves, in dB: a notch of the wheel, a press
+// of an arrow key.
+const bandStep = 0.1
+
+// bandWheelRest is how long the wheel rests before what it set is heard.
+const bandWheelRest = 300 * time.Millisecond
+
 // equalizer is the ten bands as one curve, filled to the zero line, a
 // point on it for each band to drag up or down. A preset chosen, the curve
 // glides to its shape; held to hear the sound as it was, it lies flat.
-func (a *app) equalizer(ink paneInk) {
+// wheeled is called as the wheel moves a band.
+func (a *app) equalizer(ink paneInk, wheeled func()) {
 	e := &a.settings.Effects
 	// 1 while the curve is heard: in the accent.
 	live := easedOn(func() bool { return e.On && !a.effects.compare }, motionHover)
@@ -390,7 +411,7 @@ func (a *app) equalizer(ink paneInk) {
 		row.Children(func() {
 			for i := range e.Bands {
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Align(style.Center), style.Gap(6)).Children(func() {
-					a.bandSlider(i, shown[i].Get, color, ink)
+					a.bandSlider(i, shown[i].Get, color, ink, wheeled)
 					ui.Text(freqLabel(player.EffectBands[i])).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(ink.faint))
 				})
 			}
@@ -430,19 +451,35 @@ func drawFaders(p *ui.Painter, r ui.Rect, col style.Color) {
 }
 
 // bandSlider is band i, standing up over the curve: up lifts it, down
-// cuts it. It shows its point on the curve at g, where the curve is drawn
-// now, and its gain above while it is pointed at or held.
-func (a *app) bandSlider(i int, g func() float32, color func(*ui.Painter) style.Color, ink paneInk) {
+// cuts it, and the wheel over it moves it a step a notch, after which
+// wheeled is called. It shows its point on the curve at g, where the
+// curve is drawn now, and its gain above while it is pointed at or held:
+// a tooltip would cover that.
+func (a *app) bandSlider(i int, g func() float32, color func(*ui.Painter) style.Color, ink paneInk, wheeled func()) {
 	e := &a.settings.Effects
 	label := freqLabel(player.EffectBands[i]) + "Hz"
 	ui.Box().Children(func() {
 		value := sliderValue(&e.Bands[i])
-		sl := ui.SliderBase(value, -player.EffectRange, player.EffectRange, ui.SliderOptions{Orientation: ui.Vertical, Step: 0.5}).
+		sl := ui.SliderBase(value, -player.EffectRange, player.EffectRange, ui.SliderOptions{Orientation: ui.Vertical, Step: bandStep}).
 			Style(style.Width(28), style.Height(eqHeight), style.PaddingY(knobEQ/2), style.Cursor(style.CursorResizeNS)).
-			FocusRing(false).Label(label).Tooltip(label + " · 双击归零")
-		sl.OnChange(func() {
-			e.Bands[i] = value.Get()
+			FocusRing(false).Label(label)
+		set := func(g float64) {
+			// A whole tenth, without what adding tenths leaves behind.
+			e.Bands[i] = math.Round(max(-player.EffectRange, min(g, player.EffectRange))*10) / 10
 			a.shaped()
+		}
+		sl.OnChange(func() { set(value.Get()) })
+		// A touchpad's finer moves add up to a notch.
+		var turned float32
+		sl.OnScroll(func(ev ui.ScrollEvent) bool {
+			_, dy := ev.Distance()
+			turned -= dy / 100
+			if n := int(turned); n != 0 {
+				turned -= float32(n)
+				set(e.Bands[i] + float64(n)*bandStep)
+				wheeled()
+			}
+			return true
 		})
 		over := hovering(sl)
 		down := a.sliderHeld(sl, func() {

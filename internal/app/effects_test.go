@@ -56,6 +56,52 @@ func TestEffectsPane(t *testing.T) {
 	}
 }
 
+// The wheel over a band moves it a tenth of a dB a notch, up for more and
+// no further than the range, and what it set is kept once it rests.
+func TestEffectsBandWheel(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.effects.open = true
+	tt := ui.NewTester(a.view, 1180, 780)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	r, ok := tt.Find("1kHz")
+	if !ok {
+		t.Fatal("no 1 kHz band")
+	}
+	wheel := func(notches int, want float64) {
+		t.Helper()
+		dy := float32(-100)
+		if notches < 0 {
+			dy, notches = 100, -notches
+		}
+		for range notches {
+			tt.Wheel(r.Center(), 0, dy, false, 0)
+		}
+		tt.Frame()
+		if got := a.settings.Effects.Bands[5]; got != want {
+			t.Errorf("1 kHz at %v dB, want %v", got, want)
+		}
+	}
+	wheel(3, 0.3)
+	if a.settings.EffectsPreset != customPreset || !a.settings.Effects.On {
+		t.Errorf("after the wheel: preset %q, on %v", a.settings.EffectsPreset, a.settings.Effects.On)
+	}
+	if !a.effects.dirty || loadSettingsFrom(a.settings.path).Effects.Bands[5] != 0 {
+		t.Error("the wheel's band was kept before it rested")
+	}
+	tt.Advance(bandWheelRest + 50*time.Millisecond)
+	tt.Frame()
+	if got := loadSettingsFrom(a.settings.path).Effects.Bands[5]; a.effects.dirty || got != 0.3 {
+		t.Errorf("kept %v dB once the wheel rested, want 0.3", got)
+	}
+	wheel(-5, -0.2)
+	wheel(2, 0)
+	wheel(130, player.EffectRange)
+}
+
 // The pane, light and dark: NM_FRAMES saves them.
 func TestEffectsFrames(t *testing.T) {
 	dir := os.Getenv("NM_FRAMES")
