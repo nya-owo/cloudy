@@ -85,7 +85,8 @@ func TestAutomationSetLiked(t *testing.T) {
 	tr := fixtureTrack(7, music.Track{LocalPath: "matched.mp3"})
 	a.pl.Cue([]music.Track{tr})
 	for _, like := range []bool{true, false} {
-		req := automationRequest{Action: "set_liked", Source: music.NetEase, ID: "7", Enabled: &like}
+		req := automationRequest{Action: "set_liked", Source: music.NetEase, ID: "7", Enabled: &like,
+			UserRef: &automationRef{Source: music.NetEase, ID: "1"}}
 		for range 2 {
 			if err := a.automationAction(req); err != nil {
 				t.Fatal(err)
@@ -151,6 +152,10 @@ func TestAutomationLikeGuards(t *testing.T) {
 	req.Args = map[string]any{"episode_id": 3}
 	reject(true, "invalid_args:")
 	req.Args = nil
+	// The caller prepared the heart for another account than the one now signed in.
+	req.UserRef = &automationRef{Source: music.NetEase, ID: "2"}
+	reject(true, "stale_account:")
+	req.UserRef = nil
 	a.profile = nil
 	reject(false, "sign_in:")
 }

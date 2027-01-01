@@ -122,13 +122,16 @@ type automationRequest struct {
 	// Source and ID name a thing at a source, as two strings: the ID is
 	// the source's own, as it is (leading zeros, separators, digits past
 	// what a JSON number keeps). A number in their place is refused.
-	Source     string   `json:"source,omitempty"`
-	ID         string   `json:"id,omitempty"`
-	Query      string   `json:"query,omitempty"`
-	Paths      []string `json:"paths,omitempty"`
-	PositionMS *int64   `json:"position_ms,omitempty"`
-	Volume     *float64 `json:"volume,omitempty"`
-	Enabled    *bool    `json:"enabled,omitempty"`
+	Source string `json:"source,omitempty"`
+	ID     string `json:"id,omitempty"`
+	// UserRef is the account a state-changing command was prepared for. set_liked refuses it with
+	// stale_account when the signed-in account has changed since app_state returned it.
+	UserRef    *automationRef `json:"user_ref,omitempty"`
+	Query      string         `json:"query,omitempty"`
+	Paths      []string       `json:"paths,omitempty"`
+	PositionMS *int64         `json:"position_ms,omitempty"`
+	Volume     *float64       `json:"volume,omitempty"`
+	Enabled    *bool          `json:"enabled,omitempty"`
 	// Focus brings a window shown or restored to the front, with the
 	// keyboard; without it, it shows behind what the listener works in.
 	Focus  bool `json:"focus,omitempty"`
@@ -619,6 +622,12 @@ func (a *app) automationAction(req automationRequest) error {
 		}
 		if a.profile == nil {
 			return errors.New("sign_in: set_liked needs a signed-in account")
+		}
+		if req.UserRef != nil {
+			want := music.Ref{Source: req.UserRef.Source, ID: req.UserRef.ID}
+			if want != (music.Ref{Source: accountSource(), ID: a.profile.ID}) {
+				return errors.New("stale_account: the signed-in account changed since app_state was read")
+			}
 		}
 		tr, err := a.automationCurrent(req)
 		if err != nil {

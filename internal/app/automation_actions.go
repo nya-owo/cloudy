@@ -49,7 +49,7 @@ var automationActions = []automationActionInfo{
 	{Name: "resume", About: "Resume: makes sound"},
 	{Name: "next", About: "Next track: makes sound and, on the user's Cloudy, counts in their listening history"},
 	{Name: "previous", About: "Previous track: makes sound"},
-	{Name: "set_liked", About: "When app_state.can_like, like or unlike the current song or episode on the signed-in account of its source. Pass source and id of app_state.track (with args.episode_id, its episode_id, for an episode) and enabled (true to like, false to unlike). app_state.liked updates immediately and reverts if the source refuses"},
+	{Name: "set_liked", About: "When app_state.can_like, like or unlike the current song or episode on the signed-in account of its source. Pass source and id of app_state.track (with args.episode_id, its episode_id, for an episode), enabled (true to like, false to unlike), and preferably user_ref copied from app_state (stale_account refuses an account that changed). app_state.liked updates immediately and reverts if the source refuses"},
 	{Name: "set_play_mode", About: "Set app_state.play_mode to args.mode: order, loop (repeat all), one (repeat current) or shuffle"},
 	{Name: "together_open", About: "Open the 一起听 panel on the current song, as the song menu's 一起听… row does: source and id of app_state.track (args.episode_id for an episode), signed in"},
 	{Name: "together_create", About: "Open a 一起听 room of source on the current song (source and id of app_state.track) and copy its invitation link: acts on the account and writes the clipboard"},

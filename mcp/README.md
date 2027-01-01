@@ -37,6 +37,7 @@ Cloudy 和 MCP 服务器之间使用自动化协议 5。每条连接的首包是
 `app_state` 返回当前曲目的 `can_like`（能否操作）、`liked`（是否喜欢）和播放器的 `play_mode`。以下请求都发给 `app_action`，窗口最小化或隐藏到托盘时也能用。
 
 - `{"action":"set_liked","source":"demo","id":"9007199254740993","enabled":true}` 将当前曲目标为喜欢，传 `false` 取消喜欢。从 `app_state.track` 原样复制 `source` 和 `id`，播客单集还要将 `episode_id` 原样传给 `args.episode_id`。切歌后引用不符会拒绝请求。
+- `set_liked` 还可带 `user_ref: {"source":"netease","id":"…"}`，取自已读取的 `app_state.user_ref`。账号在请求执行前发生变化时，Cloudy 返回 `stale_account`，不把收藏写到新账号；旧客户端不带此字段时沿用原来的当前账号语义。
 - `{"action":"set_play_mode","args":{"mode":"shuffle"}}` 设置播放模式，支持 `order`（顺序播放）、`loop`（列表循环）、`one`（单曲循环）和 `shuffle`（随机播放）。
 
 重复设置同一值不会反转状态。喜欢操作会修改对应音乐源的登录账号。客户端立即更新红心，音乐源拒绝时会恢复原状，面板可通过 `app_state` 刷新显示。

@@ -41,6 +41,7 @@ type appAction struct {
 	Page       string         `json:"page,omitempty" jsonschema:"Page for navigate: one of app.pages in app_session(status)"`
 	Source     string         `json:"source,omitempty" jsonschema:"Source ID from app.sources for this action or page"`
 	ID         string         `json:"id,omitempty" jsonschema:"Entity ID paired with source. Copy the string unchanged, including leading zeros"`
+	UserRef    *appUserRef    `json:"user_ref,omitempty" jsonschema:"For set_liked: account copied from app_state.user_ref; Cloudy refuses a stale account after a switch"`
 	Query      string         `json:"query,omitempty" jsonschema:"Search text or playlist name"`
 	Paths      []string       `json:"paths,omitempty" jsonschema:"Absolute paths for play_files"`
 	PositionMS *int64         `json:"position_ms,omitempty" jsonschema:"Target time for seek, in milliseconds"`
@@ -51,6 +52,11 @@ type appAction struct {
 	Width      int            `json:"width,omitempty" jsonschema:"Content width for resize, in DIPs"`
 	Height     int            `json:"height,omitempty" jsonschema:"Content height for resize, in DIPs"`
 	Args       map[string]any `json:"args,omitempty" jsonschema:"What a command takes beyond the fields above, as its app.actions entry says; passed to Cloudy as is"`
+}
+
+type appUserRef struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
 }
 
 type runtimeRequest struct {
