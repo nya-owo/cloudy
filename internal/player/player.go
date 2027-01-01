@@ -1398,7 +1398,6 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 	audio.SetRate(shaped.SampleRate())
 	dk.st = p.stretcher
 	p.deck, p.armed = dk, nil
-	p.out = audio.NewPlayer(dk)
 	// Coming in under the one before, its deck brings it in on the frame
 	// planned; from its middle, as a session picked up again, it fades
 	// in, as it does with no song to come in under.
@@ -1407,9 +1406,20 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 	if crossIn <= 0 {
 		cw = nil
 	}
-	if cw != nil && cw.stems != nil {
-		p.layer.use(cw.stems)
+	var start time.Duration
+	if p.pending > 0 {
+		start = p.heard(p.pending)
 	}
+	if cw != nil {
+		// Shaped before the audio player has it, which decodes ahead at
+		// once: what it read unshaped would be heard at full volume, and
+		// the fade start after it.
+		if cw.stems != nil {
+			p.layer.use(cw.stems)
+		}
+		dk.comeIn(dk.frame(start), dk.frames(crossIn), cw.join)
+	}
+	p.out = audio.NewPlayer(dk)
 	level := 1.0
 	if (p.pending > 0 || crossIn > 0) && cw == nil {
 		level = 0
@@ -1423,14 +1433,9 @@ func (p *Player) opened(gen int, t music.Track, info *Stream, s stream, err erro
 	out.OnEnd(func() {
 		p.post(func() { p.outEnded(gen, out, checked) })
 	})
-	var start time.Duration
 	if p.pending > 0 {
-		start = p.heard(p.pending)
 		p.out.Seek(start)
 		p.pending = 0
-	}
-	if cw != nil {
-		dk.comeIn(dk.frame(start), dk.frames(crossIn), cw.join)
 	}
 	if p.playing {
 		if cw != nil {

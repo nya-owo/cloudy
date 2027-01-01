@@ -13,9 +13,6 @@ import (
 func gaplessPlayer(t *testing.T) (*Player, chan func()) {
 	t.Helper()
 	quietNavigation(t)
-	oldCover := fetchCover
-	fetchCover = func(music.Track) ([]byte, error) { return nil, errors.New("no cover") }
-	t.Cleanup(func() { fetchCover = oldCover })
 	songURL = func(context.Context, int64, string) (*Stream, error) {
 		return nil, errors.New("songs come from the cache")
 	}
@@ -155,6 +152,9 @@ func TestFadeRoom(t *testing.T) {
 // fading out under the next as the next fades in.
 func TestCrossfadeIsEvenInPower(t *testing.T) {
 	p, ch := gaplessPlayer(t)
+	// Held where it is: on a busy machine it could play into its end, a few
+	// seconds away, before that is set to fade, which then starts late.
+	p.out.Pause()
 	p.Crossfade = func() time.Duration { return 3 * time.Second }
 	p.nearEnd(10 * time.Second)
 	waitPreload(t, p, ch)
