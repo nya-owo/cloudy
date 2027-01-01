@@ -6,6 +6,8 @@
 
 **原生、轻量的第三方网易云音乐桌面客户端**
 
+简体中文 · [English](README.en.md)
+
 ### [官网 cloudy-music.cn](https://cloudy-music.cn)
 
 [![最新版本](https://img.shields.io/github/v/release/nya-owo/cloudy?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=e0606a)](https://github.com/nya-owo/cloudy/releases/latest)
