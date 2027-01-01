@@ -26,7 +26,7 @@ type effectsView struct {
 	open    bool
 	dirty   bool
 	held    bool // a slider is being dragged
-	wheeled bool // the wheel moved a band and has yet to rest
+	nudged  bool // the wheel or a key moved a band and has yet to rest
 	compare bool // the effects are off while 按住听原声 is held
 }
 
@@ -73,9 +73,9 @@ func (a *app) effectsChanged() {
 }
 
 // effectsSettle hears and keeps what changed, once nothing is held and the
-// wheel rests.
+// wheel and the keys rest.
 func (a *app) effectsSettle() {
-	if !a.effects.dirty || a.effects.held || a.effects.wheeled {
+	if !a.effects.dirty || a.effects.held || a.effects.nudged {
 		return
 	}
 	a.effects.dirty = false
@@ -180,21 +180,21 @@ func (a *app) effectsDialog() {
 			a.effectsCompare(false)
 		}
 	})
-	follow(func() bool { return v.dirty && !v.held && !v.wheeled }, func(due, _ bool) {
+	follow(func() bool { return v.dirty && !v.held && !v.nudged }, func(due, _ bool) {
 		if due {
 			a.effectsSettle()
 			// So that the next change is seen as one.
 			a.redraw()
 		}
 	})
-	// The wheel's notches are heard and kept together, as a drag is: each by
-	// itself would decode what plays again.
+	// Notches of the wheel and presses of the keys are heard and kept
+	// together, as a drag is: each by itself would decode what plays again.
 	c, stop := ui.Current(), func() {}
-	wheeled := func() {
+	nudged := func() {
 		stop()
-		v.wheeled = true
-		stop = c.After(bandWheelRest, func() {
-			v.wheeled = false
+		v.nudged = true
+		stop = c.After(bandRest, func() {
+			v.nudged = false
 			a.redraw()
 		})
 	}
@@ -214,7 +214,7 @@ func (a *app) effectsDialog() {
 					ui.Box().Style(style.Width(1), style.Shrink(0), style.Background(ink.line), style.Margin(0, 24, 0, 22))
 					ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 						a.effectsNow(ink)
-						a.equalizer(ink, wheeled)
+						a.equalizer(ink, nudged)
 						a.effectsFine(ink)
 						ui.Box().Style(style.Height(1), style.Background(ink.line), style.Margin(16, 0, 10, 0))
 						a.effectsSpace(ink)
@@ -339,18 +339,22 @@ const eqHeight = 128
 // knobEQ is the size of a band's point on the curve.
 const knobEQ = 10
 
-// bandStep is the least a band moves, in dB: a notch of the wheel, a press
-// of an arrow key.
-const bandStep = 0.1
+// bandStep is how far a notch of the wheel or an arrow key moves a band, in
+// dB, and bandDragStep the steps a drag snaps to.
+const (
+	bandStep     = 0.1
+	bandDragStep = 0.5
+)
 
-// bandWheelRest is how long the wheel rests before what it set is heard.
-const bandWheelRest = 300 * time.Millisecond
+// bandRest is how long the wheel and the keys rest before what they
+// set is heard.
+const bandRest = 300 * time.Millisecond
 
 // equalizer is the ten bands as one curve, filled to the zero line, a
 // point on it for each band to drag up or down. A preset chosen, the curve
 // glides to its shape; held to hear the sound as it was, it lies flat.
-// wheeled is called as the wheel moves a band.
-func (a *app) equalizer(ink paneInk, wheeled func()) {
+// nudged is called as the wheel or a key moves a band.
+func (a *app) equalizer(ink paneInk, nudged func()) {
 	e := &a.settings.Effects
 	// 1 while the curve is heard: in the accent.
 	live := easedOn(func() bool { return e.On && !a.effects.compare }, motionHover)
@@ -411,7 +415,7 @@ func (a *app) equalizer(ink paneInk, wheeled func()) {
 		row.Children(func() {
 			for i := range e.Bands {
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.Align(style.Center), style.Gap(6)).Children(func() {
-					a.bandSlider(i, shown[i].Get, color, ink, wheeled)
+					a.bandSlider(i, shown[i].Get, color, ink, nudged)
 					ui.Text(freqLabel(player.EffectBands[i])).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(ink.faint))
 				})
 			}
@@ -451,24 +455,44 @@ func drawFaders(p *ui.Painter, r ui.Rect, col style.Color) {
 }
 
 // bandSlider is band i, standing up over the curve: up lifts it, down
-// cuts it, and the wheel over it moves it a step a notch, after which
-// wheeled is called. It shows its point on the curve at g, where the
+// cuts it, and the wheel over it or the arrow keys move it in finer steps,
+// after which nudged is called. It shows its point on the curve at g, where the
 // curve is drawn now, and its gain above while it is pointed at or held:
 // a tooltip would cover that.
-func (a *app) bandSlider(i int, g func() float32, color func(*ui.Painter) style.Color, ink paneInk, wheeled func()) {
+func (a *app) bandSlider(i int, g func() float32, color func(*ui.Painter) style.Color, ink paneInk, nudged func()) {
 	e := &a.settings.Effects
 	label := freqLabel(player.EffectBands[i]) + "Hz"
 	ui.Box().Children(func() {
 		value := sliderValue(&e.Bands[i])
-		sl := ui.SliderBase(value, -player.EffectRange, player.EffectRange, ui.SliderOptions{Orientation: ui.Vertical, Step: bandStep}).
+		sl := ui.SliderBase(value, -player.EffectRange, player.EffectRange, ui.SliderOptions{Orientation: ui.Vertical, Step: bandDragStep}).
 			Style(style.Width(28), style.Height(eqHeight), style.PaddingY(knobEQ/2), style.Cursor(style.CursorResizeNS)).
 			FocusRing(false).Label(label)
-		set := func(g float64) {
-			// A whole tenth, without what adding tenths leaves behind.
-			e.Bands[i] = math.Round(max(-player.EffectRange, min(g, player.EffectRange))*10) / 10
+		sl.OnChange(func() {
+			e.Bands[i] = value.Get()
 			a.shaped()
+		})
+		nudge := func(steps int) {
+			g := max(-player.EffectRange, min(e.Bands[i]+float64(steps)*bandStep, player.EffectRange))
+			// A whole tenth, without what adding tenths leaves behind.
+			e.Bands[i] = math.Round(g*10) / 10
+			a.shaped()
+			nudged()
 		}
-		sl.OnChange(func() { set(value.Get()) })
+		// Before the slider's own keys, which move it as far as a drag's step.
+		sl.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyUp, ui.KeyRight:
+				nudge(1)
+			case ui.KeyDown, ui.KeyLeft:
+				nudge(-1)
+			default:
+				return false
+			}
+			return true
+		})
 		// A touchpad's finer moves add up to a notch.
 		var turned float32
 		sl.OnScroll(func(ev ui.ScrollEvent) bool {
@@ -476,8 +500,7 @@ func (a *app) bandSlider(i int, g func() float32, color func(*ui.Painter) style.
 			turned -= dy / 100
 			if n := int(turned); n != 0 {
 				turned -= float32(n)
-				set(e.Bands[i] + float64(n)*bandStep)
-				wheeled()
+				nudge(n)
 			}
 			return true
 		})
