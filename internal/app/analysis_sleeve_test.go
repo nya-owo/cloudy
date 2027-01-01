@@ -119,3 +119,33 @@ func TestAnalysisForgetsTheTempo(t *testing.T) {
 		t.Fatalf("song 2 shows %v BPM of song 1", v.bpm)
 	}
 }
+
+// The analysis's progress bar stands level with its buttons: it lay along
+// the top of its box, over their middle.
+func TestAnalysisProgressLevelWithButtons(t *testing.T) {
+	for _, size := range [][2]float32{{880, 580}, {1180, 780}, {1600, 900}} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.pl.Cue([]music.Track{fixtureTrack(1, music.Track{Name: "一", Duration: 143000})})
+		a.pl.SetLyrics(nil)
+		a.nowPlaying, a.npPane = true, paneAnalysis
+		tt := ui.NewTester(a.view, size[0], size[1])
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		saveFixFrame(t, tt, fmt.Sprintf("progress-%.0f.png", size[0]))
+		// The analysis's own are the last of their names: the player bar
+		// under Now Playing has them too.
+		middle := map[string]float32{}
+		for _, e := range tt.AccessAll() {
+			middle[e.Name] = e.Bounds.Y + e.Bounds.H/2
+		}
+		play, bar := middle["播放/暂停"], middle["播放进度"]
+		if play == 0 || play > size[1]/2 {
+			t.Fatalf("%v: the analysis's play button is at %v", size, play)
+		}
+		if d := bar - play; d > 1 || d < -1 {
+			t.Errorf("%v: the bar's middle is %v off the buttons'", size, d)
+		}
+	}
+}

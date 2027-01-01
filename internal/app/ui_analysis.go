@@ -525,14 +525,14 @@ func (a *app) analysisView(tr func() *music.Track, accent func() style.Color, ca
 			}
 			// The times either side of the progress, and the little
 			// spectrum under it.
-			ty := r.Y + S(262) - S(9)
 			clockAt := func(x float32, d time.Duration, right bool) {
 				t := spanOf(clock(d), max(13*fl, S(13)), white.Alpha(0.6), style.FontWeight(500), style.FontFeatures("tnum"))
+				tw, th := winPainter{p}.MeasureText(S(80), t)
 				if right {
-					tw, _ := winPainter{p}.MeasureText(S(80), t)
 					x -= tw
 				}
-				p.RichText(x, ty, S(80), t)
+				// On the buttons' middle, however tall the font's lines are.
+				p.RichText(x, r.Y+S(262)-th/2, S(80), t)
 			}
 			clockAt(r.X+S(anTextX+ctlW), pl.Position(), false)
 			clockAt(r.X+S(anTextX+textW), pl.Duration(), true)
@@ -659,8 +659,8 @@ func (a *app) analysisView(tr func() *music.Track, accent func() style.Color, ca
 		calmed := now(calm)
 		ui.Effect(func() { transport.PassThrough(npCalmFade(calmed()) > 0.5) })
 		// Where it is: a bar to seek on, between the times painted on the
-		// card.
-		ui.Box().Key("an-progress").Style(style.Position(style.Absolute), style.Left(S(barX)), style.Top(S(anInfoY+262-8)), style.Width(S(anTextX+textW-58)-S(barX)), style.Height(S(16))).Children(func() {
+		// card, in the middle of its box, as the buttons are of theirs.
+		ui.Box().Key("an-progress").Style(style.Position(style.Absolute), style.Left(S(barX)), style.Top(S(anInfoY+262-8)), style.Width(S(anTextX+textW-58)-S(barX)), style.Height(S(16)), style.Justify(style.Center)).Children(func() {
 			a.scrubber(&a.anScrub, just(white.Alpha(0.2)), accent, just(style.Transparent), S(3)).Key("an-scrub")
 		})
 		// The analysis.
